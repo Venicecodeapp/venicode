@@ -1,0 +1,68 @@
+name: release
+
+# Publishing is deliberately manual-ish: a tag is a decision, not a side
+# effect of merging. Push v0.1.0 to ship 0.1.0.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Pack and verify without publishing"
+        type: boolean
+        default: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r typecheck
+      - run: pnpm test
+      - run: pnpm -r build
+      - run: pnpm --filter @bauta/harness harness
+
+      - name: tag must match the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          for pkg in venice core cli; do
+            version=$(node -p "require('./packages/$pkg/package.json').version")
+            if [ "$version" != "$tag" ]; then
+              echo "packages/$pkg is $version but the tag says $tag" >&2
+              exit 1
+            fi
+          done
+
+      - name: what would be published
+        run: |
+          for pkg in venice core cli; do
+            echo "--- $pkg"
+            (cd "packages/$pkg" && npm pack --dry-run)
+          done
+
+      # Order matters: a dependency must exist on the registry before the
+      # package that names it. venice has no workspace dependencies, core
+      # depends on venice, and the CLI bundles both.
+      - name: publish
+        if: startsWith(github.ref, 'refs/tags/') && github.event.inputs.dry-run != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for pkg in venice core cli; do
+            (cd "packages/$pkg" && npm publish)
+          done

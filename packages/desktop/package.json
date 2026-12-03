@@ -25,6 +25,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/bauta-sh/bauta.git"
-  }
+    "url": "git+https://github.com/Venicecodeapp/bauta.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Venicecodeapp/bauta/issues"
+  },
+  "homepage": "https://github.com/Venicecodeapp/bauta#readme"
 }
