@@ -1,0 +1,77 @@
+import { describe, it, expect } from "vitest";
+import { buildPreview, formatPreview } from "../src/unmask.js";
+import { tempProject } from "./helpers.js";
+
+describe("unmask preview", () => {
+  it("shows a real diff for an edit", async () => {
+    const cwd = await tempProject({ "a.ts": "const a = 1;\nconst b = 2;\nconst c = 3;\n" });
+    const p = await buildPreview(
+      "edit",
+      { path: "a.ts", old_string: "const b = 2;", new_string: "const b = 99;" },
+      cwd,
+    );
+    expect(p.title).toBe("edit a.ts");
+    expect(p.stats).toEqual({ added: 1, removed: 1 });
+    const text = formatPreview(p);
+    expect(text).toContain("-const b = 2;");
+    expect(text).toContain("+const b = 99;");
+    expect(text).toContain("const a = 1;");
+  });
+
+  it("counts every line when replace_all is set", async () => {
+    const cwd = await tempProject({ "a.ts": "x\nx\nx\n" });
+    const p = await buildPreview(
+      "edit",
+      { path: "a.ts", old_string: "x", new_string: "y", replace_all: true },
+      cwd,
+    );
+    expect(p.stats.added).toBe(3);
+    expect(p.stats.removed).toBe(3);
+  });
+
+  it("calls a new file a create, not a replace", async () => {
+    const cwd = await tempProject();
+    const p = await buildPreview("write", { path: "new.ts", content: "hello\n" }, cwd);
+    expect(p.title).toBe("create new.ts");
+    expect(formatPreview(p)).toContain("+hello");
+  });
+
+  it("diffs an overwrite against what is already on disk", async () => {
+    const cwd = await tempProject({ "a.ts": "old line\n" });
+    const p = await buildPreview("write", { path: "a.ts", content: "new line\n" }, cwd);
+    expect(p.title).toBe("replace a.ts");
+    const text = formatPreview(p);
+    expect(text).toContain("-old line");
+    expect(text).toContain("+new line");
+  });
+
+  it("truncates a huge diff rather than flooding the prompt", async () => {
+    const cwd = await tempProject({ "big.txt": "" });
+    const content = Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n");
+    const p = await buildPreview("write", { path: "big.txt", content }, cwd);
+    expect(p.diff.length).toBeLessThanOrEqual(121);
+    expect(p.diff.at(-1)?.kind).toBe("meta");
+    expect(formatPreview(p)).toContain("more diff lines");
+  });
+
+  it("shows the command itself for bash", async () => {
+    const cwd = await tempProject();
+    const p = await buildPreview("bash", { command: "rm -rf build" }, cwd);
+    expect(p.title).toBe("run: rm -rf build");
+    expect(p.diff).toHaveLength(0);
+    expect(p.body).toBe("rm -rf build");
+  });
+
+  it("reports no change when the edit would do nothing", async () => {
+    const cwd = await tempProject({ "a.ts": "same\n" });
+    const p = await buildPreview("write", { path: "a.ts", content: "same\n" }, cwd);
+    expect(p.body).toBe("(no change)");
+    expect(p.diff).toHaveLength(0);
+  });
+
+  it("does not throw when the file is missing", async () => {
+    const cwd = await tempProject();
+    const p = await buildPreview("edit", { path: "gone.ts", old_string: "a", new_string: "b" }, cwd);
+    expect(p.body).toContain("not found");
+  });
+});

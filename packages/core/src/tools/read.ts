@@ -1,0 +1,72 @@
+import { readFile, stat } from "node:fs/promises";
+import { z } from "zod";
+import { defineTool, ToolError } from "./types.js";
+import { resolvePath } from "./paths.js";
+
+const MAX_LINES = 2000;
+const MAX_LINE_CHARS = 2000;
+const MAX_BYTES = 5 * 1024 * 1024;
+
+export const readTool = defineTool({
+  name: "read",
+  description:
+    "Read a file from the filesystem. Returns numbered lines. " +
+    "Use offset/limit for large files. Always read a file before editing it.",
+  mutates: false,
+  schema: z.object({
+    path: z.string().describe("File path, absolute or relative to the working directory"),
+    offset: z.number().int().min(1).optional().describe("1-based line to start at"),
+    limit: z.number().int().min(1).optional().describe("How many lines to read"),
+  }),
+  async execute({ path, offset, limit }, ctx) {
+    const abs = resolvePath(ctx.cwd, path);
+
+    let info;
+    try {
+      info = await stat(abs);
+    } catch {
+      throw new ToolError(`File not found: ${path}`, "Use glob to find the right path.");
+    }
+    if (info.isDirectory()) {
+      throw new ToolError(`${path} is a directory`, "Use glob to list its contents.");
+    }
+    if (info.size > MAX_BYTES) {
+      throw new ToolError(
+        `File is ${(info.size / 1e6).toFixed(1)}MB, too large to read whole`,
+        "Pass offset and limit to read a slice.",
+      );
+    }
+
+    const buf = await readFile(abs);
+    if (buf.subarray(0, 8192).includes(0)) {
+      throw new ToolError(`${path} looks like a binary file`);
+    }
+
+    // Mark as read BEFORE returning: edit depends on this.
+    ctx.readFiles.add(abs);
+
+    const text = buf.toString("utf8");
+    if (text === "") return `(${path} is empty)`;
+
+    const all = text.split("\n");
+    const start = (offset ?? 1) - 1;
+    if (start >= all.length) {
+      throw new ToolError(
+        `offset ${offset} is past the end of ${path} (${all.length} lines)`,
+      );
+    }
+    const take = Math.min(limit ?? MAX_LINES, MAX_LINES);
+    const slice = all.slice(start, start + take);
+
+    const body = slice
+      .map((line, i) => {
+        const n = String(start + i + 1).padStart(5, " ");
+        const shown = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}… [truncated]` : line;
+        return `${n}\t${shown}`;
+      })
+      .join("\n");
+
+    const rest = all.length - (start + slice.length);
+    return rest > 0 ? `${body}\n\n… ${rest} more lines. Use offset to continue.` : body;
+  },
+});

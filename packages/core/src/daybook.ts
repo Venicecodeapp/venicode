@@ -1,0 +1,122 @@
+import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import type { Message } from "@bauta/venice";
+
+export interface RidottoMeta {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  cwd: string;
+  model: string;
+  tier: string;
+  /** The first thing the user asked, so a session list is readable. */
+  task: string;
+  turns: number;
+}
+
+const ROOT = join(".bauta", "ridotto");
+
+/**
+ * daybook — the append-only record of a session, as a Venetian merchant kept
+ * their giornale: everything, in order, never rewritten. What gets sent to the
+ * model later is the compacted ledger (M4); this file stays complete on disk.
+ */
+export class Daybook {
+  /** Serialises appends: concurrent tool results must not interleave mid-line. */
+  private queue: Promise<void> = Promise.resolve();
+
+  private constructor(
+    readonly id: string,
+    readonly dir: string,
+    private meta: RidottoMeta,
+    readonly messages: Message[],
+  ) {}
+
+  static newId(now = new Date()): string {
+    const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "-");
+    return `${stamp}-${randomBytes(2).toString("hex")}`;
+  }
+
+  static async create(cwd: string, init: Omit<RidottoMeta, "id" | "createdAt" | "updatedAt" | "turns">): Promise<Daybook> {
+    const id = Daybook.newId();
+    const dir = join(cwd, ROOT, id);
+    await mkdir(dir, { recursive: true });
+    const now = new Date().toISOString();
+    const meta: RidottoMeta = { ...init, id, createdAt: now, updatedAt: now, turns: 0 };
+    await writeFile(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+    return new Daybook(id, dir, meta, []);
+  }
+
+  /** Reopen a session, replaying its messages so the agent keeps its memory. */
+  static async open(cwd: string, id: string): Promise<Daybook> {
+    const dir = join(cwd, ROOT, id);
+    const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
+    const messages = await readMessages(join(dir, "daybook.jsonl"));
+    return new Daybook(id, dir, meta, messages);
+  }
+
+  static async list(cwd: string): Promise<RidottoMeta[]> {
+    let ids: string[];
+    try {
+      ids = await readdir(join(cwd, ROOT));
+    } catch {
+      return [];
+    }
+    const metas: RidottoMeta[] = [];
+    for (const id of ids) {
+      try {
+        metas.push(JSON.parse(await readFile(join(cwd, ROOT, id, "meta.json"), "utf8")) as RidottoMeta);
+      } catch {
+        // A half-written session should not break the listing.
+      }
+    }
+    return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  static async latest(cwd: string): Promise<Daybook | null> {
+    const [newest] = await Daybook.list(cwd);
+    return newest ? Daybook.open(cwd, newest.id) : null;
+  }
+
+  append(message: Message): Promise<void> {
+    this.messages.push(message);
+    this.queue = this.queue.then(() =>
+      appendFile(join(this.dir, "daybook.jsonl"), `${JSON.stringify(message)}\n`, "utf8"),
+    );
+    return this.queue;
+  }
+
+  async setTurns(turns: number): Promise<void> {
+    this.meta = { ...this.meta, turns, updatedAt: new Date().toISOString() };
+    await writeFile(join(this.dir, "meta.json"), JSON.stringify(this.meta, null, 2), "utf8");
+  }
+
+  /** Wait for every queued append to land. Call before exiting. */
+  async flush(): Promise<void> {
+    await this.queue;
+  }
+
+  get info(): RidottoMeta {
+    return this.meta;
+  }
+}
+
+async function readMessages(path: string): Promise<Message[]> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    return [];
+  }
+  const out: Message[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line) as Message);
+    } catch {
+      // A torn final line (killed mid-write) costs one message, not the session.
+    }
+  }
+  return out;
+}

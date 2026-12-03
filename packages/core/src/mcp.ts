@@ -1,0 +1,177 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Tool } from "./tools/types.js";
+import { ToolError } from "./tools/types.js";
+
+export interface McpServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+}
+
+export interface McpConfig {
+  servers: Record<string, McpServerConfig>;
+}
+
+/**
+ * Tool names are flattened into one namespace for the model, so they are
+ * prefixed. `__` because function names may only contain [A-Za-z0-9_-]: a
+ * colon would be rejected by the API.
+ */
+export function mcpToolName(server: string, tool: string): string {
+  return `mcp__${sanitise(server)}__${sanitise(tool)}`;
+}
+
+function sanitise(name: string): string {
+  return name.replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
+/** Reads `.bauta/mcp.json`. A missing or broken file means no MCP servers. */
+export async function loadMcpConfig(cwd: string): Promise<McpConfig> {
+  try {
+    const raw = await readFile(join(cwd, ".bauta", "mcp.json"), "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    const servers = (parsed as Partial<McpConfig>)?.servers;
+    if (typeof servers !== "object" || servers === null) return { servers: {} };
+
+    const out: Record<string, McpServerConfig> = {};
+    for (const [name, value] of Object.entries(servers)) {
+      const config = value as Partial<McpServerConfig>;
+      if (typeof config?.command !== "string" || config.command.length === 0) continue;
+      out[name] = {
+        command: config.command,
+        ...(Array.isArray(config.args) ? { args: config.args.map(String) } : {}),
+        ...(config.env && typeof config.env === "object" ? { env: config.env } : {}),
+        ...(typeof config.cwd === "string" ? { cwd: config.cwd } : {}),
+      };
+    }
+    return { servers: out };
+  } catch {
+    return { servers: {} };
+  }
+}
+
+export interface McpConnectionError {
+  server: string;
+  message: string;
+}
+
+/**
+ * Live connections to the configured MCP servers.
+ *
+ * Two rules the rest of the agent relies on:
+ *
+ * 1. A server that will not start is **reported, not fatal**. Someone else's
+ *    broken binary must not take the session down.
+ * 2. Every MCP tool is declared `mutates: true`. We cannot know what a
+ *    third-party server does, so it runs serially and — since the charter
+ *    gives unknown tools no standing rule — needs approval each time.
+ */
+export class McpHub {
+  private constructor(
+    private readonly clients: Map<string, Client>,
+    private readonly mcpTools: Tool[],
+    readonly errors: McpConnectionError[],
+  ) {}
+
+  static async connect(
+    config: McpConfig,
+    opts: { cwd: string; timeoutMs?: number } = { cwd: process.cwd() },
+  ): Promise<McpHub> {
+    const clients = new Map<string, Client>();
+    const tools: Tool[] = [];
+    const errors: McpConnectionError[] = [];
+
+    await Promise.all(
+      Object.entries(config.servers).map(async ([name, server]) => {
+        try {
+          const client = new Client({ name: "bauta", version: "0.1.0" });
+          const transport = new StdioClientTransport({
+            command: server.command,
+            args: server.args ?? [],
+            cwd: server.cwd ?? opts.cwd,
+            // Only what the server was explicitly given, plus PATH so the
+            // command resolves. The agent's own environment — which may hold
+            // the Venice key — is not handed to third-party processes.
+            env: { PATH: process.env.PATH ?? "", ...server.env },
+            stderr: "ignore",
+          });
+          await client.connect(transport, { timeout: opts.timeoutMs ?? 10_000 });
+          clients.set(name, client);
+
+          const listed = await client.listTools();
+          for (const tool of listed.tools) {
+            tools.push(wrap(name, client, tool));
+          }
+        } catch (err) {
+          errors.push({ server: name, message: (err as Error).message });
+        }
+      }),
+    );
+
+    return new McpHub(clients, tools, errors);
+  }
+
+  tools(): Tool[] {
+    return this.mcpTools;
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([...this.clients.values()].map((c) => c.close().catch(() => {})));
+    this.clients.clear();
+  }
+}
+
+interface McpToolDescriptor {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+}
+
+function wrap(server: string, client: Client, descriptor: McpToolDescriptor): Tool {
+  return {
+    name: mcpToolName(server, descriptor.name),
+    description: `[${server}] ${descriptor.description ?? descriptor.name}`,
+    // The server owns the schema. We pass arguments through unchanged rather
+    // than re-deriving a zod type from JSON Schema: a lossy translation here
+    // would reject valid calls the server would have accepted.
+    schema: z.record(z.unknown()).default({}),
+    jsonSchema: isSchemaObject(descriptor.inputSchema)
+      ? descriptor.inputSchema
+      : { type: "object", properties: {} },
+    mutates: true,
+    async execute(input) {
+      const result = await client.callTool({
+        name: descriptor.name,
+        arguments: input as Record<string, unknown>,
+      });
+      if (result.isError) {
+        throw new ToolError(renderContent(result.content) || `${descriptor.name} failed`);
+      }
+      return renderContent(result.content) || "(no output)";
+    },
+  };
+}
+
+function isSchemaObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** MCP replies are a content array; the model wants text. */
+export function renderContent(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part: unknown) => {
+      const block = part as { type?: string; text?: string; mimeType?: string; uri?: string };
+      if (block?.type === "text" && typeof block.text === "string") return block.text;
+      if (block?.type === "image") return `[image ${block.mimeType ?? "binary"}]`;
+      if (block?.type === "resource") return `[resource ${block.uri ?? ""}]`.trim();
+      return "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
