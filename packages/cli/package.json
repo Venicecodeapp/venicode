@@ -1,0 +1,36 @@
+{
+  "name": "bauta",
+  "version": "0.1.0",
+  "description": "Masked coding agent. Your code never leaves unmasked.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "bauta": "./dist/main.js"
+  },
+  "main": "./dist/main.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "dev": "node --experimental-strip-types src/main.ts"
+  },
+  "dependencies": {
+    "@bauta/core": "^0.1.0",
+    "@bauta/venice": "^0.1.0",
+    "ink": "^8.0.0",
+    "react": "^19.3.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "ink-testing-library": "^4.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bauta-sh/bauta.git"
+  }
+}

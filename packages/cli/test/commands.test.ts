@@ -1,0 +1,131 @@
+import { describe, expect, it } from "vitest";
+import { Charter, DEFAULT_CHARTER } from "@bauta/core";
+import type { Message } from "@bauta/venice";
+import { COMMANDS, isCommand, runCommand, type CommandContext } from "../src/commands.js";
+
+function context(over: Partial<CommandContext> = {}): CommandContext {
+  return {
+    charter: new Charter(),
+    daybook: null,
+    messages: [],
+    wireTokens: 0,
+    contextLimit: null,
+    model: "glm-5-3-flash",
+    tier: "private",
+    version: "0.1.0",
+    cwd: "/work",
+    ...over,
+  };
+}
+
+describe("isCommand", () => {
+  it("recognises a slash command, leading spaces and all", () => {
+    expect(isCommand("/help")).toBe(true);
+    expect(isCommand("  /ledger")).toBe(true);
+    expect(isCommand("fix the test")).toBe(false);
+    expect(isCommand("what does /etc/hosts say?")).toBe(false);
+  });
+});
+
+describe("/help", () => {
+  it("lists every command it implements", () => {
+    const text = runCommand("/help", context()).text ?? "";
+    for (const [usage] of COMMANDS) {
+      expect(text).toContain(usage.split(" ")[0]);
+    }
+  });
+});
+
+describe("/charter", () => {
+  it("shows the rules and says hard denials cannot be removed", () => {
+    const text = runCommand("/charter", context()).text ?? "";
+    expect(text).toContain("read");
+    expect(text).toContain(String(DEFAULT_CHARTER.denyAlways.length));
+    expect(text).toContain("cannot be removed");
+  });
+});
+
+describe("/ledger", () => {
+  const messages: Message[] = [
+    { role: "user", content: "x".repeat(400) },
+    { role: "assistant", content: "y".repeat(400) },
+  ];
+
+  it("reports what is recorded against what is being sent", () => {
+    const text =
+      runCommand("/ledger", context({ messages, wireTokens: 50, contextLimit: 8000 })).text ?? "";
+    expect(text).toContain("2 messages");
+    expect(text).toContain("8,000");
+    expect(text).toContain("%");
+  });
+
+  it("says plainly when there is no window to compact against", () => {
+    const text = runCommand("/ledger", context({ messages })).text ?? "";
+    expect(text).toContain("unknown");
+  });
+
+  it("mentions the summary once the record is bigger than what is sent", () => {
+    const text =
+      runCommand("/ledger", context({ messages, wireTokens: 10, contextLimit: 8000 })).text ?? "";
+    expect(text).toContain("folded into a summary");
+  });
+});
+
+describe("/model", () => {
+  it("reports the model when given no argument", () => {
+    expect(runCommand("/model", context()).text).toContain("glm-5-3-flash");
+  });
+
+  it("asks for a change when given one", () => {
+    expect(runCommand("/model kimi-k2-6", context()).setModel).toBe("kimi-k2-6");
+  });
+});
+
+describe("/privacy", () => {
+  it("reports the tier when given no argument", () => {
+    expect(runCommand("/privacy", context()).text).toContain("private");
+  });
+
+  it("asks for a change to a real tier", () => {
+    expect(runCommand("/privacy sealed", context()).setTier).toBe("sealed");
+  });
+
+  it("refuses a tier that does not exist, and names the real ones", () => {
+    const result = runCommand("/privacy maximum", context());
+    expect(result.setTier).toBeUndefined();
+    expect(result.text).toContain("sealed");
+  });
+});
+
+describe("/resume", () => {
+  it("gives the command to reopen this session", () => {
+    const daybook = { id: "20261203-abc", messages: [], info: { turns: 0 } } as never;
+    const text = runCommand("/resume", context({ daybook })).text ?? "";
+    expect(text).toContain("bauta --resume 20261203-abc");
+  });
+
+  it("says so when nothing is being recorded", () => {
+    expect(runCommand("/resume", context()).text).toContain("No session");
+  });
+});
+
+describe("/clear and /exit", () => {
+  it("clears the conversation but promises the daybook is untouched", () => {
+    const result = runCommand("/clear", context());
+    expect(result.clear).toBe(true);
+    expect(result.text).toContain("untouched");
+  });
+
+  it("exits", () => {
+    expect(runCommand("/exit", context()).exit).toBe(true);
+    expect(runCommand("/quit", context()).exit).toBe(true);
+  });
+});
+
+describe("unknown commands", () => {
+  it("names what it did not understand instead of guessing", () => {
+    const result = runCommand("/deploy", context());
+    expect(result.unknown).toBe("/deploy");
+    expect(result.text).toBeUndefined();
+  });
+});

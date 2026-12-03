@@ -1,0 +1,134 @@
+import type { Charter, Daybook } from "@bauta/core";
+import { estimateTokens } from "@bauta/core";
+import type { Message, PrivacyTier } from "@bauta/venice";
+import { TIERS } from "@bauta/venice";
+
+/**
+ * Slash commands.
+ *
+ * They are resolved here rather than inside the interface so that each one is
+ * a function of state in and text out — the interactive loop only has to
+ * decide what to do with the result.
+ */
+export interface CommandContext {
+  charter: Charter;
+  daybook: Daybook | null;
+  /** Everything recorded this session. */
+  messages: Message[];
+  /** What is actually being sent to the model right now. */
+  wireTokens: number;
+  contextLimit: number | null;
+  model: string;
+  tier: PrivacyTier;
+  version: string;
+  cwd: string;
+}
+
+export interface CommandResult {
+  /** Printed to the transcript. */
+  text?: string;
+  /** Leave the session. */
+  exit?: boolean;
+  /** Forget the conversation and start a fresh one. */
+  clear?: boolean;
+  /** Switch model or tier. The caller applies it, because it must re-verify. */
+  setModel?: string;
+  setTier?: PrivacyTier;
+  /** The command was not recognised. */
+  unknown?: string;
+}
+
+export const COMMANDS = [
+  ["/charter", "show the permission rules in force"],
+  ["/ledger", "show context use and what has been compacted"],
+  ["/model [id]", "show or change the model"],
+  ["/privacy [tier]", "show or change the privacy tier"],
+  ["/resume", "show how to reopen an earlier session"],
+  ["/clear", "forget this conversation and start fresh"],
+  ["/help", "this list"],
+  ["/exit", "leave (Ctrl-D also works)"],
+] as const;
+
+export function isCommand(line: string): boolean {
+  return line.trimStart().startsWith("/");
+}
+
+export function runCommand(line: string, ctx: CommandContext): CommandResult {
+  const [name, ...rest] = line.trim().split(/\s+/);
+  const argument = rest.join(" ").trim();
+
+  switch (name) {
+    case "/help":
+    case "/?":
+      return { text: COMMANDS.map(([usage, what]) => `  ${usage.padEnd(18)}${what}`).join("\n") };
+
+    case "/charter":
+      return { text: describeCharter(ctx.charter) };
+
+    case "/ledger":
+      return { text: describeLedger(ctx) };
+
+    case "/model":
+      if (!argument) return { text: `model: ${ctx.model}` };
+      return { setModel: argument, text: `model → ${argument}` };
+
+    case "/privacy": {
+      if (!argument) return { text: `privacy: ${ctx.tier}` };
+      if (!(TIERS as readonly string[]).includes(argument)) {
+        return { text: `Not a tier. Pick one of: ${TIERS.join(", ")}` };
+      }
+      return { setTier: argument as PrivacyTier, text: `privacy → ${argument}` };
+    }
+
+    case "/resume":
+      return {
+        text: ctx.daybook
+          ? `This session is ridotto ${ctx.daybook.id}.\nReopen it later with: bauta --resume ${ctx.daybook.id}`
+          : "No session is being recorded.",
+      };
+
+    case "/clear":
+      return { clear: true, text: "Conversation cleared. The daybook on disk is untouched." };
+
+    case "/exit":
+    case "/quit":
+      return { exit: true };
+
+    default:
+      return { unknown: name ?? "" };
+  }
+}
+
+function describeCharter(charter: Charter): string {
+  const lines = ["Rules, most specific first:"];
+  for (const rule of charter.config.rules) {
+    lines.push(`  ${rule.decision.padEnd(6)}${rule.tool.padEnd(7)}${rule.match}`);
+  }
+  lines.push(
+    "",
+    `${charter.config.denyAlways.length} hard denials that no approval can override.`,
+    "Edit .bauta/charter.json to change the rules. Hard denials cannot be removed.",
+  );
+  return lines.join("\n");
+}
+
+function describeLedger(ctx: CommandContext): string {
+  const recorded = estimateTokens(ctx.messages);
+  const lines = [
+    `Recorded this session: ${ctx.messages.length} messages, about ${recorded.toLocaleString()} tokens.`,
+    `Being sent to the model: about ${ctx.wireTokens.toLocaleString()} tokens.`,
+  ];
+
+  if (ctx.contextLimit) {
+    const share = Math.round((ctx.wireTokens / ctx.contextLimit) * 100);
+    lines.push(`Context window: ${ctx.contextLimit.toLocaleString()} tokens — ${share}% used.`);
+    lines.push("Compaction happens at 75%.");
+  } else {
+    lines.push("The model's context window is unknown, so nothing is being compacted.");
+  }
+
+  if (recorded > ctx.wireTokens + 50) {
+    lines.push("", "Older turns have been folded into a summary. The daybook still has all of it.");
+  }
+  return lines.join("\n");
+}

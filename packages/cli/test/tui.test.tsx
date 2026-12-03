@@ -1,0 +1,319 @@
+import React from "react";
+import { describe, expect, it } from "vitest";
+import { render } from "ink-testing-library";
+import type { AgentEvent } from "@bauta/core";
+import { App, Markdown } from "../src/tui/App.js";
+import { append, initialState, reduce, statusIcon, type TuiState } from "../src/tui/render.js";
+import { inline, segment } from "../src/tui/markdown.js";
+import { emptyInput } from "../src/tui/input.js";
+
+function fold(events: AgentEvent[]): TuiState {
+  return events.reduce(reduce, initialState);
+}
+
+describe("tui state", () => {
+  it("accumulates streamed text", () => {
+    const state = fold([
+      { type: "text", text: "Hel" },
+      { type: "text", text: "lo" },
+    ]);
+    expect(state.streaming).toBe("Hello");
+  });
+
+  it("settles the text above a tool line when a tool starts", () => {
+    const state = fold([
+      { type: "text", text: "Let me look.\n" },
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+    ]);
+    expect(state.streaming).toBe("");
+    expect(state.done).toEqual([
+      { kind: "text", text: "Let me look." },
+      { kind: "tool", name: "read", target: "a.ts", status: "running" },
+    ]);
+  });
+
+  it("closes the matching tool line when it ends", () => {
+    const state = fold([
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+      { type: "tool-end", name: "read", target: "a.ts", ok: true, result: "contents" },
+    ]);
+    expect(state.done[0]).toMatchObject({ kind: "tool", status: "ok" });
+  });
+
+  it("shows the first line of an error on a failed tool", () => {
+    const state = fold([
+      { type: "tool-start", name: "edit", target: "a.ts", input: {} },
+      { type: "tool-end", name: "edit", target: "a.ts", ok: false, result: "Error: no match\nHint: read it first" },
+    ]);
+    expect(state.done[0]).toMatchObject({ status: "failed", detail: "Error: no match" });
+  });
+
+  it("marks a denied call as denied, not merely failed", () => {
+    const state = fold([
+      { type: "tool-start", name: "bash", target: "rm -rf /", input: {} },
+      { type: "permission", name: "bash", target: "rm -rf /", decision: "deny" },
+      { type: "tool-end", name: "bash", target: "rm -rf /", ok: false, result: "denied" },
+    ]);
+    expect(state.done[0]).toMatchObject({ status: "denied" });
+  });
+
+  it("closes the right line when two tools of the same name overlap", () => {
+    const state = fold([
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+      { type: "tool-start", name: "read", target: "b.ts", input: {} },
+      { type: "tool-end", name: "read", target: "b.ts", ok: true, result: "b" },
+    ]);
+    // The most recent still-running line is the one that closed.
+    expect(state.done[0]).toMatchObject({ target: "a.ts", status: "running" });
+    expect(state.done[1]).toMatchObject({ target: "b.ts", status: "ok" });
+  });
+
+  it("notes a compaction in the scrollback", () => {
+    const state = fold([{ type: "ledger", before: 9000, after: 2000, summarised: 12, elided: 0 }]);
+    expect(state.ledger).toEqual({ before: 9000, after: 2000, summarised: 12 });
+    expect(state.done[0]).toMatchObject({ kind: "note" });
+    expect((state.done[0] as { text: string }).text).toContain("12");
+  });
+
+  it("says when an oversized tool result was trimmed", () => {
+    const state = fold([{ type: "ledger", before: 9000, after: 2000, summarised: 0, elided: 1 }]);
+    const text = (state.done[0] as { text: string }).text;
+    expect(text).toContain("trimmed 1 oversized tool result");
+    expect(text).not.toContain("folded");
+  });
+
+  it("flushes unfinished text when the run ends", () => {
+    const state = fold([
+      { type: "text", text: "All done." },
+      { type: "done", reason: "stop" },
+    ]);
+    expect(state.streaming).toBe("");
+    expect(state.done).toEqual([{ kind: "text", text: "All done." }]);
+    expect(state.finished).toBe("stop");
+  });
+
+  it("tracks the turn counter", () => {
+    expect(fold([{ type: "turn", n: 3 }]).turns).toBe(3);
+  });
+
+  it("gives every status a distinct icon", () => {
+    const icons = (["running", "ok", "failed", "denied"] as const).map(statusIcon);
+    expect(new Set(icons).size).toBe(4);
+  });
+});
+
+describe("tui rendering", () => {
+  const base = {
+    tier: "sealed" as const,
+    model: "glm-5-3-flash",
+    pending: null,
+    onAnswer: () => {},
+    interrupting: false,
+  };
+
+  it("shows the mask badge, model and turn in the status line", () => {
+    const state = { ...initialState, turns: 4 };
+    const { lastFrame } = render(<App {...base} state={state} />);
+    const frame = lastFrame() ?? "";
+
+    expect(frame).toContain("glm-5-3-flash");
+    expect(frame).toContain("turn 4");
+    expect(frame).toContain("●"); // the sealed badge
+  });
+
+  it("prints finished tool lines and the text still arriving", () => {
+    const state = fold([
+      { type: "tool-start", name: "read", target: "src/a.ts", input: {} },
+      { type: "tool-end", name: "read", target: "src/a.ts", ok: true, result: "x" },
+      { type: "text", text: "Reading it now" },
+    ]);
+    const { lastFrame } = render(<App {...base} state={state} />);
+    const frame = lastFrame() ?? "";
+
+    expect(frame).toContain("read");
+    expect(frame).toContain("src/a.ts");
+    expect(frame).toContain("Reading it now");
+  });
+
+  it("shows the unmask prompt with the diff when approval is pending", () => {
+    const { lastFrame } = render(
+      <App
+        {...base}
+        state={initialState}
+        pending={{
+          tool: "edit",
+          target: "src/a.ts",
+          input: {},
+          preview: {
+            title: "edit src/a.ts",
+            body: "",
+            diff: [
+              { kind: "del", text: "const x = 1;" },
+              { kind: "add", text: "const x = 2;" },
+            ],
+            added: 1,
+            removed: 1,
+          },
+        }}
+      />,
+    );
+    const frame = lastFrame() ?? "";
+
+    expect(frame).toContain("unmask");
+    expect(frame).toContain("-const x = 1;");
+    expect(frame).toContain("+const x = 2;");
+    expect(frame).toContain("[y]es");
+  });
+
+  it("answers the prompt from the keyboard", async () => {
+    const answers: string[] = [];
+    const { stdin } = render(
+      <App
+        {...base}
+        state={initialState}
+        onAnswer={(a) => answers.push(a)}
+        pending={{ tool: "write", target: "a.ts", input: {} }}
+      />,
+    );
+
+    stdin.write("y");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(answers).toEqual(["yes"]);
+  });
+
+  it("says when it is interrupting", () => {
+    const { lastFrame } = render(<App {...base} state={initialState} interrupting />);
+    expect(lastFrame()).toContain("Interrupting");
+  });
+});
+
+describe("markdown", () => {
+  it("separates fenced code from prose", () => {
+    const parts = segment("Here:\n```ts\nconst x = 1;\n```\nDone.");
+    expect(parts.map((p) => p.kind)).toEqual(["text", "code", "text"]);
+    expect(parts[1]).toMatchObject({ lang: "ts", text: "const x = 1;", open: false });
+  });
+
+  it("treats a fence that has not closed yet as code, not an error", () => {
+    const parts = segment("Writing:\n```js\nconst a =");
+    expect(parts[1]).toMatchObject({ kind: "code", open: true });
+  });
+
+  it("leaves plain prose as one piece", () => {
+    expect(segment("just a sentence")).toEqual([{ kind: "text", text: "just a sentence" }]);
+  });
+
+  it("splits inline code out of a line", () => {
+    expect(inline("run `npm test` now")).toEqual([
+      { text: "run ", code: false },
+      { text: "npm test", code: true },
+      { text: " now", code: false },
+    ]);
+  });
+
+  it("leaves an unmatched backtick alone", () => {
+    expect(inline("a ` b")).toEqual([{ text: "a ` b", code: false }]);
+  });
+
+  it("renders a code block to the screen", () => {
+    const { lastFrame } = render(<Markdown text={"Try:\n```sh\npnpm test\n```"} />);
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("Try:");
+    expect(frame).toContain("pnpm test");
+    expect(frame).toContain("sh");
+  });
+});
+
+describe("status bar", () => {
+  const base = {
+    tier: "sealed" as const,
+    model: "glm-5-3-flash",
+    pending: null,
+    onAnswer: () => {},
+    interrupting: false,
+  };
+
+  it("shows how full the ledger is, the token count and the version", () => {
+    const { lastFrame } = render(
+      <App
+        {...base}
+        state={{ ...initialState, turns: 2 }}
+        contextLimit={32_000}
+        wireTokens={12_400}
+        version="0.1.0"
+      />,
+    );
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("ledger 39%");
+    expect(frame).toContain("12.4k tok");
+    expect(frame).toContain("v0.1.0");
+  });
+
+  it("leaves the ledger out when the window is unknown", () => {
+    const { lastFrame } = render(<App {...base} state={initialState} wireTokens={300} />);
+    const frame = lastFrame() ?? "";
+    expect(frame).toContain("300 tok");
+    expect(frame).not.toContain("ledger");
+  });
+});
+
+describe("interactive prompt", () => {
+  const base = {
+    tier: "private" as const,
+    model: "m",
+    pending: null,
+    onAnswer: () => {},
+    interrupting: false,
+  };
+
+  it("shows the input box with what has been typed", () => {
+    const { lastFrame } = render(
+      <App
+        {...base}
+        state={initialState}
+        input={{ ...emptyInput, value: "fix the test", cursor: 12 }}
+        onKey={() => {}}
+      />,
+    );
+    expect(lastFrame()).toContain("fix the test");
+  });
+
+  it("invites a task when the box is empty", () => {
+    const { lastFrame } = render(
+      <App {...base} state={initialState} input={emptyInput} onKey={() => {}} />,
+    );
+    expect(lastFrame()).toContain("/help");
+  });
+
+  it("stops taking keys while the agent is working", async () => {
+    const keys: string[] = [];
+    const { stdin } = render(
+      <App {...base} state={initialState} input={emptyInput} onKey={(k) => keys.push(k)} busy />,
+    );
+    stdin.write("x");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(keys).toEqual([]);
+  });
+
+  it("reports Ctrl-C to the session rather than swallowing it", async () => {
+    let interrupts = 0;
+    const { stdin } = render(
+      <App {...base} state={initialState} onInterrupt={() => interrupts++} />,
+    );
+    stdin.write("\u0003");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(interrupts).toBe(1);
+  });
+
+  it("echoes what the user asked for into the scrollback", () => {
+    const state = append(initialState, { kind: "user", text: "make it faster" });
+    const { lastFrame } = render(<App {...base} state={state} />);
+    expect(lastFrame()).toContain("make it faster");
+  });
+
+  it("prints a warning line when the privacy tier is lowered", () => {
+    const state = append(initialState, { kind: "warning", text: "Privacy tier lowered: tee → open." });
+    const { lastFrame } = render(<App {...base} state={state} />);
+    expect(lastFrame()).toContain("Privacy tier lowered");
+  });
+});

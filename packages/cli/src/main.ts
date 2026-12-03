@@ -1,0 +1,439 @@
+import { parseArgs } from "node:util";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  VeniceClient,
+  createReplayClient,
+  type PrivacyTier,
+  PrivacyUnavailableError,
+  VeniceHttpError,
+} from "@bauta/venice";
+import {
+  Agent,
+  Charter,
+  Daybook,
+  DEFAULT_TOOLS,
+  DEMO_TASK,
+  McpHub,
+  ToolRegistry,
+  createDemoProject,
+  demoScript,
+  loadMcpConfig,
+  type AgentResult,
+} from "@bauta/core";
+import { loadApiKey } from "./env.js";
+import { makeApprover } from "./approve.js";
+import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
+import { checkForUpdate, formatNotice } from "./update.js";
+import { startTui, type TuiHandle } from "./tui/run.js";
+import { isCommand, runCommand } from "./commands.js";
+
+export const VERSION = "0.1.0";
+
+const USAGE = `
+${bold("bauta")} — masked coding agent
+
+  bauta                       start an interactive session
+  bauta "<task>"              run one task and exit
+  bauta --resume              continue the most recent session
+  bauta --resume <id> "<task>"  continue a specific session
+  bauta --sessions            list sessions in this directory
+  bauta --demo                run the agent on a throwaway project, no API key needed
+
+Options
+  --model <id>       model to use (default: picked from the catalogue)
+  --privacy <tier>   open | private | tee | sealed   (default: private)
+  --cwd <path>       working directory
+  --max-turns <n>    stop after n turns (default: 50)
+  --yes              approve every tool call (hard denials still apply)
+  --unbound          use the uncensored model
+  --interactive, -i  keep the session open after the task instead of exiting
+  --plain            stream to stdout instead of the full-screen interface
+  --no-update-check  skip the version check (also: BAUTA_NO_UPDATE_CHECK=1, CI)
+  --version
+  --help
+
+In an interactive session: /help /charter /ledger /model /privacy /resume /clear /exit
+Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
+`;
+
+export async function main(argv: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      model: { type: "string" },
+      privacy: { type: "string" },
+      cwd: { type: "string" },
+      "max-turns": { type: "string" },
+      resume: { type: "string" },
+      sessions: { type: "boolean", default: false },
+      yes: { type: "boolean", default: false },
+      unbound: { type: "boolean", default: false },
+      demo: { type: "boolean", default: false },
+      "update-check": { type: "boolean", default: true },
+      plain: { type: "boolean", default: false },
+      interactive: { type: "boolean", short: "i", default: false },
+      version: { type: "boolean", default: false },
+      help: { type: "boolean", default: false },
+    },
+  });
+
+  if (values.version) {
+    process.stdout.write(`${VERSION}\n`);
+    return 0;
+  }
+  if (values.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+
+  // Kicked off here and awaited at the very end: the check must never delay
+  // the task, and a slow or dead endpoint must never block it either.
+  const update = checkForUpdate({ current: VERSION, disabled: !values["update-check"] });
+  // The demo runs through exactly the same path as a real session — same
+  // interface, same charter, same approvals — with the model replaced by a
+  // recording and the project thrown away afterwards. Routing it anywhere else
+  // would mean demonstrating code the user does not actually run.
+  const demo = values.demo;
+  const cwd = demo ? await createDemoProject() : values.cwd ?? process.cwd();
+
+  if (values.sessions) return listSessions(cwd);
+
+  // --resume with no id means "the most recent one"; node:util gives us an
+  // empty string for a bare flag that declares a string type.
+  const resumeId = values.resume === "" ? "latest" : values.resume ?? null;
+  const task = demo ? positionals.join(" ").trim() || DEMO_TASK : positionals.join(" ").trim();
+  // No task and no terminal to ask at: there is nothing to do but explain.
+  if (!task && !resumeId && !(process.stdout.isTTY === true && !values.plain)) {
+    process.stdout.write(USAGE);
+    return 1;
+  }
+  const apiKey = demo ? "demo" : await loadApiKey(cwd);
+  if (!apiKey) {
+    process.stderr.write(
+      `${red("No Venice API key.")}\n` +
+        `Set VENICE_API_KEY, or put it in .env.local next to the project.\n` +
+        `Get one at https://venice.ai/settings/api\n\n` +
+        `${dim("To see the agent work without a key: bauta --demo")}\n`,
+    );
+    return 1;
+  }
+
+  let tier = (values.privacy ?? "private") as PrivacyTier;
+  let client = demo ? createReplayClient(demoScript()) : new VeniceClient({ apiKey, tier });
+
+  let chosenModel = values.model ?? null;
+  let contextLimit: number | undefined;
+  if (demo) {
+    chosenModel = "demo-model";
+    process.stdout.write(
+      `${bold("bauta demo")} ${dim("— recorded model, real tools, real files")}\n` +
+        `${dim(`project: ${cwd}`)}\n\n`,
+    );
+  }
+  try {
+    if (demo) throw new DemoSkip();
+    const models = await client.models();
+    if (values.unbound) {
+      const uncensored = [...models.values()].find((m) => m.traits.includes("most_uncensored"));
+      if (!uncensored) {
+        process.stderr.write(`${red("No model in the catalogue has the most_uncensored trait.")}\n`);
+        return 1;
+      }
+      chosenModel = uncensored.id;
+    }
+    if (!chosenModel) {
+      const candidate = [...models.values()].find((m) => m.supportsFunctionCalling);
+      if (!candidate) {
+        process.stderr.write(`${red("No model in the catalogue supports tool calling.")}\n`);
+        return 1;
+      }
+      chosenModel = candidate.id;
+    }
+    contextLimit = models.get(chosenModel)?.contextLength ?? undefined;
+    // Fail closed before any prompt text is sent anywhere.
+    await client.verifyTier(chosenModel);
+  } catch (err) {
+    // The demo has no catalogue to ask and no tier to verify.
+    if (!(err instanceof DemoSkip)) {
+    if (err instanceof PrivacyUnavailableError) {
+      process.stderr.write(
+        `${red("Refusing to run.")} ${err.message}\n` +
+          `${dim("bauta does not quietly fall back to a weaker tier. Pick another model or lower --privacy deliberately.")}\n`,
+      );
+      return 1;
+    }
+    if (err instanceof VeniceHttpError && err.isAuth) {
+      process.stderr.write(`${red("Venice rejected the API key.")}\n`);
+      return 1;
+    }
+    throw err;
+    }
+  }
+
+  // Past the catalogue check the model is settled. The guard is not reachable
+  // in practice — every branch above either sets one or returns — but it keeps
+  // the rest of the function honest about working with a real model id.
+  if (!chosenModel) {
+    process.stderr.write(`${red("No model was chosen.")}\n`);
+    return 1;
+  }
+  let model: string = chosenModel;
+
+  let daybook: Daybook;
+  if (resumeId) {
+    const reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
+    if (!reopened) {
+      process.stderr.write(`${red("No session to resume here.")} ${dim("Try bauta --sessions")}\n`);
+      return 1;
+    }
+    daybook = reopened;
+    process.stdout.write(
+      `${dim(`resumed ridotto ${daybook.id} — ${daybook.messages.length} messages, ${daybook.info.turns} turns`)}\n`,
+    );
+  } else {
+    daybook = await Daybook.create(cwd, { cwd, model, tier, task });
+  }
+
+  // MCP servers from .bauta/mcp.json. One that will not start is reported and
+  // skipped; the session continues with the tools that did come up.
+  const mcp = await McpHub.connect(await loadMcpConfig(cwd), { cwd });
+  for (const failure of mcp.errors) {
+    process.stderr.write(`${yellow(`MCP server "${failure.server}" did not start.`)} ${dim(failure.message)}\n`);
+  }
+  if (mcp.tools().length > 0) {
+    process.stdout.write(`${dim(`${mcp.tools().length} MCP tools available`)}\n`);
+  }
+
+  const charter = await Charter.load(cwd);
+  const registry = new ToolRegistry([...DEFAULT_TOOLS, ...mcp.tools()]);
+
+  // The full-screen interface needs a real terminal. In a pipe, a CI job or
+  // behind --plain it would emit redraw escapes into the log, so fall back.
+  const useTui = !values.plain && process.stdout.isTTY === true;
+  // With no task to run, the only sensible thing is to ask for one — but only
+  // if there is somebody at a terminal to ask. `-i` keeps the session open
+  // after a task given on the command line.
+  const interactive = useTui && (!task || values.interactive);
+
+  let tuiRef: TuiHandle | null = null;
+  let controller = new AbortController();
+  let interrupted = false;
+  const onInterrupt = (): void => {
+    if (interrupted) process.exit(130);
+    interrupted = true;
+    controller.abort();
+    if (tuiRef) tuiRef.setInterrupting(true);
+    else process.stdout.write(`\n${yellow("Interrupting… press Ctrl-C again to quit.")}\n`);
+  };
+  process.on("SIGINT", onInterrupt);
+
+  const tui = useTui
+    ? startTui({
+        tier,
+        model,
+        version: VERSION,
+        contextLimit: contextLimit ?? null,
+        ridotto: daybook.id,
+        interactive,
+        onInterrupt,
+      })
+    : null;
+  tuiRef = tui;
+
+  let turns = 0;
+  let agent = makeAgent();
+
+  function makeAgent(): Agent {
+    return new Agent({
+      client,
+      model,
+      cwd,
+      charter,
+      registry,
+      daybook,
+      maxTurns: values["max-turns"] ? Number(values["max-turns"]) : undefined,
+      ...(contextLimit !== undefined ? { contextLimit } : {}),
+      approve: values.yes
+        ? async () => true
+        : tui
+          ? (req) => tui.approve(req)
+          : makeApprover({ autoYes: false, ...(demo ? { assume: "yes" as const } : {}) }),
+      onEvent: (e) => {
+        if (e.type === "turn") turns = e.n;
+        if (tui) tui.onEvent(e);
+        else renderEvent(e);
+      },
+    });
+  }
+
+  async function runTask(what: string): Promise<AgentResult> {
+    // A fresh controller per task: an interrupted task must not leave the next
+    // one cancelled before it starts.
+    controller = new AbortController();
+    interrupted = false;
+    tui?.setInterrupting(false);
+    tui?.setBusy(true);
+    try {
+      return await agent.run(what, { signal: controller.signal });
+    } catch (err) {
+      // One failed task must not end the session: say what happened and give
+      // the prompt back.
+      const message = (err as Error).message;
+      if (tui) tui.say({ kind: "warning", text: message });
+      else process.stderr.write(`\n${red(message)}\n`);
+      return { messages: agent.messages, turns, reason: "aborted", finalText: "", usage: null };
+    } finally {
+      tui?.setBusy(false);
+      tui?.setUsage(agent.wireTokens, contextLimit ?? null);
+      await daybook.flush();
+    }
+  }
+
+  if (!tui) process.stdout.write(`${statusLine(tier, model, 0)}\n\n`);
+
+  let last: AgentResult | null = null;
+
+  if (task || resumeId) {
+    last = await runTask(task || "Continue where we left off.");
+    if (interactive) tui!.nextTask();
+  }
+
+  if (interactive) {
+    // Interactive session: ask, run, ask again. Commands are answered here and
+    // never reach the model.
+    for (;;) {
+      const line = await tui!.ask();
+      if (line === null) break;
+
+      if (isCommand(line)) {
+        const result = runCommand(line, {
+          charter,
+          daybook,
+          messages: agent.messages,
+          wireTokens: agent.wireTokens,
+          contextLimit: contextLimit ?? null,
+          model,
+          tier,
+          version: VERSION,
+          cwd,
+        });
+
+        if (result.unknown) {
+          tui!.say({ kind: "note", text: `No such command: ${result.unknown}. Try /help` });
+          continue;
+        }
+        if (result.text) tui!.say({ kind: "note", text: result.text });
+        if (result.exit) break;
+
+        if ((result.setModel || result.setTier) && demo) {
+          // The demo has a recorded model and no catalogue. Verifying a change
+          // would mean a real request to Venice, which the demo must never make.
+          tui!.say({
+            kind: "note",
+            text: "Not in the demo: there is one recorded model and no catalogue to check against.",
+          });
+          continue;
+        }
+
+        if (result.setModel) {
+          // Changing the model means re-checking that the tier still holds for
+          // it. Refusing here is the whole promise of the product.
+          try {
+            await client.verifyTier(result.setModel);
+          } catch (err) {
+            tui!.say({ kind: "warning", text: `Keeping ${model}: ${(err as Error).message}` });
+            continue;
+          }
+          model = result.setModel;
+          contextLimit = (await client.models()).get(model)?.contextLength ?? undefined;
+          tui!.setModel(model);
+          tui!.setUsage(agent.wireTokens, contextLimit ?? null);
+          agent = makeAgent();
+        }
+
+        if (result.setTier) {
+          try {
+            await new VeniceClient({ apiKey, tier: result.setTier }).verifyTier(model);
+          } catch (err) {
+            tui!.say({ kind: "warning", text: `Keeping ${tier}: ${(err as Error).message}` });
+            continue;
+          }
+          tier = result.setTier;
+          client = new VeniceClient({ apiKey, tier });
+          tui!.setTier(tier);
+          agent = makeAgent();
+        }
+
+        if (result.clear) {
+          // A new ridotto rather than a rewritten one: the old daybook stays
+          // on disk exactly as it was written.
+          daybook = await Daybook.create(cwd, { cwd, model, tier, task: "(cleared)" });
+          agent = makeAgent();
+          tui!.setUsage(0, contextLimit ?? null);
+        }
+        continue;
+      }
+
+      tui!.say({ kind: "user", text: line });
+      last = await runTask(line);
+      tui!.nextTask();
+    }
+  }
+
+  await mcp.close();
+  if (tui) await tui.stop();
+  else {
+    process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`· ridotto ${daybook.id}`)}\n`);
+  }
+
+  const notice = await update;
+  if (notice) process.stdout.write(`\n${dim(formatNotice(notice))}\n`);
+
+  return last === null || last.reason === "stop" ? 0 : 1;
+}
+
+async function listSessions(cwd: string): Promise<number> {
+  const sessions = await Daybook.list(cwd);
+  if (sessions.length === 0) {
+    process.stdout.write(`${dim("No sessions recorded in this directory.")}\n`);
+    return 0;
+  }
+  for (const s of sessions) {
+    const when = s.updatedAt.replace("T", " ").slice(0, 16);
+    process.stdout.write(
+      `${bold(s.id)}  ${dim(when)}  ${dim(`${s.turns} turns`)}  ${s.task.slice(0, 60)}\n`,
+    );
+  }
+  return 0;
+}
+
+/** Thrown to skip the catalogue check in demo mode, where there is no catalogue. */
+class DemoSkip extends Error {}
+
+/**
+ * Is this file the process entrypoint?
+ *
+ * Compared through realpath: when the binary is reached via a symlink on PATH,
+ * argv[1] is the link ("…/bin/bauta") while import.meta.url is the real file
+ * ("…/dist/main.js"), so a naive name comparison silently runs nothing at all.
+ */
+function isEntrypoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntrypoint() || process.env.BAUTA_FORCE_MAIN) {
+  main(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      process.stderr.write(`${red("bauta failed:")} ${(err as Error).message}\n`);
+      process.exit(1);
+    });
+}
