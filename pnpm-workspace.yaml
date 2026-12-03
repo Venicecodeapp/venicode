@@ -1,0 +1,21 @@
+packages:
+  - "packages/*"
+  - "harness"
+
+allowBuilds:
+  # Windows installer tooling from electron-builder: its postinstall is not
+  # needed to build for macOS or Linux.
+  electron-winstaller: false
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - electron@45.6.0
+
+onlyBuiltDependencies:
+  - esbuild
+
+
+# Concrete ranges (^0.1.0) rather than `workspace:*`, so the published manifest
+# says exactly what a consumer gets — and this tells pnpm to still satisfy them
+# from the workspace while developing.
+linkWorkspacePackages: true
