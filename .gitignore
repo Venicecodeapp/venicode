@@ -7,3 +7,4 @@ spike/out/
 *.log
 .DS_Store
 release/
+build/icon.icns
