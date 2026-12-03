@@ -1,0 +1,14 @@
+{
+  "name": "@bauta/harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Task scenarios: the assembled agent, driven end to end with a recorded model",
+  "scripts": {
+    "harness": "node --experimental-strip-types run.ts"
+  },
+  "dependencies": {
+    "@bauta/core": "^0.1.0",
+    "@bauta/venice": "^0.1.0"
+  }
+}
