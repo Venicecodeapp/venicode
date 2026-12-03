@@ -1,0 +1,36 @@
+# Packaging for the desktop app.
+#
+# Everything bauta needs at runtime is already bundled into dist/ by tsup, so
+# the app ships without node_modules: `files` deliberately lists only the
+# build output and the package manifest.
+appId: sh.bauta.desktop
+productName: bauta
+copyright: Copyright © 2026 bauta contributors
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - package.json
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+  # Unsigned by default: signing needs the maintainer's Apple ID, and a build
+  # that silently produces an unsigned artifact under a signing config is
+  # worse than one that is honest about it.
+  identity: null
+  darkModeSupport: true
+
+win:
+  target: [nsis]
+
+linux:
+  target: [AppImage]
+  category: Development
+
+npmRebuild: false

@@ -1,0 +1,176 @@
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { join } from "node:path";
+import { Daybook } from "@bauta/core";
+import { VeniceClient, type PrivacyTier } from "@bauta/venice";
+import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
+import { DesktopSession, type ApprovalDecision } from "./session.js";
+import { createDemoProject, DEMO_TASK } from "./demo.js";
+
+let window: BrowserWindow | null = null;
+let session: DesktopSession | null = null;
+let config: AppConfig;
+
+async function createWindow(): Promise<void> {
+  window = new BrowserWindow({
+    width: 1100,
+    height: 760,
+    minWidth: 720,
+    minHeight: 520,
+    title: "bauta",
+    backgroundColor: "#14110F",
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    webPreferences: {
+      preload: join(__dirname, "../preload/index.cjs"),
+      // A tool that promises privacy does not get to be careless with its own
+      // renderer: no node, isolated context, sandboxed.
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  // Never let the page navigate itself somewhere else, and open real links
+  // in the user's browser rather than inside the app.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+
+  session = new DesktopSession(window);
+  await window.loadFile(join(__dirname, "../renderer/index.html"));
+}
+
+app.whenReady().then(async () => {
+  config = await loadConfig();
+  registerHandlers();
+  await createWindow();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+function registerHandlers(): void {
+  ipcMain.handle("config:get", async () => ({
+    ...config,
+    apiKeySealed: null,
+    hasApiKey: (await resolveApiKey(config)) !== null,
+  }));
+
+  ipcMain.handle("config:set", async (_e, patch: Partial<AppConfig>) => {
+    config = { ...config, ...patch, apiKeySealed: config.apiKeySealed };
+    await saveConfig(config);
+    return { ok: true };
+  });
+
+  ipcMain.handle("config:set-key", async (_e, key: string) => {
+    const sealed = sealApiKey(key);
+    if (!sealed) {
+      return { ok: false, error: "This system cannot encrypt stored secrets. Use VENICE_API_KEY instead." };
+    }
+    config = { ...config, apiKeySealed: sealed };
+    await saveConfig(config);
+    return { ok: true };
+  });
+
+  ipcMain.handle("dialog:pick-folder", async () => {
+    if (!window) return null;
+    const result = await dialog.showOpenDialog(window, {
+      properties: ["openDirectory", "createDirectory"],
+      defaultPath: config.cwd || app.getPath("home"),
+    });
+    if (result.canceled || !result.filePaths[0]) return null;
+    config = { ...config, cwd: result.filePaths[0] };
+    await saveConfig(config);
+    return config.cwd;
+  });
+
+  ipcMain.handle("venice:models", async () => {
+    const apiKey = await resolveApiKey(config);
+    if (!apiKey) return { ok: false, error: "No API key." };
+    try {
+      const models = await new VeniceClient({ apiKey }).models();
+      return {
+        ok: true,
+        models: [...models.values()].map((m) => ({
+          id: m.id,
+          privacy: m.privacy,
+          supportsE2EE: m.supportsE2EE,
+          supportsTeeAttestation: m.supportsTeeAttestation,
+          supportsFunctionCalling: m.supportsFunctionCalling,
+          traits: m.traits,
+        })),
+      };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  ipcMain.handle("session:list", async (_e, cwd: string) => Daybook.list(cwd || config.cwd));
+
+  ipcMain.handle("session:load", async (_e, { cwd, id }: { cwd: string; id: string }) => {
+    try {
+      const db = await Daybook.open(cwd || config.cwd, id);
+      return { ok: true, meta: db.info, messages: db.messages };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  ipcMain.handle("session:start", async (_e, options: {
+    task: string;
+    demo?: boolean;
+    resumeId?: string | null;
+    tier?: PrivacyTier;
+    model?: string;
+  }) => {
+    if (!session) return { ok: false, error: "No window." };
+
+    const demo = options.demo === true;
+    const cwd = demo ? await createDemoProject() : config.cwd;
+    if (!cwd) return { ok: false, error: "Choose a project folder first." };
+
+    const apiKey = demo ? null : await resolveApiKey(config);
+    let model = options.model ?? config.model;
+
+    if (!demo) {
+      if (!apiKey) {
+        return { ok: false, error: "No Venice API key. Add one in settings, or run the demo." };
+      }
+      if (!model) {
+        try {
+          const models = await new VeniceClient({ apiKey }).models();
+          model = [...models.values()].find((m) => m.supportsFunctionCalling)?.id ?? null;
+        } catch (err) {
+          return { ok: false, error: (err as Error).message };
+        }
+      }
+      if (!model) return { ok: false, error: "No model in the catalogue supports tool calling." };
+    }
+
+    return session.start({
+      task: demo ? DEMO_TASK : options.task,
+      cwd,
+      model: model ?? "demo-model",
+      tier: options.tier ?? config.tier,
+      apiKey,
+      demo,
+      resumeId: options.resumeId ?? null,
+    });
+  });
+
+  ipcMain.handle("session:abort", () => {
+    session?.abort();
+    return { ok: true };
+  });
+
+  ipcMain.handle("approval:respond", (_e, { id, decision }: { id: string; decision: ApprovalDecision }) => {
+    session?.respond(id, decision);
+    return { ok: true };
+  });
+}

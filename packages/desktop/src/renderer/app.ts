@@ -1,0 +1,371 @@
+/// <reference lib="dom" />
+import type { AgentEvent, DiffLine, RidottoMeta } from "@bauta/core";
+
+interface ApprovalPayload {
+  id: string;
+  tool: string;
+  target: string;
+  title: string;
+  diff: DiffLine[];
+  body: string;
+  stats: { added: number; removed: number };
+}
+
+interface ConfigPayload {
+  cwd: string;
+  model: string | null;
+  tier: string;
+  hasApiKey: boolean;
+}
+
+interface StartResult { ok: boolean; error?: string; sessionId?: string }
+interface ModelRow { id: string; supportsFunctionCalling: boolean; supportsE2EE: boolean; traits: string[] }
+
+declare global {
+  interface Window {
+    bauta: {
+      getConfig(): Promise<ConfigPayload>;
+      setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean }>;
+      setApiKey(key: string): Promise<{ ok: boolean; error?: string }>;
+      pickFolder(): Promise<string | null>;
+      listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
+      listSessions(cwd: string): Promise<RidottoMeta[]>;
+      loadSession(cwd: string, id: string): Promise<{ ok: boolean; messages?: Array<{ role: string; content: string | null }> }>;
+      start(options: { task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string }): Promise<StartResult>;
+      abort(): Promise<unknown>;
+      respondApproval(id: string, decision: string): Promise<unknown>;
+      onEvent(fn: (event: AgentEvent) => void): () => void;
+      onApproval(fn: (req: ApprovalPayload) => void): () => void;
+      onFinished(fn: (result: { reason: string; turns: number; sessionId: string }) => void): () => void;
+      onError(fn: (err: { message: string }) => void): () => void;
+    };
+  }
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const transcript = $("transcript");
+const empty = $("empty");
+const input = $<HTMLTextAreaElement>("input");
+const sendBtn = $<HTMLButtonElement>("send-btn");
+const stopBtn = $<HTMLButtonElement>("stop-btn");
+const composerHint = $("composer-hint");
+const badge = $("badge");
+const modelLabel = $("model");
+const turnsLabel = $("turns");
+
+let config: ConfigPayload = { cwd: "", model: null, tier: "private", hasApiKey: false };
+let running = false;
+let activeSessionId: string | null = null;
+/** The element the model's text is currently streaming into. */
+let streamTarget: HTMLElement | null = null;
+
+const TIER_BADGE: Record<string, string> = {
+  open: "○ open", private: "◐ private", tee: "◑ tee", sealed: "● sealed",
+};
+
+async function boot(): Promise<void> {
+  config = await window.bauta.getConfig();
+  renderConfig();
+  await refreshSessions();
+  wire();
+}
+
+function renderConfig(): void {
+  $("folder-path").textContent = config.cwd || "Choose a folder…";
+  badge.textContent = TIER_BADGE[config.tier] ?? config.tier;
+  badge.dataset.tier = config.tier;
+  modelLabel.textContent = config.model ?? "auto";
+  $<HTMLSelectElement>("tier").value = config.tier;
+  $("key-state").textContent = config.hasApiKey
+    ? "A key is available. Env and .env.local take precedence over the stored one."
+    : "No key yet. Paste one here, or set VENICE_API_KEY.";
+}
+
+function clearTranscript(): void {
+  transcript.replaceChildren();
+  streamTarget = null;
+}
+
+function line(cls: string, text: string): HTMLElement {
+  const el = document.createElement("div");
+  el.className = cls;
+  el.textContent = text;
+  transcript.append(el);
+  transcript.scrollTop = transcript.scrollHeight;
+  return el;
+}
+
+function toolLine(name: string, target: string): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "tool";
+  const dot = document.createElement("span");
+  dot.textContent = "⏺";
+  const nameEl = document.createElement("span");
+  nameEl.className = "name";
+  nameEl.textContent = name;
+  const targetEl = document.createElement("span");
+  targetEl.className = "target";
+  targetEl.textContent = target;
+  const mark = document.createElement("span");
+  mark.className = "mark";
+  row.append(dot, nameEl, targetEl, mark);
+  transcript.append(row);
+  transcript.scrollTop = transcript.scrollHeight;
+  return row;
+}
+
+const pendingTools = new Map<string, HTMLElement>();
+
+function onAgentEvent(event: AgentEvent): void {
+  if (empty.isConnected) empty.remove();
+
+  switch (event.type) {
+    case "turn":
+      turnsLabel.textContent = `turn ${event.n}`;
+      streamTarget = null;
+      break;
+    case "text":
+      if (!streamTarget) streamTarget = line("msg assistant", "");
+      streamTarget.textContent += event.text;
+      transcript.scrollTop = transcript.scrollHeight;
+      break;
+    case "tool-start": {
+      streamTarget = null;
+      pendingTools.set(`${event.name}:${event.target}`, toolLine(event.name, event.target));
+      break;
+    }
+    case "tool-end": {
+      const key = `${event.name}:${event.target}`;
+      const row = pendingTools.get(key);
+      pendingTools.delete(key);
+      const mark = row?.querySelector(".mark");
+      if (mark) {
+        mark.textContent = event.ok ? "✓" : "✗";
+        mark.className = event.ok ? "mark mark-ok" : "mark mark-fail";
+      }
+      if (!event.ok) {
+        const err = document.createElement("div");
+        err.className = "tool-error";
+        err.textContent = event.result.split("\n")[0] ?? "";
+        transcript.append(err);
+      }
+      break;
+    }
+    case "ledger": {
+      streamTarget = null;
+      const note = line("msg note", "");
+      const what = [
+        event.summarised > 0 ? `folded ${event.summarised} older messages` : null,
+        event.elided > 0 ? `trimmed ${event.elided} oversized tool results` : null,
+      ].filter(Boolean).join(" and ");
+      note.textContent =
+        `\u23af ledger \u2014 ${what} ` +
+        `(${event.before.toLocaleString()} \u2192 ${event.after.toLocaleString()} tokens)`;
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function showApproval(req: ApprovalPayload): void {
+  $("approval-title").textContent = req.title;
+  $("approval-stats").textContent =
+    req.stats.added || req.stats.removed ? `+${req.stats.added} −${req.stats.removed}` : "";
+
+  const body = $("approval-body");
+  body.replaceChildren();
+  if (req.diff.length === 0) {
+    body.textContent = req.body;
+  } else {
+    for (const diffLine of req.diff) {
+      const span = document.createElement("span");
+      span.className = diffLine.kind;
+      const prefix = diffLine.kind === "add" ? "+" : diffLine.kind === "del" ? "-" : diffLine.kind === "ctx" ? " " : "";
+      span.textContent = `${prefix}${diffLine.text}\n`;
+      body.append(span);
+    }
+  }
+
+  const overlay = $("approval");
+  overlay.hidden = false;
+
+  const answer = (decision: string) => {
+    overlay.hidden = true;
+    void window.bauta.respondApproval(req.id, decision);
+  };
+  $("approve-yes").onclick = () => answer("yes");
+  $("approve-no").onclick = () => answer("no");
+  $("approve-always").onclick = () => answer("always");
+}
+
+function setRunning(next: boolean): void {
+  running = next;
+  sendBtn.disabled = next;
+  stopBtn.hidden = !next;
+  composerHint.textContent = next ? "working…" : "";
+}
+
+async function refreshSessions(): Promise<void> {
+  const list = $("sessions");
+  list.replaceChildren();
+  if (!config.cwd) return;
+
+  for (const meta of await window.bauta.listSessions(config.cwd)) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    if (meta.id === activeSessionId) btn.classList.add("active");
+    btn.append(document.createTextNode(meta.task || meta.id));
+    const sub = document.createElement("span");
+    sub.className = "meta";
+    sub.textContent = `${meta.updatedAt.replace("T", " ").slice(0, 16)} · ${meta.turns} turns`;
+    btn.append(sub);
+    btn.onclick = () => void openSession(meta);
+    li.append(btn);
+    list.append(li);
+  }
+}
+
+async function openSession(meta: RidottoMeta): Promise<void> {
+  const loaded = await window.bauta.loadSession(config.cwd, meta.id);
+  if (!loaded.ok) return;
+  activeSessionId = meta.id;
+  clearTranscript();
+  for (const message of loaded.messages ?? []) {
+    if (message.role === "user") line("msg user", message.content ?? "");
+    else if (message.role === "assistant" && message.content) line("msg assistant", message.content);
+  }
+  line("msg system", `— resumed ridotto ${meta.id} —`);
+  await refreshSessions();
+}
+
+async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> {
+  if (running || (!task && !opts.demo)) return;
+  if (empty.isConnected) empty.remove();
+  if (task) line("msg user", task);
+
+  setRunning(true);
+  const result = await window.bauta.start({
+    task,
+    demo: opts.demo === true,
+    resumeId: activeSessionId,
+    tier: config.tier,
+    ...(config.model ? { model: config.model } : {}),
+  });
+
+  if (!result.ok) {
+    line("msg error", result.error ?? "Could not start.");
+    setRunning(false);
+    return;
+  }
+  activeSessionId = result.sessionId ?? null;
+}
+
+function wire(): void {
+  window.bauta.onEvent(onAgentEvent);
+  window.bauta.onApproval(showApproval);
+  window.bauta.onError((err) => {
+    line("msg error", err.message);
+    setRunning(false);
+  });
+  window.bauta.onFinished((result) => {
+    setRunning(false);
+    turnsLabel.textContent = `${result.turns} turns`;
+    if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
+    if (result.reason === "aborted") line("msg system", "Interrupted.");
+    activeSessionId = result.sessionId;
+    void refreshSessions();
+  });
+
+  $<HTMLFormElement>("composer").onsubmit = (e) => {
+    e.preventDefault();
+    const task = input.value.trim();
+    input.value = "";
+    void send(task);
+  };
+
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      $<HTMLFormElement>("composer").requestSubmit();
+    }
+  };
+
+  stopBtn.onclick = () => void window.bauta.abort();
+
+  $("demo-btn").onclick = () => {
+    clearTranscript();
+    activeSessionId = null;
+    line("msg system", "Demo: a throwaway project and a scripted model. Everything else is real.");
+    void send("", { demo: true });
+  };
+
+  $("new-btn").onclick = () => {
+    activeSessionId = null;
+    clearTranscript();
+    transcript.append(empty);
+    void refreshSessions();
+  };
+
+  $("folder-btn").onclick = async () => {
+    const picked = await window.bauta.pickFolder();
+    if (!picked) return;
+    config = { ...config, cwd: picked };
+    activeSessionId = null;
+    renderConfig();
+    await refreshSessions();
+  };
+
+  $("settings-btn").onclick = () => { $("settings").hidden = false; };
+  $("settings-close").onclick = async () => {
+    $("settings").hidden = true;
+    const key = $<HTMLInputElement>("api-key").value.trim();
+    if (key) {
+      const stored = await window.bauta.setApiKey(key);
+      $<HTMLInputElement>("api-key").value = "";
+      if (!stored.ok) line("msg error", stored.error ?? "Could not store the key.");
+    }
+    config = await window.bauta.getConfig();
+    renderConfig();
+  };
+
+  $<HTMLSelectElement>("tier").onchange = async (e) => {
+    const tier = (e.target as HTMLSelectElement).value;
+    config = { ...config, tier };
+    await window.bauta.setConfig({ tier });
+    renderConfig();
+  };
+
+  $<HTMLSelectElement>("model-select").onchange = async (e) => {
+    const model = (e.target as HTMLSelectElement).value || null;
+    config = { ...config, model };
+    await window.bauta.setConfig({ model });
+    renderConfig();
+  };
+
+  $("refresh-models").onclick = async () => {
+    const result = await window.bauta.listModels();
+    const select = $<HTMLSelectElement>("model-select");
+    if (!result.ok) {
+      $("key-state").textContent = result.error ?? "Could not reach Venice.";
+      return;
+    }
+    select.replaceChildren();
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "auto — first that can call tools";
+    select.append(auto);
+    for (const model of result.models ?? []) {
+      if (!model.supportsFunctionCalling) continue;
+      const option = document.createElement("option");
+      option.value = model.id;
+      option.textContent = model.supportsE2EE ? `${model.id} — E2EE` : model.id;
+      select.append(option);
+    }
+    select.value = config.model ?? "";
+  };
+}
+
+void boot();

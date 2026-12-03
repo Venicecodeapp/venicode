@@ -1,0 +1,30 @@
+{
+  "name": "@bauta/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "bauta desktop \u2014 masked coding agent on Venice",
+  "main": "./dist/main/index.cjs",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsup && node scripts/copy-renderer.mjs",
+    "start": "pnpm build && electron .",
+    "typecheck": "tsc --noEmit",
+    "package": "pnpm build && electron-builder --publish never",
+    "package:dir": "pnpm build && electron-builder --dir --publish never"
+  },
+  "dependencies": {
+    "@bauta/core": "^0.1.0",
+    "@bauta/venice": "^0.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bauta-sh/bauta.git"
+  }
+}

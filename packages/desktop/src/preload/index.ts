@@ -1,0 +1,46 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+/**
+ * The only surface the renderer gets. No node, no fs, no network —
+ * everything goes through these named channels.
+ */
+const api = {
+  getConfig: () => ipcRenderer.invoke("config:get"),
+  setConfig: (patch: unknown) => ipcRenderer.invoke("config:set", patch),
+  setApiKey: (key: string) => ipcRenderer.invoke("config:set-key", key),
+  pickFolder: () => ipcRenderer.invoke("dialog:pick-folder"),
+
+  listModels: () => ipcRenderer.invoke("venice:models"),
+  listSessions: (cwd: string) => ipcRenderer.invoke("session:list", cwd),
+  loadSession: (cwd: string, id: string) => ipcRenderer.invoke("session:load", { cwd, id }),
+
+  start: (options: unknown) => ipcRenderer.invoke("session:start", options),
+  abort: () => ipcRenderer.invoke("session:abort"),
+  respondApproval: (id: string, decision: string) =>
+    ipcRenderer.invoke("approval:respond", { id, decision }),
+
+  onEvent: (fn: (event: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => fn(payload);
+    ipcRenderer.on("agent:event", listener);
+    return () => ipcRenderer.removeListener("agent:event", listener);
+  },
+  onApproval: (fn: (req: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => fn(payload);
+    ipcRenderer.on("approval:request", listener);
+    return () => ipcRenderer.removeListener("approval:request", listener);
+  },
+  onFinished: (fn: (result: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => fn(payload);
+    ipcRenderer.on("agent:finished", listener);
+    return () => ipcRenderer.removeListener("agent:finished", listener);
+  },
+  onError: (fn: (err: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => fn(payload);
+    ipcRenderer.on("agent:error", listener);
+    return () => ipcRenderer.removeListener("agent:error", listener);
+  },
+};
+
+contextBridge.exposeInMainWorld("bauta", api);
+
+export type BautaApi = typeof api;

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self';">
+<title>bauta</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand">
+      <img src="mark.svg" alt="" class="mark" width="20" height="20">
+      <span class="wordmark">bauta</span>
+    </div>
+    <div class="status" id="status">
+      <span class="badge" id="badge">◐ private</span>
+      <span class="sep">·</span>
+      <span id="model">no model</span>
+      <span class="sep">·</span>
+      <span id="turns">idle</span>
+    </div>
+    <div class="titlebar-actions">
+      <button id="settings-btn" class="ghost" type="button">Settings</button>
+    </div>
+  </header>
+
+  <main>
+    <aside class="sidebar">
+      <div class="folder">
+        <div class="label">Project</div>
+        <button id="folder-btn" class="folder-btn" type="button"><span id="folder-path">Choose a folder…</span></button>
+      </div>
+      <div class="sessions-head">
+        <span class="label">Ridotti</span>
+        <button id="new-btn" class="ghost small" type="button">New</button>
+      </div>
+      <ul class="sessions" id="sessions"></ul>
+      <button id="demo-btn" class="demo" type="button">Run the demo</button>
+      <p class="hint">No API key needed. Real files, scripted model.</p>
+    </aside>
+
+    <section class="chat">
+      <div class="transcript" id="transcript">
+        <div class="empty" id="empty">
+          <img src="mark.svg" alt="" class="empty-mark" width="56" height="56">
+          <h1>Your code never leaves unmasked.</h1>
+          <p>Choose a project folder and describe what you want changed.</p>
+        </div>
+      </div>
+
+      <form class="composer" id="composer">
+        <textarea id="input" rows="3" placeholder="Describe the change… (⌘↵ to send)"></textarea>
+        <div class="composer-actions">
+          <span class="composer-hint" id="composer-hint"></span>
+          <button id="stop-btn" class="ghost" type="button" hidden>Stop</button>
+          <button id="send-btn" class="primary" type="submit">Send</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <div class="overlay" id="approval" hidden>
+    <div class="dialog">
+      <div class="dialog-head">
+        <span class="unmask">unmask</span>
+        <span id="approval-title" class="dialog-title"></span>
+        <span id="approval-stats" class="dialog-stats"></span>
+      </div>
+      <pre class="diff" id="approval-body"></pre>
+      <div class="dialog-actions">
+        <button id="approve-no" class="ghost" type="button">Deny</button>
+        <button id="approve-always" class="ghost" type="button">Always this session</button>
+        <button id="approve-yes" class="primary" type="button">Allow</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="overlay" id="settings" hidden>
+    <div class="dialog">
+      <div class="dialog-head"><span class="dialog-title">Settings</span></div>
+      <div class="settings-body">
+        <label class="field">
+          <span>Privacy tier</span>
+          <select id="tier">
+            <option value="open">open — identity hidden only</option>
+            <option value="private">private — zero retention</option>
+            <option value="tee">tee — hardware isolated</option>
+            <option value="sealed">sealed — end-to-end encrypted</option>
+          </select>
+        </label>
+        <p class="note">A request that cannot meet the chosen tier is refused, never downgraded.</p>
+
+        <label class="field">
+          <span>Model</span>
+          <select id="model-select"><option value="">auto — first that can call tools</option></select>
+        </label>
+        <button id="refresh-models" class="ghost small" type="button">Refresh catalogue</button>
+
+        <label class="field">
+          <span>Venice API key</span>
+          <input id="api-key" type="password" placeholder="Paste to store in the OS keychain" autocomplete="off">
+        </label>
+        <p class="note" id="key-state">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
+      </div>
+      <div class="dialog-actions">
+        <button id="settings-close" class="primary" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
