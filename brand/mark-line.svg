@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Bauta">
+  <title>Bauta (monoline)</title>
+  <!-- Monoline variant for light-on-dark terminal contexts and large display use.
+       Below 24px use mark.svg instead: the strokes fill in. -->
+  <g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8 20C8 11 18 6 32 6C46 6 56 11 56 20L54 31C53.5 36 49 38.5 44 40.5L49 46L46 57H18L15 46L20 40.5C15 38.5 10.5 36 10 31Z"/>
+    <path d="M17 23.5H27A2.5 2.5 0 0 1 27 28.5H17A2.5 2.5 0 0 1 17 23.5Z"/>
+    <path d="M37 23.5H47A2.5 2.5 0 0 1 47 28.5H37A2.5 2.5 0 0 1 37 23.5Z"/>
+  </g>
+</svg>

@@ -1,0 +1,175 @@
+# bauta
+
+**Masked coding agent. Your code never leaves unmasked.**
+
+A coding agent — reads your files, edits them, runs your tests — in a terminal or a
+desktop window, that talks
+to [Venice](https://venice.ai) and shows you which privacy mask it is wearing at all
+times. When you ask for `sealed`, a request that cannot be sealed is not sent.
+
+> Named after the Venetian *bauta*: a mask defined in law, shaped so the wearer could
+> eat, drink and **speak** while staying anonymous. Venice was also the printing
+> capital that published what Rome had banned. Privacy and uncensored speech, in one object.
+
+Status: **in development.** Everything below works offline today: the agent loop, the
+six tools, MCP servers, the charter, diff approvals, session persistence, context
+compaction, the interactive terminal interface and the desktop app. The Venice transport is written
+against the live API but has not been run against a real key yet — that is the one
+remaining unknown.
+
+## Try it without an API key
+
+```bash
+pnpm install && pnpm -r build
+node packages/cli/dist/main.js --demo       # run the demo task and exit
+node packages/cli/dist/main.js --demo -i    # ...then stay for a session you can poke at
+```
+
+The demo runs the real agent — real files, real tools, real permission rules, real diffs —
+against a scripted model, on a throwaway project. It reads a file, fixes a bug and runs
+the test, showing you each approval prompt on the way:
+
+```
+⏺ edit src/sum.ts
+
+unmask edit src/sum.ts  +1 -1
+  @@ -1,3 +1,3 @@
+   export function sum(a: number, b: number): number {
+  -  return a - b;
+  +  return a + b;
+   }
+[y]es / [n]o / [a]lways this session:
+```
+
+### The desktop app
+
+```bash
+pnpm --filter @bauta/desktop start
+```
+
+Same agent, same charter, same diffs — in a window. It stores the API key with the
+operating system's keychain (`safeStorage`) and refuses to store it at all if the
+machine cannot encrypt it. The renderer runs sandboxed with context isolation and no
+Node integration; it cannot reach the filesystem except through the agent.
+
+To build an installable app:
+
+```bash
+pnpm --filter @bauta/desktop package
+```
+
+The macOS build is **unsigned** — signing needs an Apple developer identity, and a
+build that pretends to be signed is worse than one that admits it is not.
+
+### Install the CLI locally
+
+```bash
+ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/bauta
+```
+
+## With a key
+
+```bash
+cp .env.local.example .env.local   # then paste your key from venice.ai/settings/api
+node packages/cli/dist/main.js "fix the failing test in src/auth.ts"
+```
+
+```
+bauta                     start an interactive session
+bauta "<task>"            run one task and exit
+bauta --resume            continue the most recent session
+bauta --resume <id> "…"   continue a specific session
+bauta --sessions          list sessions recorded in this directory
+
+  --privacy <tier>        open | private | tee | sealed    (default: private)
+  --model <id>            default: first catalogue model that can call tools
+  --unbound               use the uncensored model
+  --yes                   approve every call (hard denials still apply)
+  --max-turns <n>         default 50
+  --interactive, -i       keep the session open after the task
+  --plain                 stream to stdout instead of the full-screen interface
+  --no-update-check       skip the version check
+```
+
+In a session: `/help` `/charter` `/ledger` `/model` `/privacy` `/resume` `/clear` `/exit`.
+
+Enter sends. `\` or Alt-Enter starts another line, the up arrow walks history, and a
+paste stays a paste — it never submits itself, however many newlines it holds. Ctrl-C
+interrupts the task; twice quits.
+
+The full-screen interface is used when stdout is a terminal. In a pipe or a CI job it
+falls back to plain streaming on its own, so logs stay readable.
+
+Sessions (*ridotti*) are written to `.bauta/ridotto/<id>/` as an append-only
+`daybook.jsonl` — every message, in order, never rewritten.
+
+## How it is put together
+
+| Package | What it owns |
+|---|---|
+| `@bauta/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
+| `@bauta/core` | Agent loop, the six tools, charter, system prompt. Headless |
+| `bauta` | CLI: the interactive ink interface, slash commands, approvals, update check |
+| `@bauta/desktop` | Electron app: window, keychain storage, the same agent over IPC |
+
+The split is enforced by a simple test: `@bauta/core` must be testable with no terminal,
+`@bauta/venice` with no agent.
+
+## Rules that are not negotiable
+
+- **Fail closed.** If the requested privacy tier cannot be met, the request is refused.
+  There is no silent downgrade — a guarantee that quietly weakens is worse than none,
+  because you keep trusting the first one.
+- **The task is never summarised away.** When the window fills, older turns are
+  folded into a summary — but the sentence that said what to do stays verbatim. A
+  tool result too large to keep is trimmed where it sits, with a note saying how
+  to read the rest.
+- **Read before edit.** `edit` and overwriting `write` refuse files the agent has not
+  read this session. Blind edits destroy work.
+- **Secrets are unreadable at any privilege.** `.env`, `*.pem`, `id_rsa`, `.ssh/**` and
+  friends are in `denyAlways`, which no approval can override.
+- **Approvals are inspectable.** Every write and edit is shown as a real diff before it
+  is applied. An approval you cannot inspect is not consent.
+- **Resuming does not inherit trust.** A reopened session replays the conversation but
+  not the set of files already read, so `edit` must read again in the new process.
+- **No telemetry.** Ever. The update check is a plain `GET` of a static JSON file: no
+  query string, no identifying header, no version reported upstream, nothing recorded.
+  It is skipped entirely in CI, and `--no-update-check` stops it.
+- **Third-party tools are not trusted by default.** MCP tools arrive with no standing
+  permission, run one at a time, and are never handed the agent's environment — your
+  Venice key does not reach someone else's server binary.
+
+## Development
+
+```bash
+pnpm test          # 248 tests, no network, no API key
+pnpm harness       # 7 task scenarios, the whole agent end to end
+pnpm -r build
+```
+
+Tests run against recorded SSE streams, including the ugly cases: tool-call arguments
+fragmented across chunks, JSON split mid-object across network reads, missing
+`finish_reason`, malformed payloads. The MCP tests speak the real protocol to a real
+child process; the interface tests render the real components to a string.
+
+On top of those, `harness/` drives the assembled agent through whole tasks — fix a
+failing test, recover from a bad edit, refuse to read a secret, survive compaction
+mid-task — and reports *n/n*. Both of the bugs that mattered most this far were found
+by **running the installed binary**, which the tests cannot do because they import
+source. Do that after each change.
+
+### Extending it with MCP
+
+Drop a `.bauta/mcp.json` in the project:
+
+```json
+{ "servers": { "sqlite": { "command": "uvx", "args": ["mcp-server-sqlite", "--db", "app.db"] } } }
+```
+
+Its tools appear as `mcp__sqlite__<tool>`. A server that will not start is reported and
+skipped — it never takes the session down.
+
+See [CONCEPT.md](CONCEPT.md) for the product thinking, [PLAN.md](PLAN.md) for the
+roadmap and [SECURITY.md](SECURITY.md) for what counts as a security bug.
+
+MIT

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 72" role="img" aria-label="Bauta">
+  <title>Bauta — horizontal lockup</title>
+  <!-- NOTE: wordmark uses a live font stack for v0. Before any public use,
+       outline the text with a licensed Venetian old-style serif (Bembo / EB Garamond). -->
+  <g transform="translate(8 4) scale(1)">
+    <path fill="currentColor" fill-rule="evenodd" d="
+      M10 18C10 10 20 5 32 5C44 5 54 10 54 18L52.5 32C52 36 49 37 47 39L48.5 45L40 55H24L15.5 45L17 39C15 37 12 36 11.5 32Z
+      M17 22H27A3 3 0 0 1 27 28H17A3 3 0 0 1 17 22Z
+      M37 22H47A3 3 0 0 1 47 28H37A3 3 0 0 1 37 22Z
+    "/>
+  </g>
+  <text x="84" y="48" fill="currentColor"
+        font-family="'EB Garamond','Bembo','Hoefler Text',Garamond,'Times New Roman',serif"
+        font-size="40" letter-spacing="1.5">bauta</text>
+</svg>

@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Bauta — brand preview</title>
+<style>
+  :root{ --vr:#B5332B; --ink:#14110F; --paper:#F2EBDD; --lagoon:#2E6E6B; --gold:#B08A3E; }
+  body{ margin:0; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  section{ padding:28px 32px; }
+  .light{ background:var(--paper); color:var(--ink); }
+  .dark{ background:var(--ink); color:var(--paper); }
+  h2{ font:600 11px/1 ui-monospace,monospace; letter-spacing:.14em; text-transform:uppercase; opacity:.55; margin:0 0 18px; }
+  .row{ display:flex; align-items:flex-end; gap:28px; flex-wrap:wrap; }
+  .sz{ text-align:center; }
+  .sz span{ display:block; margin-top:8px; font-size:10px; opacity:.5; }
+  svg{ display:block; }
+  .red{ color:var(--vr); }
+  .dark .red{ color:#D9463B; }
+  .swatches{ display:flex; gap:0; margin-top:8px; }
+  .swatches div{ width:92px; height:64px; display:flex; align-items:flex-end; padding:6px; font-size:10px; }
+  .lock{ width:300px; }
+</style>
+
+<section class="light">
+  <h2>mark — solid, on paper</h2>
+  <div class="row">
+    <div class="sz"><svg width="96" height="96" viewBox="0 0 64 64"><use href="mark.svg#_"/></svg><span>fallback</span></div>
+  </div>
+  <div class="row" id="light-row"></div>
+</section>
+
+<section class="dark">
+  <h2>mark — solid + monoline, on ink</h2>
+  <div class="row" id="dark-row"></div>
+</section>
+
+<section class="light">
+  <h2>lockup</h2>
+  <div class="lock" id="lockup-light"></div>
+</section>
+
+<section class="dark">
+  <h2>palette</h2>
+  <div class="swatches">
+    <div style="background:#B5332B;color:#fff">Venetian red<br>B5332B</div>
+    <div style="background:#14110F;color:#F2EBDD">ink<br>14110F</div>
+    <div style="background:#F2EBDD;color:#14110F">paper<br>F2EBDD</div>
+    <div style="background:#2E6E6B;color:#fff">lagoon<br>2E6E6B</div>
+    <div style="background:#B08A3E;color:#14110F">gold<br>B08A3E</div>
+  </div>
+</section>
+
+<script>
+const SOLID = `<path fill="currentColor" fill-rule="evenodd" d="M8 20C8 11 18 6 32 6C46 6 56 11 56 20L54 31C53.5 36 49 38.5 44 40.5L49 46L46 57H18L15 46L20 40.5C15 38.5 10.5 36 10 31Z M16 23H28A3 3 0 0 1 28 29H16A3 3 0 0 1 16 23Z M36 23H48A3 3 0 0 1 48 29H36A3 3 0 0 1 36 23Z"/>`;
+const LINE = `<g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"><path d="M8 20C8 11 18 6 32 6C46 6 56 11 56 20L54 31C53.5 36 49 38.5 44 40.5L49 46L46 57H18L15 46L20 40.5C15 38.5 10.5 36 10 31Z"/><path d="M17 23.5H27A2.5 2.5 0 0 1 27 28.5H17A2.5 2.5 0 0 1 17 23.5Z"/><path d="M37 23.5H47A2.5 2.5 0 0 1 47 28.5H37A2.5 2.5 0 0 1 37 23.5Z"/></g>`;
+const svg = (body, px, cls) => `<div class="sz"><svg class="${cls||''}" width="${px}" height="${px}" viewBox="0 0 64 64">${body}</svg><span>${px}px</span></div>`;
+document.getElementById('light-row').innerHTML =
+  [128,64,32,16].map(p=>svg(SOLID,p)).join('') + svg(SOLID,64,'red');
+document.getElementById('dark-row').innerHTML =
+  [128,64,32,16].map(p=>svg(SOLID,p)).join('') + [128,64,32].map(p=>svg(LINE,p)).join('') + svg(SOLID,64,'red');
+document.getElementById('lockup-light').innerHTML =
+  `<svg width="300" height="68" viewBox="0 0 320 72"><g>${SOLID}</g><text x="84" y="48" fill="currentColor" font-family="'EB Garamond','Hoefler Text',Garamond,'Times New Roman',serif" font-size="40" letter-spacing="1.5">bauta</text></svg>`;
+</script>
