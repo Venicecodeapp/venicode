@@ -8,6 +8,7 @@ const api = {
   /** Only to lay the window out: macOS draws its buttons inside the title bar. */
   platform: process.platform,
   getConfig: () => ipcRenderer.invoke("config:get"),
+  copyText: (text: string) => ipcRenderer.invoke("clipboard:write", text),
   setConfig: (patch: unknown) => ipcRenderer.invoke("config:set", patch),
   setApiKey: (key: string) => ipcRenderer.invoke("config:set-key", key),
   pickFolder: () => ipcRenderer.invoke("dialog:pick-folder"),

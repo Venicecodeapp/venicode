@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import { parseMarkdown, renderBlocks } from "./markdown.js";
 import type { AgentEvent, DiffLine, RidottoMeta } from "@bauta/core";
 
 interface ApprovalPayload {
@@ -25,6 +26,7 @@ declare global {
   interface Window {
     bauta: {
       platform: string;
+      copyText(text: string): Promise<void>;
       getConfig(): Promise<ConfigPayload>;
       setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean }>;
       setApiKey(key: string): Promise<{ ok: boolean; error?: string }>;
@@ -64,6 +66,9 @@ let activeSessionId: string | null = null;
 let demoRunning = false;
 /** The element the model's text is currently streaming into. */
 let streamTarget: HTMLElement | null = null;
+/** The raw markdown behind each assistant message, re-rendered as it grows. */
+const rawText = new WeakMap<HTMLElement, string>();
+const renderQueued = new Set<HTMLElement>();
 
 const TIER_BADGE: Record<string, string> = {
   open: "○ open", private: "◐ private", tee: "◑ tee", sealed: "● sealed",
@@ -113,6 +118,36 @@ function line(cls: string, text: string): HTMLElement {
   return el;
 }
 
+const markdownOptions = {
+  copy: (text: string) => void window.bauta.copyText(text),
+  // window.open is caught in the main process and handed to the user's browser.
+  open: (href: string) => void window.open(href, "_blank"),
+};
+
+/** An assistant message, drawn from markdown. */
+function assistantLine(text: string): HTMLElement {
+  const el = line("msg assistant md", "");
+  rawText.set(el, text);
+  el.replaceChildren(renderBlocks(parseMarkdown(text), document, markdownOptions));
+  return el;
+}
+
+/**
+ * Tokens arrive far faster than the screen refreshes; re-parse at most once
+ * a frame, whatever has arrived by then.
+ */
+function appendStreamed(el: HTMLElement, fragment: string): void {
+  rawText.set(el, (rawText.get(el) ?? "") + fragment);
+  if (renderQueued.has(el)) return;
+  renderQueued.add(el);
+  requestAnimationFrame(() => {
+    renderQueued.delete(el);
+    const atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+    el.replaceChildren(renderBlocks(parseMarkdown(rawText.get(el) ?? ""), document, markdownOptions));
+    if (atBottom) transcript.scrollTop = transcript.scrollHeight;
+  });
+}
+
 function toolLine(name: string, target: string): HTMLElement {
   const row = document.createElement("div");
   row.className = "tool";
@@ -143,9 +178,8 @@ function onAgentEvent(event: AgentEvent): void {
       streamTarget = null;
       break;
     case "text":
-      if (!streamTarget) streamTarget = line("msg assistant", "");
-      streamTarget.textContent += event.text;
-      transcript.scrollTop = transcript.scrollHeight;
+      if (!streamTarget) streamTarget = assistantLine("");
+      appendStreamed(streamTarget, event.text);
       break;
     case "tool-start": {
       streamTarget = null;
@@ -257,7 +291,7 @@ async function openSession(meta: RidottoMeta): Promise<void> {
   clearTranscript();
   for (const message of loaded.messages ?? []) {
     if (message.role === "user") line("msg user", message.content ?? "");
-    else if (message.role === "assistant" && message.content) line("msg assistant", message.content);
+    else if (message.role === "assistant" && message.content) assistantLine(message.content);
   }
   line("msg system", `— resumed ridotto ${meta.id} —`);
   await refreshSessions();

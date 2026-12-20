@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { Daybook } from "@bauta/core";
 import { VeniceClient, isTier, type PrivacyTier } from "@bauta/venice";
@@ -82,6 +82,13 @@ function registerHandlers(): void {
     config = { ...config, apiKeySealed: sealed };
     await saveConfig(config);
     return { ok: true };
+  });
+
+  // The copy buttons on code blocks. The sandboxed renderer has no clipboard
+  // of its own; this takes text only, and only from our window.
+  ipcMain.handle("clipboard:write", (event, text: unknown) => {
+    if (event.sender !== window?.webContents) return;
+    if (typeof text === "string" && text.length <= 5_000_000) clipboard.writeText(text);
   });
 
   ipcMain.handle("dialog:pick-folder", async () => {
