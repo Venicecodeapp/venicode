@@ -27,7 +27,10 @@ export async function loadConfig(): Promise<AppConfig> {
     const raw = await readFile(configPath(), "utf8");
     return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppConfig>) };
   } catch {
-    return { ...DEFAULTS, cwd: app.getPath("home") };
+    // No folder until the user picks one. Defaulting to the home directory
+    // would point an agent that can edit files and run commands at
+    // everything the user owns.
+    return { ...DEFAULTS };
   }
 }
 

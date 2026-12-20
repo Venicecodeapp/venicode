@@ -130,7 +130,22 @@ function registerHandlers(): void {
     model?: string;
   }) => {
     if (!session) return { ok: false, error: "No window." };
+    try {
+      return await startSession(session, options);
+    } catch (err) {
+      // A throw here (unreadable folder, missing ridotto) must come back as an
+      // answer; a rejected invoke would leave the window stuck on "working…".
+      return { ok: false, error: (err as Error).message };
+    }
+  });
 
+  async function startSession(session: DesktopSession, options: {
+    task: string;
+    demo?: boolean;
+    resumeId?: string | null;
+    tier?: PrivacyTier;
+    model?: string;
+  }): Promise<{ ok: boolean; error?: string; sessionId?: string }> {
     const demo = options.demo === true;
     const cwd = demo ? await createDemoProject() : config.cwd;
     if (!cwd) return { ok: false, error: "Choose a project folder first." };
@@ -160,9 +175,10 @@ function registerHandlers(): void {
       tier: options.tier ?? config.tier,
       apiKey,
       demo,
-      resumeId: options.resumeId ?? null,
+      // The demo always starts clean in its own throwaway folder.
+      resumeId: demo ? null : options.resumeId ?? null,
     });
-  });
+  }
 
   ipcMain.handle("session:abort", () => {
     session?.abort();

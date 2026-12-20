@@ -81,14 +81,13 @@ importers:
         version: 3.0.2
 
   packages/desktop:
-    dependencies:
+    devDependencies:
       '@bauta/core':
         specifier: ^0.1.0
         version: link:../core
       '@bauta/venice':
         specifier: ^0.1.0
         version: link:../venice
-    devDependencies:
       electron:
         specifier: ^45.6.0
         version: 45.6.0

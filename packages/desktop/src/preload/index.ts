@@ -39,6 +39,11 @@ const api = {
     ipcRenderer.on("agent:error", listener);
     return () => ipcRenderer.removeListener("agent:error", listener);
   },
+  onMcpError: (fn: (failure: unknown) => void) => {
+    const listener = (_e: unknown, payload: unknown) => fn(payload);
+    ipcRenderer.on("mcp:error", listener);
+    return () => ipcRenderer.removeListener("mcp:error", listener);
+  },
 };
 
 contextBridge.exposeInMainWorld("bauta", api);

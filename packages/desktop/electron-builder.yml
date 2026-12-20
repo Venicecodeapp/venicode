@@ -1,8 +1,11 @@
 # Packaging for the desktop app.
 #
 # Everything bauta needs at runtime is already bundled into dist/ by tsup, so
-# the app ships without node_modules: `files` deliberately lists only the
-# build output and the package manifest.
+# the app ships without node_modules: `files` lists only the build output and
+# the package manifest. That alone is not enough — electron-builder also packs
+# every production dependency — so @bauta/core and @bauta/venice are
+# devDependencies. As dependencies they dragged ~2,900 files (express, hono,
+# ajv…) into app.asar: 13 MB instead of under 1 MB.
 appId: sh.bauta.desktop
 productName: bauta
 copyright: Copyright © 2026 bauta contributors

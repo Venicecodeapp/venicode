@@ -38,6 +38,7 @@ declare global {
       onApproval(fn: (req: ApprovalPayload) => void): () => void;
       onFinished(fn: (result: { reason: string; turns: number; sessionId: string }) => void): () => void;
       onError(fn: (err: { message: string }) => void): () => void;
+      onMcpError(fn: (failure: { server: string; message: string }) => void): () => void;
     };
   }
 }
@@ -57,6 +58,8 @@ const turnsLabel = $("turns");
 let config: ConfigPayload = { cwd: "", model: null, tier: "private", hasApiKey: false };
 let running = false;
 let activeSessionId: string | null = null;
+/** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
+let demoRunning = false;
 /** The element the model's text is currently streaming into. */
 let streamTarget: HTMLElement | null = null;
 
@@ -77,6 +80,17 @@ function renderConfig(): void {
   badge.dataset.tier = config.tier;
   modelLabel.textContent = config.model ?? "auto";
   $<HTMLSelectElement>("tier").value = config.tier;
+
+  // A saved model must show as selected before the catalogue is refreshed,
+  // or the select claims "auto" while the app sends something else.
+  const select = $<HTMLSelectElement>("model-select");
+  if (config.model && ![...select.options].some((o) => o.value === config.model)) {
+    const option = document.createElement("option");
+    option.value = config.model;
+    option.textContent = config.model;
+    select.append(option);
+  }
+  select.value = config.model ?? "";
   $("key-state").textContent = config.hasApiKey
     ? "A key is available. Env and .env.local take precedence over the stored one."
     : "No key yet. Paste one here, or set VENICE_API_KEY.";
@@ -200,6 +214,11 @@ function showApproval(req: ApprovalPayload): void {
   $("approve-always").onclick = () => answer("always");
 }
 
+/** A run that ended (finished, failed, interrupted) can no longer use an answer. */
+function closeApproval(): void {
+  $("approval").hidden = true;
+}
+
 function setRunning(next: boolean): void {
   running = next;
   sendBtn.disabled = next;
@@ -247,35 +266,61 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
   if (task) line("msg user", task);
 
   setRunning(true);
-  const result = await window.bauta.start({
-    task,
-    demo: opts.demo === true,
-    resumeId: activeSessionId,
-    tier: config.tier,
-    ...(config.model ? { model: config.model } : {}),
-  });
+  demoRunning = opts.demo === true;
+  if (demoRunning) {
+    // The scripted model never reaches Venice; the badge must not claim a tier.
+    badge.textContent = "◌ demo";
+    badge.dataset.tier = "demo";
+    modelLabel.textContent = "scripted";
+  }
+
+  let result: StartResult;
+  try {
+    result = await window.bauta.start({
+      task,
+      demo: demoRunning,
+      resumeId: demoRunning ? null : activeSessionId,
+      tier: config.tier,
+      ...(config.model ? { model: config.model } : {}),
+    });
+  } catch (err) {
+    result = { ok: false, error: (err as Error).message };
+  }
 
   if (!result.ok) {
     line("msg error", result.error ?? "Could not start.");
-    setRunning(false);
+    endRun();
     return;
   }
   activeSessionId = result.sessionId ?? null;
 }
 
+function endRun(): void {
+  setRunning(false);
+  closeApproval();
+  if (demoRunning) {
+    demoRunning = false;
+    activeSessionId = null;
+    renderConfig();
+  }
+}
+
 function wire(): void {
   window.bauta.onEvent(onAgentEvent);
   window.bauta.onApproval(showApproval);
+  window.bauta.onMcpError((failure) => {
+    line("msg error", `MCP server "${failure.server}" did not start and was skipped: ${failure.message}`);
+  });
   window.bauta.onError((err) => {
     line("msg error", err.message);
-    setRunning(false);
+    endRun();
   });
   window.bauta.onFinished((result) => {
-    setRunning(false);
     turnsLabel.textContent = `${result.turns} turns`;
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
+    endRun();
     void refreshSessions();
   });
 

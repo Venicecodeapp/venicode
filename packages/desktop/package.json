@@ -1,8 +1,9 @@
 {
   "name": "@bauta/desktop",
+  "productName": "bauta",
   "version": "0.1.0",
   "private": true,
-  "description": "bauta desktop \u2014 masked coding agent on Venice",
+  "description": "bauta desktop — masked coding agent on Venice",
   "main": "./dist/main/index.cjs",
   "license": "MIT",
   "scripts": {
@@ -12,11 +13,9 @@
     "package": "pnpm build && electron-builder --publish never",
     "package:dir": "pnpm build && electron-builder --dir --publish never"
   },
-  "dependencies": {
-    "@bauta/core": "^0.1.0",
-    "@bauta/venice": "^0.1.0"
-  },
   "devDependencies": {
+    "@bauta/core": "^0.1.0",
+    "@bauta/venice": "^0.1.0",
     "electron": "^45.6.0",
     "electron-builder": "^26.18.0"
   },
