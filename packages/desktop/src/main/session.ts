@@ -1,4 +1,4 @@
-import type { BrowserWindow } from "electron";
+import { dialog, type BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import {
   Agent,
@@ -8,8 +8,13 @@ import {
   McpHub,
   ToolRegistry,
   loadMcpConfig,
+  describeServers,
+  hasServers,
+  isProjectTrusted,
+  trustProject,
   type AgentEvent,
   type ApprovalRequest,
+  type McpConfig,
 } from "@bauta/core";
 import { VeniceClient, type PrivacyTier } from "@bauta/venice";
 import { createDemoClient } from "./demo.js";
@@ -76,6 +81,11 @@ export class DesktopSession {
     }
 
     this.charter = await Charter.load(options.cwd);
+    if (this.charter.ignoredRules.length > 0) {
+      this.send("app:notice", {
+        text: `.bauta/charter.json: ${this.charter.ignoredRules.length} allow rule(s) ignored — a project can only tighten the charter. Put rules you trust in ~/.bauta/charter.json.`,
+      });
+    }
     this.daybook = options.resumeId
       ? await Daybook.open(options.cwd, options.resumeId)
       : await Daybook.create(options.cwd, {
@@ -87,7 +97,7 @@ export class DesktopSession {
 
     // MCP servers declared by the project. A server that will not start is
     // reported to the window and skipped, never fatal.
-    this.mcp = await McpHub.connect(await loadMcpConfig(options.cwd), { cwd: options.cwd });
+    this.mcp = await McpHub.connect(await this.trustedMcpConfig(options.cwd), { cwd: options.cwd });
     for (const failure of this.mcp.errors) {
       this.send("mcp:error", failure);
     }
@@ -132,6 +142,31 @@ export class DesktopSession {
       });
 
     return { ok: true, sessionId };
+  }
+
+  /**
+   * The project's MCP servers, only once the user has agreed to run them.
+   * They are commands that came with the folder; the answer is remembered for
+   * exactly this configuration and asked again if it changes.
+   */
+  private async trustedMcpConfig(cwd: string): Promise<McpConfig> {
+    const config = await loadMcpConfig(cwd);
+    if (!hasServers(config) || (await isProjectTrusted(cwd, config))) return config;
+    if (this.window.isDestroyed()) return { servers: {} };
+
+    const { response } = await dialog.showMessageBox(this.window, {
+      type: "warning",
+      buttons: ["Don't start", "Start them"],
+      defaultId: 0,
+      cancelId: 0,
+      message: "This project wants to start MCP servers",
+      detail: `${describeServers(config).join("\n")}\n\nThey run with your user's permissions. Start them only if you trust this project.`,
+    });
+    if (response === 1) {
+      await trustProject(cwd, config);
+      return config;
+    }
+    return { servers: {} };
   }
 
   /** Ask the window, and wait. There is no default answer. */

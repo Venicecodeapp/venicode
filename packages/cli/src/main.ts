@@ -21,8 +21,14 @@ import {
   createDemoProject,
   demoScript,
   loadMcpConfig,
+  describeServers,
+  hasServers,
+  isProjectTrusted,
+  trustProject,
   type AgentResult,
+  type McpConfig,
 } from "@bauta/core";
+import { createInterface } from "node:readline/promises";
 import { loadApiKey } from "./env.js";
 import { makeApprover } from "./approve.js";
 import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
@@ -210,7 +216,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // MCP servers from .bauta/mcp.json. One that will not start is reported and
   // skipped; the session continues with the tools that did come up.
-  const mcp = await McpHub.connect(await loadMcpConfig(cwd), { cwd });
+  const mcp = await McpHub.connect(await trustedMcpConfig(cwd), { cwd });
   for (const failure of mcp.errors) {
     process.stderr.write(`${yellow(`MCP server "${failure.server}" did not start.`)} ${dim(failure.message)}\n`);
   }
@@ -219,6 +225,12 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   const charter = await Charter.load(cwd);
+  if (charter.ignoredRules.length > 0) {
+    process.stderr.write(
+      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .bauta/charter.json.`)} ` +
+        `${dim("A project can only tighten the charter; put rules you trust in ~/.bauta/charter.json.")}\n`,
+    );
+  }
   const registry = new ToolRegistry([...DEFAULT_TOOLS, ...mcp.tools()]);
 
   // The full-screen interface needs a real terminal. In a pipe, a CI job or
@@ -450,4 +462,35 @@ if (isEntrypoint() || process.env.BAUTA_FORCE_MAIN) {
       process.stderr.write(`${red("bauta failed:")} ${(err as Error).message}\n`);
       process.exit(1);
     });
+}
+
+/**
+ * The project's MCP servers, if the user has agreed to run them.
+ *
+ * `.bauta/mcp.json` comes with the repository, so its commands are somebody
+ * else's code. They start only after the user has seen them and said yes, and
+ * that yes is remembered for exactly this configuration. With nobody at a
+ * terminal to ask, they do not start; --yes does not cover this, because it
+ * approves the agent's actions, not the repository's.
+ */
+export async function trustedMcpConfig(cwd: string): Promise<McpConfig> {
+  const config = await loadMcpConfig(cwd);
+  if (!hasServers(config) || (await isProjectTrusted(cwd, config))) return config;
+
+  const lines = describeServers(config).map((l) => `  ${l}`).join("\n");
+  process.stdout.write(`${yellow("This project wants to start MCP servers:")}\n${lines}\n`);
+
+  if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+    process.stdout.write(`${dim("Not started: no terminal to ask at. Run bauta here interactively once to review them.")}\n\n`);
+    return { servers: {} };
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question(`${dim("They run with your user's permissions. Start them? [y/N] ")}`)).trim().toLowerCase();
+  rl.close();
+  if (answer === "y" || answer === "yes") {
+    await trustProject(cwd, config);
+    return config;
+  }
+  process.stdout.write(`${dim("Not started.")}\n\n`);
+  return { servers: {} };
 }

@@ -39,6 +39,7 @@ declare global {
       onFinished(fn: (result: { reason: string; turns: number; sessionId: string }) => void): () => void;
       onError(fn: (err: { message: string }) => void): () => void;
       onMcpError(fn: (failure: { server: string; message: string }) => void): () => void;
+      onNotice(fn: (notice: { text: string }) => void): () => void;
     };
   }
 }
@@ -308,6 +309,9 @@ function endRun(): void {
 function wire(): void {
   window.bauta.onEvent(onAgentEvent);
   window.bauta.onApproval(showApproval);
+  window.bauta.onNotice((notice) => {
+    line("msg system", notice.text);
+  });
   window.bauta.onMcpError((failure) => {
     line("msg error", `MCP server "${failure.server}" did not start and was skipped: ${failure.message}`);
   });
