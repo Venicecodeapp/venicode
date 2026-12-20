@@ -1,4 +1,3 @@
-import { parseArgs } from "node:util";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -27,6 +26,7 @@ import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
 import { checkForUpdate, formatNotice } from "./update.js";
 import { startTui, type TuiHandle } from "./tui/run.js";
 import { isCommand, runCommand } from "./commands.js";
+import { parseCli } from "./args.js";
 
 export const VERSION = "0.1.0";
 
@@ -58,26 +58,7 @@ Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C 
 `;
 
 export async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    options: {
-      model: { type: "string" },
-      privacy: { type: "string" },
-      cwd: { type: "string" },
-      "max-turns": { type: "string" },
-      resume: { type: "string" },
-      sessions: { type: "boolean", default: false },
-      yes: { type: "boolean", default: false },
-      unbound: { type: "boolean", default: false },
-      demo: { type: "boolean", default: false },
-      "update-check": { type: "boolean", default: true },
-      plain: { type: "boolean", default: false },
-      interactive: { type: "boolean", short: "i", default: false },
-      version: { type: "boolean", default: false },
-      help: { type: "boolean", default: false },
-    },
-  });
+  const { values, positionals, resumeId, updateCheck } = parseCli(argv);
 
   if (values.version) {
     process.stdout.write(`${VERSION}\n`);
@@ -90,7 +71,7 @@ export async function main(argv: string[]): Promise<number> {
 
   // Kicked off here and awaited at the very end: the check must never delay
   // the task, and a slow or dead endpoint must never block it either.
-  const update = checkForUpdate({ current: VERSION, disabled: !values["update-check"] });
+  const update = checkForUpdate({ current: VERSION, disabled: !updateCheck });
   // The demo runs through exactly the same path as a real session — same
   // interface, same charter, same approvals — with the model replaced by a
   // recording and the project thrown away afterwards. Routing it anywhere else
@@ -100,9 +81,6 @@ export async function main(argv: string[]): Promise<number> {
 
   if (values.sessions) return listSessions(cwd);
 
-  // --resume with no id means "the most recent one"; node:util gives us an
-  // empty string for a bare flag that declares a string type.
-  const resumeId = values.resume === "" ? "latest" : values.resume ?? null;
   const task = demo ? positionals.join(" ").trim() || DEMO_TASK : positionals.join(" ").trim();
   // No task and no terminal to ask at: there is nothing to do but explain.
   if (!task && !resumeId && !(process.stdout.isTTY === true && !values.plain)) {
