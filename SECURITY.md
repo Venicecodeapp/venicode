@@ -26,7 +26,10 @@ Do not open a public issue for anything that exposes user data.
   must stay that way. Any identifier, version string, query parameter or
   header that could be used to count or track users is a bug.
 - **An environment leak into a subprocess.** MCP servers and `bash` must not
-  receive the Venice API key.
+  receive the Venice API key, or any variable named like a credential.
+- **A repository acting without consent.** Opening a project must not run its
+  code (`.bauta/mcp.json`) before the user has said yes, and a project's own
+  `.bauta/charter.json` must not be able to loosen the rules.
 
 ## What is not a security bug
 
@@ -38,7 +41,15 @@ Do not open a public issue for anything that exposes user data.
 
 ## Scope
 
-The `sealed` transport is deliberately **not implemented** — it throws rather
-than pretending. Reports that it does not encrypt are expected and will be
-closed as known. Reports that it silently *succeeds* without attestation are
-critical.
+- The `sealed` transport is deliberately **not implemented**. bauta refuses the
+  tier before anything is sent. Reports that it does not encrypt are expected
+  and will be closed as known. Reports that *anything* is sent at `sealed` are
+  critical.
+- `tee` is enforced against Venice's model catalogue. The client does not yet
+  verify an attestation report itself; reports saying so are known. Reports
+  that a `tee` request reaches a model the catalogue does not mark as TEE are
+  critical.
+- The shell's secret denials match the command text and are documented as best
+  effort: a command can assemble a path at run time. The guarantees are the
+  scrubbed environment and that only a single plain read-only command runs
+  without asking. A way around *those* is a bug.

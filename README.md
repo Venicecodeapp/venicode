@@ -5,7 +5,8 @@
 A coding agent — reads your files, edits them, runs your tests — in a terminal or a
 desktop window, that talks
 to [Venice](https://venice.ai) and shows you which privacy mask it is wearing at all
-times. When you ask for `sealed`, a request that cannot be sealed is not sent.
+times. When you ask for a tier it cannot give you, the request is not sent. `sealed`
+(end-to-end encryption) is not built yet, so today it is always refused, never faked.
 
 > Named after the Venetian *bauta*: a mask defined in law, shaped so the wearer could
 > eat, drink and **speak** while staying anonymous. Venice was also the printing
@@ -115,19 +116,43 @@ Sessions (*ridotti*) are written to `.bauta/ridotto/<id>/` as an append-only
 The split is enforced by a simple test: `@bauta/core` must be testable with no terminal,
 `@bauta/venice` with no agent.
 
+## What the tiers promise today
+
+| Tier | What it means now |
+| --- | --- |
+| `open` | Venice's ordinary service. |
+| `private` | Venice's no-retention models. The default. |
+| `tee` | Only models Venice's catalogue marks as running in a trusted execution environment. bauta checks the catalogue; it does not yet verify an attestation report itself. |
+| `sealed` | End-to-end encryption to the enclave. **Not built yet — always refused.** |
+
+A resumed session keeps the tier it was recorded at; resuming it at a weaker one is
+refused, because resuming resends the whole conversation.
+
 ## Rules that are not negotiable
 
 - **Fail closed.** If the requested privacy tier cannot be met, the request is refused.
   There is no silent downgrade — a guarantee that quietly weakens is worse than none,
   because you keep trusting the first one.
 - **The task is never summarised away.** When the window fills, older turns are
-  folded into a summary — but the sentence that said what to do stays verbatim. A
-  tool result too large to keep is trimmed where it sits, with a note saying how
-  to read the rest.
+  folded into a summary — but the first task and the request in hand stay word for
+  word. A session many times the window is summarised a piece at a time, so it can
+  always be resumed. A tool result too large to keep is trimmed where it sits, with
+  a note saying how to read the rest.
 - **Read before edit.** `edit` and overwriting `write` refuse files the agent has not
   read this session. Blind edits destroy work.
-- **Secrets are unreadable at any privilege.** `.env`, `*.pem`, `id_rsa`, `.ssh/**` and
-  friends are in `denyAlways`, which no approval can override.
+- **Secrets are unreadable at any privilege.** `.env`, `*.pem`, `id_rsa`, `.ssh/**`, the
+  credential files in your home folder (`~/.aws`, `~/.config/gh`, `~/.git-credentials`,
+  `~/.docker/config.json`, …) and friends are in `denyAlways`, which no approval can
+  override. Names match in any case and through symlinks; `grep` skips them file by
+  file; reading anything outside the project asks first.
+- **The shell gets no secrets.** `bash` runs with `VENICE_*` and anything named like a
+  credential removed from its environment. A command that names a secret file is
+  refused outright — best effort, since a command can always build a path at run time,
+  which is why anything beyond one plain read-only command asks first.
+- **A repository cannot vouch for itself.** A project's `.bauta/charter.json` can only
+  tighten the rules; its `allow` rules are ignored and reported. Rules you trust go in
+  `~/.bauta/charter.json`. A project's MCP servers start only after you have seen their
+  command lines and said yes, and are asked about again if they change.
 - **Approvals are inspectable.** Every write and edit is shown as a real diff before it
   is applied. An approval you cannot inspect is not consent.
 - **Resuming does not inherit trust.** A reopened session replays the conversation but
@@ -142,7 +167,7 @@ The split is enforced by a simple test: `@bauta/core` must be testable with no t
 ## Development
 
 ```bash
-pnpm test          # 248 tests, no network, no API key
+pnpm test          # 306 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```
@@ -166,8 +191,11 @@ Drop a `.bauta/mcp.json` in the project:
 { "servers": { "sqlite": { "command": "uvx", "args": ["mcp-server-sqlite", "--db", "app.db"] } } }
 ```
 
-Its tools appear as `mcp__sqlite__<tool>`. A server that will not start is reported and
-skipped — it never takes the session down.
+The first time bauta opens the project it shows each server's command line and asks
+before starting any of them; the answer is kept in `~/.bauta/trust.json` for exactly
+that configuration. With no terminal to ask at, they do not start. Its tools appear as
+`mcp__sqlite__<tool>`. A server that will not start is reported and skipped — it never
+takes the session down.
 
 See [CONCEPT.md](CONCEPT.md) for the product thinking, [PLAN.md](PLAN.md) for the
 roadmap and [SECURITY.md](SECURITY.md) for what counts as a security bug.
