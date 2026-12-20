@@ -8,10 +8,19 @@ export function resolvePath(cwd: string, p: string): string {
   return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
 }
 
-/** Path as the user would recognise it, for messages and charter matching. */
+/**
+ * Path as the user would recognise it, for messages and charter matching.
+ * Always with forward slashes: charter patterns are written that way, and on
+ * Windows a backslashed src\.env must meet the same rules as src/.env.
+ */
 export function displayPath(cwd: string, abs: string): string {
   const rel = relative(cwd, abs);
-  return rel && !rel.startsWith("..") ? rel : abs;
+  const shown = rel && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : abs;
+  return toSlash(shown);
+}
+
+export function toSlash(p: string): string {
+  return p.replace(/\\/g, "/");
 }
 
 /**

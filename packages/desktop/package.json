@@ -11,7 +11,8 @@
     "start": "pnpm build && electron .",
     "typecheck": "tsc --noEmit",
     "package": "pnpm build && electron-builder --publish never",
-    "package:dir": "pnpm build && electron-builder --dir --publish never"
+    "package:dir": "pnpm build && electron-builder --dir --publish never",
+    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
     "@bauta/core": "^0.1.0",

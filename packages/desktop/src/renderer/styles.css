@@ -31,6 +31,9 @@ button { font: inherit; cursor: pointer; }
   -webkit-app-region: drag;
 }
 .titlebar button, .titlebar select { -webkit-app-region: no-drag; }
+/* The 86px on the left is room for macOS's window buttons. Elsewhere the
+   system draws its own frame above the page, so the space is not needed. */
+html:not([data-platform="darwin"]) .titlebar { padding-left: 14px; -webkit-app-region: no-drag; }
 
 .brand { display: flex; align-items: center; gap: 8px; }
 .mark { filter: none; color: var(--paper); }

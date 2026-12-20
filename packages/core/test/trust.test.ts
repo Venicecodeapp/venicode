@@ -37,7 +37,8 @@ describe("project trust for MCP servers", () => {
     expect(await isProjectTrusted(await tempProject(), config, { home: h })).toBe(false);
   });
 
-  it("keeps the store private to the user", async () => {
+  // Windows has no Unix permission bits; the store sits in the user's profile.
+  it.skipIf(process.platform === "win32")("keeps the store private to the user", async () => {
     const h = await home();
     await trustProject(await tempProject(), config, { home: h });
     const mode = (await stat(join(h, ".bauta", "trust.json"))).mode & 0o777;

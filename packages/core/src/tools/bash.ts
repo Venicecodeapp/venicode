@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { scrubEnv } from "./env.js";
+import { currentShell, killTree } from "./shell.js";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
@@ -11,7 +12,7 @@ export const bashTool = defineTool({
   name: "bash",
   description:
     "Run a shell command in the working directory. Returns combined stdout and stderr. " +
-    "Use for builds, tests, git and file inspection.",
+    "Use for builds, tests, git and file inspection. The system prompt says which shell it is.",
   mutates: true,
   schema: z.object({
     command: z.string().describe("The shell command to run"),
@@ -23,8 +24,10 @@ export const bashTool = defineTool({
         reject(new ToolError("Interrupted before it started"));
         return;
       }
-      const child = spawn("bash", ["-c", command], {
+      const shell = currentShell();
+      const child = spawn(shell.file, shell.args(command), {
         cwd: ctx.cwd,
+        windowsHide: true,
         // Its own process group, so a timeout or Ctrl-C ends what it started
         // too (`npm test` → node → workers), not only the shell.
         detached: process.platform !== "win32",
@@ -52,21 +55,13 @@ export const bashTool = defineTool({
       child.stderr.on("data", append);
 
       const limit = Math.min(timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
-      const killTree = () => {
-        try {
-          if (child.pid !== undefined && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
-          else child.kill("SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      };
       const timer = setTimeout(() => {
-        killTree();
+        killTree(child);
         resolve(`${out}\n\n[timed out after ${limit}ms]`);
       }, limit);
 
       const onAbort = () => {
-        killTree();
+        killTree(child);
         clearTimeout(timer);
         reject(new ToolError("Interrupted"));
       };

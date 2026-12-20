@@ -24,6 +24,7 @@ interface ModelRow { id: string; supportsFunctionCalling: boolean; supportsE2EE:
 declare global {
   interface Window {
     bauta: {
+      platform: string;
       getConfig(): Promise<ConfigPayload>;
       setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean }>;
       setApiKey(key: string): Promise<{ ok: boolean; error?: string }>;
@@ -69,6 +70,7 @@ const TIER_BADGE: Record<string, string> = {
 };
 
 async function boot(): Promise<void> {
+  document.documentElement.dataset.platform = window.bauta.platform;
   config = await window.bauta.getConfig();
   renderConfig();
   await refreshSessions();

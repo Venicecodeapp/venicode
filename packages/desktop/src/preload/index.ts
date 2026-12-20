@@ -5,6 +5,8 @@ import { contextBridge, ipcRenderer } from "electron";
  * everything goes through these named channels.
  */
 const api = {
+  /** Only to lay the window out: macOS draws its buttons inside the title bar. */
+  platform: process.platform,
   getConfig: () => ipcRenderer.invoke("config:get"),
   setConfig: (patch: unknown) => ipcRenderer.invoke("config:set", patch),
   setApiKey: (key: string) => ipcRenderer.invoke("config:set-key", key),

@@ -47,6 +47,8 @@ export const DEFAULT_CHARTER: CharterConfig = {
     "read:**/.aws/**", "read:**/.npmrc", "read:**/.netrc", "read:**/.pypirc",
     "read:**/.git-credentials", "read:**/.config/gh/**", "read:**/.docker/config.json",
     "read:**/.kube/config", "read:**/.gnupg/**", "read:**/Library/Keychains/**",
+    // Windows: GitHub CLI and the Windows credential files.
+    "read:**/GitHub CLI/hosts.yml", "read:**/Microsoft/Credentials/**", "read:**/Microsoft/Protect/**",
     "grep:**/.env", "grep:**/.env.*", "grep:**/.ssh/**",
     "bash:*rm -rf /*", "bash:*curl*|*sh*", "bash:*wget*|*sh*",
     "bash:*> /dev/sd*", "bash:*mkfs*", "bash:*dd if=*of=/dev/*",
@@ -66,12 +68,14 @@ const PATH_TOOLS = new Set(["read", "write", "edit", "glob", "grep"]);
 const SECRET_IN_COMMAND = [
   /(?<!(?:process|meta))\.env(?![\w-])/i, // .env, .env.local, prod.env — not process.env / import.meta.env
   /\bid_(?:rsa|ed25519|ecdsa|dsa)\b/i,
-  /\.ssh(?:\/|\b)/i,
-  /\.aws\//i,
+  /\.ssh(?:[\\/]|\b)/i,
+  /\.aws[\\/]/i,
   /\.(?:git-credentials|netrc|npmrc|pypirc)\b/i,
-  /\.config\/gh\b/i,
-  /\.docker\/config\.json/i,
-  /\.kube\/config/i,
+  /\.config[\\/]gh\b/i,
+  /\.docker[\\/]config\.json/i,
+  /\.kube[\\/]config/i,
+  /GitHub CLI[\\/]hosts\.yml/i,
+  /\bcmdkey\b|Get-StoredCredential|\bvaultcmd\b/i,
   /\.gnupg\b/i,
   /\.pem\b/i,
   /\bKeychains\b/i,
@@ -203,7 +207,7 @@ function matches(tool: string, pattern: string, target: string): boolean {
   // Case-insensitive: macOS and Windows filesystems are, so ".ENV.LOCAL" opens
   // .env.local. Absolute paths lose their leading slash so "**/.ssh/**" also
   // covers /Users/me/.ssh/id_ed25519.
-  return picomatch(pattern, { dot: true, nocase: true })(target.replace(/^[/\\]+/, ""));
+  return picomatch(pattern, { dot: true, nocase: true })(target.replace(/\\/g, "/").replace(/^\/+/, ""));
 }
 
 async function readCharterFile(path: string): Promise<Partial<CharterConfig> | null> {

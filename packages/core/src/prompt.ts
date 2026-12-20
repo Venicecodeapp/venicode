@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { homedir, platform } from "node:os";
 import { spawn } from "node:child_process";
 import type { Tool } from "./tools/types.js";
+import { describeShell } from "./tools/shell.js";
 
 /** Project instruction file. AGENTS.md is the de facto standard; we also read CLAUDE.md. */
 const PROMISSIONE_FILES = ["AGENTS.md", "CLAUDE.md", "BAUTA.md"];
@@ -142,6 +143,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
       "## Environment",
       `Working directory: ${ctx.cwd}`,
       `Platform: ${platform()}`,
+      `Shell for the bash tool: ${describeShell()}`,
       ctx.git ? `Git branch: ${ctx.git.branch}${ctx.git.dirty ? " (uncommitted changes present)" : ""}` : null,
       `Tools: ${ctx.tools.map((t) => t.name).join(", ")}`,
     ].filter(Boolean).join("\n"),

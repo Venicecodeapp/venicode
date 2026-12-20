@@ -19,6 +19,9 @@ async function createWindow(): Promise<void> {
     title: "bauta",
     backgroundColor: "#14110F",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
+    // Windows and Linux would otherwise show Electron's File/Edit/View menu,
+    // which has nothing of bauta's in it. Alt still brings it up.
+    autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
       // A tool that promises privacy does not get to be careless with its own
