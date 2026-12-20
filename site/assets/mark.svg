@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="veniceapp">
+  <title>veniceapp — the bauta mark</title>
+  <!-- Primary mark: bauta mask silhouette. Eye slits are true cutouts (fill-rule),
+       so the mark sits on any background. Color inherits via currentColor. -->
+  <!-- Signature bauta silhouette: wide brow, waisted at the cheeks,
+       then the squared chin shelf flaring back out. That waist-then-flare
+       is what separates a bauta from a balaclava at any size. -->
+  <path fill="#D9463B" fill-rule="evenodd" d="
+    M8 20C8 11 18 6 32 6C46 6 56 11 56 20L54 31C53.5 36 49 38.5 44 40.5L49 46L46 57H18L15 46L20 40.5C15 38.5 10.5 36 10 31Z
+    M16 23H28A3 3 0 0 1 28 29H16A3 3 0 0 1 16 23Z
+    M36 23H48A3 3 0 0 1 48 29H36A3 3 0 0 1 36 23Z
+  "/>
+</svg>

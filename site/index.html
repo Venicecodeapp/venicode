@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>veniceapp — the private coding agent</title>
+<meta name="description" content="veniceapp is an open-source coding agent that runs on Venice AI. It reads, edits and tests your code, and always shows which privacy mask it is wearing. No telemetry. An independent project, not made by Venice.ai.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#14110F">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/site.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+<script type="module" src="js/stage.js"></script>
+<script type="module" src="js/page.js"></script>
+</head>
+<body>
+<canvas id="stage" aria-hidden="true"></canvas>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav">
+  <a class="wordmark" href="#top">veniceapp</a>
+  <nav>
+    <a href="#agent">Agent</a>
+    <a href="#tiers">Privacy</a>
+    <a href="#unmask">Control</a>
+    <a href="#download" class="nav-cta">Download</a>
+  </nav>
+</header>
+
+<main id="top">
+
+  <section class="panel hero" data-scene="hero">
+    <div class="copy">
+      <p class="eyebrow">Coding agent · runs on Venice AI · open source</p>
+      <h1>A coding agent<br>that keeps its <em>mask&nbsp;on.</em></h1>
+      <p class="lede">veniceapp reads your files, edits them and runs your tests — in a terminal or a desktop window — and always shows which privacy mask it is wearing. When it cannot keep a promise, it refuses instead of pretending.</p>
+      <div class="actions">
+        <a class="button primary" href="#download">Download</a>
+        <a class="button" href="#tiers">How the masks work</a>
+      </div>
+      <p class="platforms">macOS · Windows · Linux terminal · open source, MIT</p>
+      <p class="platforms">An independent project — not made by Venice.ai.</p>
+    </div>
+    <p class="scroll-hint" aria-hidden="true">scroll</p>
+  </section>
+
+  <section class="panel law" data-scene="law">
+    <div class="copy narrow">
+      <p class="eyebrow">I · The mask</p>
+      <h2>A mask that let you speak.</h2>
+      <p>In the Republic of Venice the bauta was a matter of law, not costume. Its jutting chin was shaped so the wearer could eat, drink and <strong>speak</strong> without being known.</p>
+      <p>Venice was also where books banned elsewhere were printed. Privacy and free speech, in one object. That is the brief for this tool, and why it wears one.</p>
+    </div>
+  </section>
+
+  <section class="panel agent" id="agent" data-scene="agent">
+    <div class="copy">
+      <p class="eyebrow">II · The work</p>
+      <h2>Describe the change.<br>It does the rest.</h2>
+      <p>veniceapp reads the code it needs, makes the edit, runs your tests and keeps going until they pass. Errors are information, not the end of the task.</p>
+      <ul class="facts">
+        <li><b>Six tools</b> read, write, edit, bash, glob, grep — plus any MCP server you trust</li>
+        <li><b>ridotto</b> every session is kept on disk and can be resumed</li>
+        <li><b>ledger</b> long sessions are summarised, never cut off — your request stays word for word</li>
+        <li><b>Two faces</b> a terminal interface and a desktop app, same agent underneath</li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <img src="assets/app-desktop.png" width="1400" height="967" alt="The desktop app after a run: it read src/sum.ts, edited it, ran the tests, and says the test passes now.">
+    </figure>
+  </section>
+
+  <section class="panel tiers" id="tiers" data-scene="tiers" data-steps="open private tee sealed">
+   <div class="pin">
+    <div class="col">
+    <div class="copy">
+      <p class="eyebrow">III · The masks</p>
+      <h2>Four masks.<br>It never slips one off.</h2>
+      <p>You choose how private a request must be. If that can't be met, nothing is sent — there is no silent fallback to something weaker.</p>
+    </div>
+    <ol class="tier-list">
+      <li data-tier="open"><span class="glyph">○</span><b>open</b><span>Venice's standard service.</span></li>
+      <li data-tier="private"><span class="glyph">◐</span><b>private</b><span>No-retention models. The default.</span></li>
+      <li data-tier="tee"><span class="glyph">◑</span><b>tee</b><span>Only models Venice lists as running in a secure enclave. Checking its attestation locally: in progress.</span></li>
+      <li data-tier="sealed"><span class="glyph">●</span><b>sealed</b><span>End-to-end encrypted to the enclave. <em>In development</em> — refused until it is real.</span></li>
+    </ol>
+    </div>
+   </div>
+  </section>
+
+  <section class="panel unmask" id="unmask" data-scene="unmask">
+    <div class="copy">
+      <p class="eyebrow">IV · unmask</p>
+      <h2>Nothing changes<br>without your yes.</h2>
+      <p>Every write is shown to you as a real diff before it lands. Commands ask first, unless they are one plain, read-only command like <code>git status</code>.</p>
+      <p>Secrets — <code>.env</code>, private keys, <code>~/.ssh</code>, cloud credentials — can't be read at any setting, not even with <code>--yes</code>. A repository you clone can't loosen those rules, and can't start its own MCP servers until you say yes.</p>
+    </div>
+    <div class="diff-card" role="img" aria-label="The approval prompt from the desktop app: a one-line change to src/sum.ts, with Deny, Always this session and Allow buttons.">
+      <div class="diff-head"><span class="diff-title">UNMASK</span> edit src/sum.ts <span class="diff-stat"><i class="add">+1</i> <i class="del">−1</i></span></div>
+<pre class="diff-body"><span class="hunk">@@ -1,3 +1,3 @@</span>
+<span class="ctx"> export function sum(a: number, b: number): number {</span>
+<span class="del">-  return a - b;</span>
+<span class="add">+  return a + b;</span>
+<span class="ctx"> }</span></pre>
+      <div class="diff-actions"><span class="b">Deny</span><span class="b">Always this session</span><span class="b yes">Allow</span></div>
+    </div>
+  </section>
+
+  <section class="panel quiet" data-scene="quiet">
+    <div class="copy narrow">
+      <p class="eyebrow">V · Quiet</p>
+      <h2>Nothing phones home.</h2>
+      <p>No telemetry. The terminal's update check is one plain request for a static file — no ID, no version, no query string — and <code>--no-update-check</code> turns it off.</p>
+      <p>Commands run with your API key and other secrets taken out of their environment. And the whole thing is MIT licensed: you can read every line.</p>
+      <p class="aside">This page loads nothing from anyone else either: no fonts, no analytics, no CDN.</p>
+    </div>
+  </section>
+
+  <section class="panel download" id="download" data-scene="download">
+   <div class="col">
+    <div class="copy">
+      <p class="eyebrow">VI · Wear it</p>
+      <h2>Download veniceapp</h2>
+      <p>Bring your own <a href="https://venice.ai" rel="noopener noreferrer">Venice</a> API key. The desktop app keeps it encrypted with your system's keychain; the terminal reads it from your environment. Either way it goes nowhere but Venice.</p>
+    </div>
+    <div class="downloads">
+      <a class="dl" data-dl="mac"><b>macOS</b><span>Apple Silicon &amp; Intel</span><i class="state"></i></a>
+      <a class="dl" data-dl="win"><b>Windows</b><span>64-bit installer</span><i class="state"></i></a>
+      <a class="dl" data-dl="linux"><b>Linux</b><span>AppImage</span><i class="state"></i></a>
+      <div class="dl cli" data-dl="npm"><b>Terminal</b><code>npm install -g veniceapp</code><i class="state"></i></div>
+    </div>
+    <p class="status-note">veniceapp is in active development. Builds will be published on GitHub Releases; until then these buttons say so rather than link to nothing.</p>
+   </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span class="wordmark">veniceapp</span>
+  <span>MIT licensed · no telemetry</span>
+  <span>An independent open-source project. Not made by, endorsed by or affiliated with Venice.ai.</span>
+</footer>
+</body>
+</html>
