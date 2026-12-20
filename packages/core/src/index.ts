@@ -11,7 +11,7 @@ export { buildPreview, formatPreview } from "./unmask.js";
 export type { Preview, DiffLine, DiffKind } from "./unmask.js";
 export { Daybook } from "./daybook.js";
 export type { RidottoMeta } from "./daybook.js";
-export { compact, estimateTokens, shouldCompact, findCutPoint, elideHugeToolResults } from "./ledger.js";
+export { compact, estimateTokens, shouldCompact, findCutPoint, elideHugeToolResults, chunkForSummary, SUMMARY_MARK } from "./ledger.js";
 export type { LedgerOptions, CompactResult } from "./ledger.js";
 export { McpHub, loadMcpConfig, mcpToolName, renderContent } from "./mcp.js";
 export type { McpConfig, McpServerConfig, McpConnectionError } from "./mcp.js";

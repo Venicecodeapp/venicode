@@ -7,6 +7,8 @@ export interface LedgerOptions {
   triggerRatio?: number;
   /** How many of the most recent messages survive verbatim. */
   keepRecent?: number;
+  /** Stops the summarising requests along with the run. */
+  signal?: AbortSignal;
 }
 
 const DEFAULTS = { triggerRatio: 0.75, keepRecent: 8 };
@@ -46,7 +48,8 @@ export function shouldCompact(messages: Message[], opts: LedgerOptions): boolean
  */
 export function findCutPoint(messages: Message[], keepRecent: number, floor?: number): number {
   const first = floor ?? (messages[0]?.role === "system" ? 1 : 0);
-  let cut = Math.max(first, messages.length - keepRecent);
+  const start = Math.max(first, messages.length - keepRecent);
+  let cut = start;
 
   while (cut < messages.length) {
     const message = messages[cut]!;
@@ -61,6 +64,16 @@ export function findCutPoint(messages: Message[], keepRecent: number, floor?: nu
       cut === messages.length - 1;
     if (!orphanToolReply && !unansweredRequest) break;
     cut++;
+  }
+
+  // Walking forward through one big batch of tool replies (eight parallel
+  // reads) can reach the end and leave no tail at all: the model would lose
+  // the very results it just asked for. Then pull the cut back instead, to
+  // the assistant that asked, and keep the whole exchange.
+  if (cut === messages.length && messages[start]?.role === "tool") {
+    let back = start;
+    while (back > first && messages[back]?.role === "tool") back--;
+    if (messages[back]?.role === "assistant" && (messages[back]?.tool_calls?.length ?? 0) > 0) return back;
   }
   return cut;
 }
@@ -108,6 +121,76 @@ export function elideHugeToolResults(
   });
 
   return { messages: out, elided };
+}
+
+/** Prefix that marks a message the ledger wrote, so it is never taken for the user's own words. */
+export const SUMMARY_MARK = "[Earlier in this session, summarised]";
+
+/**
+ * The newest message the user actually typed. On a long or resumed session
+ * that is the task in hand, and it must reach the model word for word — a
+ * paraphrase of "rename it to fooBar, not foo_bar" is how the wrong thing
+ * gets built.
+ */
+function latestRequest(messages: Message[], from: number, to: number): number {
+  for (let i = to - 1; i >= from; i--) {
+    const m = messages[i]!;
+    if (m.role === "user" && !(m.content ?? "").startsWith(SUMMARY_MARK)) return i;
+  }
+  return -1;
+}
+
+/**
+ * One summarising request may hold this share of the window, leaving room for
+ * the summary so far and the answer. Small windows get a little more, so they
+ * are not split into dozens of requests, but never more than they can take.
+ */
+const CHUNK_SHARE = 0.4;
+const MIN_CHUNK_TOKENS = 4_000;
+const MAX_CHUNK_SHARE = 0.6;
+
+function renderForSummary(message: Message, capChars: number): string {
+  let text: string;
+  if (message.role === "tool") {
+    text = `TOOL RESULT:\n${message.content ?? ""}`;
+  } else if (message.role === "assistant") {
+    const calls = (message.tool_calls ?? []).map((c) => `-> ${c.function.name}(${c.function.arguments})`);
+    text = `ASSISTANT:\n${[message.content ?? "", ...calls].filter(Boolean).join("\n")}`;
+  } else {
+    text = `${message.role.toUpperCase()}:\n${message.content ?? ""}`;
+  }
+  if (text.length <= capChars) return text;
+  return `${text.slice(0, capChars)}\n[... ${(text.length - capChars).toLocaleString()} characters left out of the summary]`;
+}
+
+/**
+ * The part of the conversation being folded, as plain text in pieces that
+ * each fit one request.
+ *
+ * Plain text rather than the messages themselves: a piece may begin in the
+ * middle of a tool exchange, which the API would reject as a conversation,
+ * but is perfectly readable as a transcript.
+ */
+export function chunkForSummary(messages: Message[], contextLimit: number): string[] {
+  const tokens = Math.max(
+    Math.floor(contextLimit * CHUNK_SHARE),
+    Math.min(MIN_CHUNK_TOKENS, Math.floor(contextLimit * MAX_CHUNK_SHARE)),
+  );
+  const budget = Math.max(1, tokens) * 4;
+  const chunks: string[] = [];
+  let current = "";
+  for (const message of messages) {
+    // No one message takes more than three quarters of a piece, so a huge
+    // file read still leaves room for the exchange around it.
+    const text = renderForSummary(message, Math.floor(budget * 0.75));
+    if (current && current.length + text.length + 2 > budget) {
+      chunks.push(current);
+      current = "";
+    }
+    current = current ? `${current}\n\n${text}` : text;
+  }
+  if (current) chunks.push(current);
+  return chunks;
 }
 
 const SUMMARY_PROMPT = [
@@ -173,17 +256,30 @@ export async function compact(
     };
   }
 
-  const turn = await client.chat({
-    model,
-    messages: [
-      ...middle,
-      { role: "user", content: SUMMARY_PROMPT },
-    ],
-  });
+  // A resumed session can be many times the window. Summarise it a piece at a
+  // time, each request carrying the summary so far, so no single request is
+  // larger than the window it is trying to save.
+  let summaryText = "";
+  for (const chunk of chunkForSummary(middle, opts.contextLimit)) {
+    const intro = summaryText
+      ? `Your summary of the session up to this point:\n\n${summaryText}\n\nWhat happened after that:\n\n`
+      : "The session so far:\n\n";
+    const turn = await client.chat({
+      model,
+      messages: [{ role: "user", content: `${intro}${chunk}\n\n---\n\n${SUMMARY_PROMPT}` }],
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    summaryText = turn.content;
+  }
 
+  const request = latestRequest(messages, anchor, cut);
+  const pinned =
+    request >= 0
+      ? `\n\n[What the user asked for most recently, word for word]\n\n${messages[request]!.content ?? ""}`
+      : "";
   const summary: Message = {
     role: "user",
-    content: `[Earlier in this session, summarised]\n\n${turn.content}`,
+    content: `${SUMMARY_MARK}\n\n${summaryText}${pinned}`,
   };
   // The tail is kept verbatim, so a huge result inside it is trimmed rather
   // than left to defeat the whole exercise.

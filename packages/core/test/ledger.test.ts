@@ -116,6 +116,81 @@ describe("findCutPoint", () => {
   it("never cuts before the start", () => {
     expect(findCutPoint([user("a")], 50)).toBe(0);
   });
+
+  it("keeps a whole batch of parallel results rather than leave no tail", () => {
+    // Eight reads at once: the last eight messages are all tool replies, so
+    // walking forward would run off the end and fold away what was just read.
+    const batch = Array.from({ length: 8 }, (_, i) => replies(`call_${i}`));
+    const messages = [user("a"), assistant("b"), asks("read"), ...batch];
+    expect(findCutPoint(messages, 8)).toBe(2);
+  });
+});
+
+describe("compact on long and resumed sessions", () => {
+  it("summarises in pieces so no request is bigger than the window", async () => {
+    // A resumed ridotto ten times the window: one summary request holding all
+    // of it would be refused by the provider, and the session could never
+    // continue.
+    const middle: Message[] = [];
+    for (let i = 0; i < 40; i++) {
+      middle.push(user(`step ${i} ${"q".repeat(3_000)}`), assistant(`ok ${i} ${"a".repeat(3_000)}`));
+    }
+    const messages: Message[] = [{ role: "system", content: "s" }, user("the task"), ...middle, user("latest"), assistant("tail")];
+
+    const sizes: number[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      sizes.push(String(init.body).length);
+      return new Response(replayText("S"), { status: 200 });
+    }) as unknown as typeof fetch;
+    const { VeniceClient } = await import("@bauta/venice");
+    const client = new VeniceClient({ apiKey: "t", fetchImpl });
+
+    const result = await compact(messages, client, "m", { contextLimit: 16_000, keepRecent: 2 });
+
+    expect(sizes.length).toBeGreaterThan(1);
+    // Every request fits in the window (4 chars a token, with room to spare).
+    for (const size of sizes) expect(size / 4).toBeLessThan(16_000);
+    expect(result.summarised).toBe(80);
+  });
+
+  it("carries the summary so far into each next piece", async () => {
+    const bodies: string[] = [];
+    let n = 0;
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      bodies.push(String(init.body));
+      return new Response(replayText(`SUMMARY-${++n}`), { status: 200 });
+    }) as unknown as typeof fetch;
+    const { VeniceClient } = await import("@bauta/venice");
+    const client = new VeniceClient({ apiKey: "t", fetchImpl });
+    const big = Array.from({ length: 12 }, (_, i) => user(`m${i} ${"z".repeat(4_000)}`));
+
+    const result = await compact([user("task"), ...big, assistant("tail")], client, "m", { contextLimit: 8_000, keepRecent: 1 });
+
+    expect(bodies.length).toBeGreaterThan(1);
+    expect(bodies[1]).toContain("SUMMARY-1");
+    expect(result.messages[1]?.content).toContain(`SUMMARY-${bodies.length}`);
+  });
+
+  it("keeps the most recent request word for word, not only the first", async () => {
+    // A session that has moved on to a second task: the first message is the
+    // old task, and the one in hand is about to be folded into the middle.
+    const messages: Message[] = [
+      { role: "system", content: "s" },
+      user("first task: add a README"),
+      assistant("done"),
+      user("now rename getUser to fetchUser everywhere, keep the old name as an alias"),
+      asks("grep"),
+      replies(),
+      asks("read", "call_1"),
+      replies("call_1"),
+      assistant("editing"),
+    ];
+    const result = await compact(messages, createReplayClient([replayText("S")]), "m", { contextLimit: 100, keepRecent: 1 });
+
+    const text = result.messages.map((m) => m.content ?? "").join("\n");
+    expect(text).toContain("now rename getUser to fetchUser everywhere, keep the old name as an alias");
+    expect(result.messages[1]).toEqual(user("first task: add a README"));
+  });
 });
 
 describe("compact", () => {
@@ -160,7 +235,10 @@ describe("compact", () => {
       user("z".repeat(2000)),
       assistant("tail"),
     ];
-    const result = await compact(messages, client(), "m", { contextLimit: 500, keepRecent: 1 });
+    // A 500-token window cannot take both 2000-character messages in one
+    // summary request, so this takes two.
+    const twice = createReplayClient([replayText("FILES\nnone"), replayText("FILES\nnone")]);
+    const result = await compact(messages, twice, "m", { contextLimit: 500, keepRecent: 1 });
 
     expect(result.after).toBeLessThan(result.before);
     expect(result.summarised).toBe(2);
@@ -298,6 +376,9 @@ describe("compact with an oversized tool result", () => {
       user("fix it"),
       call("a"),
       { role: "tool", content: "x".repeat(40_000), tool_call_id: "a" },
+      call("b"),
+      { role: "tool", content: "small", tool_call_id: "b" },
+      assistant("done"),
     ];
 
     const result = await compact(messages, client(), "m", { contextLimit: 2000, keepRecent: 8 });
