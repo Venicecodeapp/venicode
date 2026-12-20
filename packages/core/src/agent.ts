@@ -7,6 +7,7 @@ import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js"
 import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
+import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
 
 export type AgentEvent =
   | { type: "turn"; n: number }
@@ -79,7 +80,9 @@ export class Agent {
     this.charter = opts.charter ?? new Charter();
     this.maxTurns = opts.maxTurns ?? 50;
     this.messages = opts.daybook ? opts.daybook.messages : [];
-    this.wire = [...this.messages];
+    // A record from a process that was killed mid-tool may hold requests with
+    // no replies; the provider would refuse every request after them.
+    this.wire = repairExchanges(this.messages);
     this.realCwd = realPath(opts.cwd);
     this.ctx = {
       cwd: opts.cwd,
@@ -124,6 +127,16 @@ export class Agent {
   async run(task: string, runOpts: { signal?: AbortSignal } = {}): Promise<AgentResult> {
     const signal = runOpts.signal ?? this.opts.signal;
     this.ctx.signal = signal;
+
+    // Close any exchange the last run left open, on disk as well as on the
+    // wire, before the new task is added after it.
+    for (const id of unansweredCalls(this.messages)) {
+      const call = this.messages.flatMap((m) => m.tool_calls ?? []).find((c) => c.id === id);
+      await this.record({ role: "tool", tool_call_id: id, name: call?.function.name ?? "tool", content: INTERRUPTED });
+    }
+    // The wire was mended when it was loaded; drop the duplicate replies the
+    // lines above just appended to it.
+    this.wire = repairExchanges(this.wire);
 
     if (this.messages.length === 0) {
       const [promissione, git] = await Promise.all([
@@ -182,7 +195,7 @@ export class Agent {
     const contextLimit = this.opts.contextLimit;
     if (!contextLimit) return;
 
-    const options = { ...this.opts.ledger, contextLimit };
+    const options = { ...this.opts.ledger, contextLimit, ...(this.ctx.signal ? { signal: this.ctx.signal } : {}) };
     if (!shouldCompact(this.wire, options)) return;
 
     const tokens = estimateTokens(this.wire);
@@ -232,6 +245,12 @@ export class Agent {
       }),
     );
     for (const { call, tool } of mutating) {
+      // Ctrl-C stops the queue, not only the call in progress: the rest are
+      // answered as not run, so the record stays a legal conversation.
+      if (this.ctx.signal?.aborted) {
+        out.set(call.id, { role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
+        continue;
+      }
       out.set(call.id, await this.runOne(call, tool));
     }
 
@@ -239,7 +258,22 @@ export class Agent {
     return calls.map((c) => out.get(c.id)!).filter(Boolean);
   }
 
+  /**
+   * Every call gets exactly one reply, whatever goes wrong on the way: an
+   * exception here used to escape after the request was recorded and leave
+   * the ridotto unusable.
+   */
   private async runOne(call: ToolCall, tool: Tool | undefined): Promise<Message> {
+    try {
+      return await this.runOneUnguarded(call, tool);
+    } catch (err) {
+      const msg = err instanceof ToolError ? err.toModel() : `Error: ${(err as Error).message}`;
+      this.emit({ type: "tool-end", name: call.function.name, target: "", ok: false, result: msg });
+      return { role: "tool", tool_call_id: call.id, name: call.function.name, content: msg };
+    }
+  }
+
+  private async runOneUnguarded(call: ToolCall, tool: Tool | undefined): Promise<Message> {
     const reply = (content: string): Message => ({
       role: "tool",
       tool_call_id: call.id,
@@ -288,7 +322,11 @@ export class Agent {
     if (decision === "ask") {
       const approve = this.opts.approve;
       const preview = await buildPreview(tool.name, parsed.data, this.opts.cwd);
-      const ok = approve ? await approve({ tool: tool.name, target, input: parsed.data, preview }) : false;
+      // An interrupt while the question is open counts as "no": the agent must
+      // not sit waiting on a prompt the user has already walked away from.
+      const ok = approve
+        ? await unlessAborted(approve({ tool: tool.name, target, input: parsed.data, preview }), this.ctx.signal, false)
+        : false;
       if (!ok) {
         const msg = `Error: the user did not approve ${tool.name} on "${target}". Ask them what to do instead.`;
         this.emit({ type: "tool-end", name: tool.name, target, ok: false, result: msg });

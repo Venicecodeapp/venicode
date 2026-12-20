@@ -75,3 +75,12 @@ describe("unmask preview", () => {
     expect(p.body).toContain("not found");
   });
 });
+
+describe("the edit preview matches what edit writes", () => {
+  it("shows $ sequences literally", async () => {
+    const cwd = await tempProject({ "a.ts": "x = 1;\n" });
+    const preview = await buildPreview("edit", { path: "a.ts", old_string: "x = 1;", new_string: "x = '$&';" }, cwd);
+    expect(formatPreview(preview)).toContain("x = '$&';");
+    expect(formatPreview(preview)).not.toContain("x = 'x = 1;';");
+  });
+});

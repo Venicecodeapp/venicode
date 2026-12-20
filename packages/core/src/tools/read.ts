@@ -1,4 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { open, readFile, stat } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { resolvePath } from "./paths.js";
@@ -31,10 +33,17 @@ export const readTool = defineTool({
       throw new ToolError(`${path} is a directory`, "Use glob to list its contents.");
     }
     if (info.size > MAX_BYTES) {
-      throw new ToolError(
-        `File is ${(info.size / 1e6).toFixed(1)}MB, too large to read whole`,
-        "Pass offset and limit to read a slice.",
-      );
+      if (offset === undefined && limit === undefined) {
+        throw new ToolError(
+          `File is ${(info.size / 1e6).toFixed(1)}MB, too large to read whole`,
+          "Pass offset and limit to read a slice.",
+        );
+      }
+      // The hint above promised a slice would work, so it must: stream the
+      // file and stop at the last line asked for, without loading it all.
+      const out = await readSlice(abs, path, offset ?? 1, Math.min(limit ?? MAX_LINES, MAX_LINES));
+      ctx.readFiles.add(abs);
+      return out;
     }
 
     const buf = await readFile(abs);
@@ -70,3 +79,49 @@ export const readTool = defineTool({
     return rest > 0 ? `${body}\n\n… ${rest} more lines. Use offset to continue.` : body;
   },
 });
+
+function numbered(lines: string[], start: number): string {
+  return lines
+    .map((line, i) => {
+      const n = String(start + i + 1).padStart(5, " ");
+      const shown = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}… [truncated]` : line;
+      return `${n}\t${shown}`;
+    })
+    .join("\n");
+}
+
+async function readSlice(abs: string, shown: string, offset: number, take: number): Promise<string> {
+  const handle = await open(abs, "r");
+  try {
+    const head = Buffer.alloc(8192);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    if (head.subarray(0, bytesRead).includes(0)) throw new ToolError(`${shown} looks like a binary file`);
+  } finally {
+    await handle.close();
+  }
+
+  const start = offset - 1;
+  const lines: string[] = [];
+  let n = 0;
+  let more = false;
+  const stream = createReadStream(abs, { encoding: "utf8" });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (n >= start + take) {
+        more = true;
+        break;
+      }
+      if (n >= start) lines.push(line);
+      n++;
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+
+  if (lines.length === 0) throw new ToolError(`offset ${offset} is past the end of ${shown} (${n} lines)`);
+  const body = numbered(lines, start);
+  return more ? `${body}\n\n… more lines follow. Use offset ${start + lines.length + 1} to continue.` : body;
+}
+

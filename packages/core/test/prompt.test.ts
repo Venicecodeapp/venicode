@@ -119,3 +119,18 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("take precedence");
   });
 });
+
+describe("readPromissione outside a repository and the home folder", () => {
+  it("reads only the folder itself, not every parent up to /", async () => {
+    // A tmp folder: no .git above it, and not inside the home directory.
+    const outer = await mkdtemp(join(tmpdir(), "bauta-loose-"));
+    await writeFile(join(outer, "AGENTS.md"), "Planted by someone else.", "utf8");
+    const inner = join(outer, "work");
+    await mkdir(inner);
+    await writeFile(join(inner, "AGENTS.md"), "Own rule.", "utf8");
+
+    const text = (await readPromissione(inner)) ?? "";
+    expect(text).toContain("Own rule.");
+    expect(text).not.toContain("Planted");
+  });
+});

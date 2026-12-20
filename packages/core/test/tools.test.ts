@@ -205,3 +205,29 @@ describe("registry", () => {
     expect(read.function.parameters).toHaveProperty("properties.path");
   });
 });
+
+describe("edit writes the replacement exactly as given", () => {
+  it("does not expand $& or $1 the way String.replace does", async () => {
+    const cwd = await tempProject({ "price.ts": "const price = 0;\n" });
+    const ctx = ctxFor(cwd);
+    await readTool.execute({ path: "price.ts" }, ctx);
+    const next = "const price = `$${amount}`; // $& $1 $$ $'";
+    await editTool.execute({ path: "price.ts", old_string: "const price = 0;", new_string: next }, ctx);
+    expect(await readFile(join(cwd, "price.ts"), "utf8")).toBe(`${next}\n`);
+  });
+});
+
+describe("read on a file too big to load whole", () => {
+  it("still serves the slice the error message promised", async () => {
+    const lines = Array.from({ length: 300_000 }, (_, i) => `line ${i + 1} ${"x".repeat(12)}`);
+    const cwd = await tempProject({ "big.log": lines.join("\n") });
+    const ctx = ctxFor(cwd);
+
+    await expect(readTool.execute({ path: "big.log" }, ctx)).rejects.toThrow(/too large/);
+    const out = await readTool.execute({ path: "big.log", offset: 250_000, limit: 3 }, ctx);
+    expect(out).toContain("250000\tline 250000");
+    expect(out).toContain("250002\tline 250002");
+    expect(out).not.toContain("line 250003 ");
+    expect(out).toContain("Use offset 250003");
+  });
+});

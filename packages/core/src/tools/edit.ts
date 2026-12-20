@@ -51,7 +51,7 @@ export const editTool = defineTool({
 
     const updated = replace_all
       ? text.split(old_string).join(new_string)
-      : text.replace(old_string, new_string);
+      : text.replace(old_string, () => new_string); // a function, so "$&" or "$1" in new code is written as typed
 
     await writeFile(abs, updated, "utf8");
     return replace_all

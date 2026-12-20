@@ -170,6 +170,9 @@ export function startTui(opts: TuiOptions): TuiHandle {
 
     setInterrupting(value) {
       interrupting = value;
+      // The agent has already taken an interrupt as "no"; take the question
+      // off the screen with it.
+      if (value && answer) answer("no");
       paint();
     },
 

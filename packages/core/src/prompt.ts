@@ -16,20 +16,30 @@ const PROMISSIONE_FILES = ["AGENTS.md", "CLAUDE.md", "BAUTA.md"];
  * with both AGENTS.md and CLAUDE.md should not get its rules twice.
  *
  * The walk stops at the repository root (the directory holding `.git`), or at
- * the user's home directory, whichever comes first. Without a ceiling an agent
- * run in `/tmp/x` would start reading instructions out of `/`.
+ * the user's home directory, whichever comes first. Outside both — a folder
+ * in /tmp with no repository — only the folder itself is read: an AGENTS.md
+ * in /tmp or / belongs to whoever could write there, not to this project.
  */
 export async function readPromissione(dir: string): Promise<string | null> {
-  const chain: string[] = [];
+  let chain: string[] = [];
   let current = resolve(dir);
+  let bounded = false;
 
   for (;;) {
     chain.push(current);
-    if (await exists(join(current, ".git"))) break;
+    if (await exists(join(current, ".git"))) {
+      bounded = true;
+      break;
+    }
+    if (current === homedir()) {
+      bounded = true;
+      break;
+    }
     const parent = dirname(current);
-    if (parent === current || current === homedir()) break;
+    if (parent === current) break;
     current = parent;
   }
+  if (!bounded) chain = [resolve(dir)];
 
   const sections: string[] = [];
   // Outermost first: the nearest directory speaks last.

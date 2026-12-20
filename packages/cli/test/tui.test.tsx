@@ -317,3 +317,16 @@ describe("interactive prompt", () => {
     expect(lastFrame()).toContain("Privacy tier lowered");
   });
 });
+
+describe("parallel tool calls", () => {
+  it("marks the call that finished, not the last one with the same name", () => {
+    const state = fold([
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+      { type: "tool-start", name: "read", target: "b.ts", input: {} },
+      { type: "tool-end", name: "read", target: "a.ts", ok: false, result: "Error: no such file" },
+    ]);
+    const tools = state.done.filter((l) => l.kind === "tool") as Array<{ target: string; status: string }>;
+    expect(tools.find((t) => t.target === "a.ts")?.status).toBe("failed");
+    expect(tools.find((t) => t.target === "b.ts")?.status).toBe("running");
+  });
+});

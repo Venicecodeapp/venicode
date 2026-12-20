@@ -19,8 +19,15 @@ export const bashTool = defineTool({
   }),
   execute({ command, timeout }, ctx) {
     return new Promise<string>((resolve, reject) => {
+      if (ctx.signal?.aborted) {
+        reject(new ToolError("Interrupted before it started"));
+        return;
+      }
       const child = spawn("bash", ["-c", command], {
         cwd: ctx.cwd,
+        // Its own process group, so a timeout or Ctrl-C ends what it started
+        // too (`npm test` → node → workers), not only the shell.
+        detached: process.platform !== "win32",
         env: {
           ...scrubEnv(process.env),
           // Keep the agent out of interactive pagers and colour codes.
@@ -45,13 +52,21 @@ export const bashTool = defineTool({
       child.stderr.on("data", append);
 
       const limit = Math.min(timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
+      const killTree = () => {
+        try {
+          if (child.pid !== undefined && process.platform !== "win32") process.kill(-child.pid, "SIGKILL");
+          else child.kill("SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      };
       const timer = setTimeout(() => {
-        child.kill("SIGKILL");
+        killTree();
         resolve(`${out}\n\n[timed out after ${limit}ms]`);
       }, limit);
 
       const onAbort = () => {
-        child.kill("SIGKILL");
+        killTree();
         clearTimeout(timer);
         reject(new ToolError("Interrupted"));
       };

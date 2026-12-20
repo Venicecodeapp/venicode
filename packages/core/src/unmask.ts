@@ -62,9 +62,10 @@ export async function buildPreview(
     if (before === null) {
       return { title: `edit ${rel}`, diff: [], body: "(file not found)", stats: { added: 0, removed: 0 } };
     }
+    const replacement = data.new_string;
     const after = data.replace_all === true
-      ? before.split(data.old_string).join(data.new_string)
-      : before.replace(data.old_string, data.new_string);
+      ? before.split(data.old_string).join(replacement)
+      : before.replace(data.old_string, () => replacement); // literal, as edit writes it
     return { title: `edit ${rel}`, ...render(rel, before, after) };
   }
 

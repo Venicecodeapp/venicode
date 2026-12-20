@@ -81,7 +81,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
 
     case "tool-end": {
       const done = [...state.done];
-      const index = lastRunning(done, event.name);
+      const index = lastRunning(done, event.name, event.target);
       if (index >= 0) {
         const line = done[index] as ToolLine;
         done[index] = {
@@ -96,7 +96,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
     case "permission": {
       if (event.decision !== "deny") return state;
       const done = [...state.done];
-      const index = lastRunning(done, event.name);
+      const index = lastRunning(done, event.name, event.target);
       if (index >= 0) done[index] = { ...(done[index] as ToolLine), status: "denied" };
       return { ...state, done };
     }
@@ -140,12 +140,20 @@ function ledgerNote(event: {
   return `ledger — ${what.join(" and ")} (${event.before} to ${event.after} tokens)`;
 }
 
-function lastRunning(lines: Line[], name: string): number {
+/**
+ * The line an event belongs to. Parallel reads finish in any order, so the
+ * name alone would mark the wrong file done; the target settles it, and the
+ * name is the fallback for events that do not carry one.
+ */
+function lastRunning(lines: Line[], name: string, target?: string): number {
+  let byName = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
-    if (line.kind === "tool" && line.name === name && line.status === "running") return i;
+    if (line.kind !== "tool" || line.name !== name || line.status !== "running") continue;
+    if (target === undefined || line.target === target) return i;
+    if (byName < 0) byName = i;
   }
-  return -1;
+  return byName;
 }
 
 function firstLine(text: string): string {
