@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { Daybook } from "@bauta/core";
-import { VeniceClient, type PrivacyTier } from "@bauta/venice";
+import { VeniceClient, isTier, type PrivacyTier } from "@bauta/venice";
 import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
@@ -63,6 +63,9 @@ function registerHandlers(): void {
   }));
 
   ipcMain.handle("config:set", async (_e, patch: Partial<AppConfig>) => {
+    if (patch.tier !== undefined && !isTier(patch.tier)) {
+      return { ok: false, error: `Unknown privacy tier "${String(patch.tier)}".` };
+    }
     config = { ...config, ...patch, apiKeySealed: config.apiKeySealed };
     await saveConfig(config);
     return { ok: true };
@@ -172,7 +175,8 @@ function registerHandlers(): void {
       task: demo ? DEMO_TASK : options.task,
       cwd,
       model: model ?? "demo-model",
-      tier: options.tier ?? config.tier,
+      // Only a tier that exists; the renderer is not trusted to send one.
+      tier: isTier(options.tier) ? options.tier : config.tier,
       apiKey,
       demo,
       // The demo always starts clean in its own throwaway folder.

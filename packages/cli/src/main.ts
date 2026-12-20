@@ -5,6 +5,9 @@ import {
   createReplayClient,
   type PrivacyTier,
   PrivacyUnavailableError,
+  isTier,
+  parseTier,
+  tierRank,
   VeniceHttpError,
 } from "@bauta/venice";
 import {
@@ -71,7 +74,8 @@ export async function main(argv: string[]): Promise<number> {
 
   // Kicked off here and awaited at the very end: the check must never delay
   // the task, and a slow or dead endpoint must never block it either.
-  const update = checkForUpdate({ current: VERSION, disabled: !updateCheck });
+  // The demo promises no network at all, so it does not check either.
+  const update = checkForUpdate({ current: VERSION, disabled: !updateCheck || values.demo });
   // The demo runs through exactly the same path as a real session — same
   // interface, same charter, same approvals — with the model replaced by a
   // recording and the project thrown away afterwards. Routing it anywhere else
@@ -83,7 +87,7 @@ export async function main(argv: string[]): Promise<number> {
 
   const task = demo ? positionals.join(" ").trim() || DEMO_TASK : positionals.join(" ").trim();
   // No task and no terminal to ask at: there is nothing to do but explain.
-  if (!task && !resumeId && !(process.stdout.isTTY === true && !values.plain)) {
+  if (!task && !resumeId && !(process.stdout.isTTY === true && process.stdin.isTTY === true && !values.plain)) {
     process.stdout.write(USAGE);
     return 1;
   }
@@ -98,10 +102,45 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
-  let tier = (values.privacy ?? "private") as PrivacyTier;
+  // A tier the user typed is checked against the four that exist. A typo must
+  // not slip past the privacy checks, which compare positions on the ladder.
+  let requestedTier: PrivacyTier | null = null;
+  if (values.privacy !== undefined) {
+    try {
+      requestedTier = parseTier(values.privacy);
+    } catch (err) {
+      process.stderr.write(`${red("Refusing to run.")} ${(err as Error).message}
+`);
+      return 2;
+    }
+  }
+
+  // A resumed ridotto keeps the tier it was recorded at: resuming replays the
+  // whole transcript, so a lower tier would send all of it at that tier.
+  let reopened: Daybook | null = null;
+  if (resumeId) {
+    reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
+    if (!reopened) {
+      process.stderr.write(`${red("No session to resume here.")} ${dim("Try bauta --sessions")}
+`);
+      return 1;
+    }
+  }
+  const recordedTier = reopened && isTier(reopened.info.tier) ? reopened.info.tier : null;
+  if (recordedTier && requestedTier && tierRank(requestedTier) < tierRank(recordedTier)) {
+    process.stderr.write(
+      `${red("Refusing to run.")} This ridotto was recorded at "${recordedTier}"; resuming at "${requestedTier}" would resend its transcript at a weaker tier.
+` +
+        `${dim("Start a new session for that, or resume at the recorded tier.")}
+`,
+    );
+    return 1;
+  }
+
+  let tier: PrivacyTier = requestedTier ?? recordedTier ?? "private";
   let client = demo ? createReplayClient(demoScript()) : new VeniceClient({ apiKey, tier });
 
-  let chosenModel = values.model ?? null;
+  let chosenModel = values.model ?? reopened?.info.model ?? null;
   let contextLimit: number | undefined;
   if (demo) {
     chosenModel = "demo-model";
@@ -160,12 +199,7 @@ export async function main(argv: string[]): Promise<number> {
   let model: string = chosenModel;
 
   let daybook: Daybook;
-  if (resumeId) {
-    const reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
-    if (!reopened) {
-      process.stderr.write(`${red("No session to resume here.")} ${dim("Try bauta --sessions")}\n`);
-      return 1;
-    }
+  if (reopened) {
     daybook = reopened;
     process.stdout.write(
       `${dim(`resumed ridotto ${daybook.id} — ${daybook.messages.length} messages, ${daybook.info.turns} turns`)}\n`,
@@ -189,7 +223,9 @@ export async function main(argv: string[]): Promise<number> {
 
   // The full-screen interface needs a real terminal. In a pipe, a CI job or
   // behind --plain it would emit redraw escapes into the log, so fall back.
-  const useTui = !values.plain && process.stdout.isTTY === true;
+  // Both ends must be a terminal: with stdin redirected, ink cannot enter raw
+  // mode and the process would hang instead of running the task.
+  const useTui = !values.plain && process.stdout.isTTY === true && process.stdin.isTTY === true;
   // With no task to run, the only sensible thing is to ask for one — but only
   // if there is somebody at a terminal to ask. `-i` keeps the session open
   // after a task given on the command line.

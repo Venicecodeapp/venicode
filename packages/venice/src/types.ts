@@ -65,6 +65,8 @@ export interface ChatChunk {
   id?: string;
   model?: string;
   usage?: Usage | null;
+  /** Some servers report failures inside a 200 stream instead of as a status. */
+  error?: { message?: string; code?: string | number } | string;
   choices?: Array<{
     index?: number;
     finish_reason?: string | null;

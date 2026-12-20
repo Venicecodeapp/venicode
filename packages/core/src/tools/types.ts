@@ -10,6 +10,11 @@ export interface ToolContext {
    */
   readFiles: Set<string>;
   signal?: AbortSignal;
+  /**
+   * True for a file no tool may open. Tools that read many files themselves
+   * (grep) must ask this per file: the charter only ever sees their root.
+   */
+  isSecret?: (absPath: string) => boolean;
 }
 
 export class ToolError extends Error {

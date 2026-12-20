@@ -2,7 +2,8 @@ import type { AssistantTurn, ChatRequest, ModelInfo, PrivacyTier } from "./types
 import { VeniceHttpError } from "./errors.js";
 import { collectStream } from "./stream.js";
 import { parseModels } from "./models.js";
-import { assertTierSupported } from "./privacy.js";
+import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
+import { PrivacyUnavailableError } from "./errors.js";
 
 export const VENICE_BASE_URL = "https://api.venice.ai/api/v1";
 
@@ -24,7 +25,11 @@ export class VeniceClient {
   constructor(private readonly opts: VeniceClientOptions) {
     this.baseUrl = (opts.baseUrl ?? VENICE_BASE_URL).replace(/\/+$/, "");
     this.doFetch = opts.fetchImpl ?? globalThis.fetch;
-    this.tier = opts.tier ?? "private";
+    const tier = opts.tier ?? "private";
+    if (!isTier(tier)) {
+      throw new PrivacyUnavailableError(String(tier), "-", "unknown tier");
+    }
+    this.tier = tier;
   }
 
   private headers(): Record<string, string> {
@@ -64,6 +69,11 @@ export class VeniceClient {
   }
 
   async chat(req: ChatRequest): Promise<AssistantTurn> {
+    // Second lock behind verifyTier: a caller that skipped verification must
+    // still not get a plaintext request out of a "sealed" client.
+    if (this.tier === "sealed" && !SEALED_AVAILABLE) {
+      throw new PrivacyUnavailableError("sealed", req.model, "end-to-end encryption is not built into bauta yet");
+    }
     const body: Record<string, unknown> = {
       model: req.model,
       messages: req.messages,

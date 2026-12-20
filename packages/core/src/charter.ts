@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import picomatch from "picomatch";
 
@@ -39,41 +40,120 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "edit", match: "**", decision: "ask" },
   ],
   denyAlways: [
+    // Secrets in the project, matched case-insensitively and against the
+    // real path behind any symlink (see `decide`).
     "read:**/.env", "read:**/.env.*", "read:**/*.pem", "read:**/*.key",
-    "read:**/id_rsa*", "read:**/id_ed25519*", "read:**/.ssh/**",
-    "read:**/.aws/credentials", "read:**/.npmrc", "read:**/.netrc",
+    "read:**/id_rsa*", "read:**/id_ed25519*", "read:**/id_ecdsa*", "read:**/.ssh/**",
+    "read:**/.aws/**", "read:**/.npmrc", "read:**/.netrc", "read:**/.pypirc",
+    "read:**/.git-credentials", "read:**/.config/gh/**", "read:**/.docker/config.json",
+    "read:**/.kube/config", "read:**/.gnupg/**", "read:**/Library/Keychains/**",
     "grep:**/.env", "grep:**/.env.*", "grep:**/.ssh/**",
     "bash:*rm -rf /*", "bash:*curl*|*sh*", "bash:*wget*|*sh*",
-    "bash:*cat*.env*", "bash:*cat*id_rsa*", "bash:*> /dev/sd*",
-    "bash:*mkfs*", "bash:*dd if=*of=/dev/*",
+    "bash:*> /dev/sd*", "bash:*mkfs*", "bash:*dd if=*of=/dev/*",
   ],
 };
 
+/** Tools whose target is a path, and so are subject to path rules. */
+const PATH_TOOLS = new Set(["read", "write", "edit", "glob", "grep"]);
+
+/**
+ * Shell text that names a secret. Best effort, and documented as such: a
+ * command can always assemble a path at run time. The real protection for
+ * bash is that the environment is scrubbed and that anything beyond a few
+ * plain read-only commands asks first. This only stops the obvious ones from
+ * running even under --yes.
+ */
+const SECRET_IN_COMMAND = [
+  /(?<!(?:process|meta))\.env(?![\w-])/i, // .env, .env.local, prod.env — not process.env / import.meta.env
+  /\bid_(?:rsa|ed25519|ecdsa|dsa)\b/i,
+  /\.ssh(?:\/|\b)/i,
+  /\.aws\//i,
+  /\.(?:git-credentials|netrc|npmrc|pypirc)\b/i,
+  /\.config\/gh\b/i,
+  /\.docker\/config\.json/i,
+  /\.kube\/config/i,
+  /\.gnupg\b/i,
+  /\.pem\b/i,
+  /\bKeychains\b/i,
+  /\bsecurity\s+(?:find|dump)-(?:generic-password|internet-password|keychain)/i,
+];
+
+export function mentionsSecret(command: string): boolean {
+  return SECRET_IN_COMMAND.some((re) => re.test(command));
+}
+
+/**
+ * Anything that makes one command line do more than one thing, or reach
+ * beyond its own arguments. Allow rules are prefix patterns ("git status*"),
+ * so without this `git status; rm -rf src` would ride on the first word.
+ */
+const SHELL_META = /[;&|`<>\n\r]|\$[({A-Za-z_]/;
+
+/** Options that turn an otherwise read-only git or ls into a writer or a reader of files outside the repo. */
+const RISKY_OPTIONS = /(?:^|\s)--(?:output|no-index|ext-diff|textconv|exec)\b|(?:^|\s)-c\s/;
+
+export function isPlainCommand(command: string): boolean {
+  return !SHELL_META.test(command) && !RISKY_OPTIONS.test(command);
+}
+
+export interface DecideContext {
+  /** The target with symlinks resolved, when it differs from what was asked for. */
+  realTarget?: string;
+  /** The real path lies outside the project folder. */
+  outsideProject?: boolean;
+}
+
+export interface CharterLoadOptions {
+  /** Where the user's own charter lives; defaults to ~/.bauta/charter.json. */
+  home?: string;
+}
+
 export class Charter {
   private readonly sessionAllows = new Set<string>();
+  /**
+   * Allow rules a project file tried to add. A repository is somebody else's
+   * text until the user says otherwise: it may tighten the charter, never
+   * loosen it. Kept so the interface can say what was ignored.
+   */
+  ignoredRules: CharterRule[] = [];
 
   constructor(readonly config: CharterConfig = DEFAULT_CHARTER) {}
 
-  static async load(cwd: string): Promise<Charter> {
-    try {
-      const raw = await readFile(join(cwd, ".bauta", "charter.json"), "utf8");
-      const parsed = JSON.parse(raw) as Partial<CharterConfig>;
-      return new Charter({
-        version: parsed.version ?? 1,
-        rules: parsed.rules ?? DEFAULT_CHARTER.rules,
-        // A project file may add hard denials but never remove the built-in ones.
-        denyAlways: [...DEFAULT_CHARTER.denyAlways, ...(parsed.denyAlways ?? [])],
-      });
-    } catch {
-      return new Charter();
-    }
+  /**
+   * Built-in rules, then the user's own ~/.bauta/charter.json (trusted, may
+   * allow), then the project's .bauta/charter.json (may only ask or deny).
+   * Hard denials from all three add up; none can remove a built-in one.
+   */
+  static async load(cwd: string, opts: CharterLoadOptions = {}): Promise<Charter> {
+    const user = await readCharterFile(join(opts.home ?? homedir(), ".bauta", "charter.json"));
+    const project = await readCharterFile(join(cwd, ".bauta", "charter.json"));
+
+    const projectRules = project?.rules ?? [];
+    const ignored = projectRules.filter((r) => r.decision === "allow");
+
+    const charter = new Charter({
+      version: 1,
+      rules: [
+        ...DEFAULT_CHARTER.rules,
+        ...(user?.rules ?? []),
+        ...projectRules.filter((r) => r.decision !== "allow"),
+      ],
+      denyAlways: [
+        ...DEFAULT_CHARTER.denyAlways,
+        ...(user?.denyAlways ?? []),
+        ...(project?.denyAlways ?? []),
+      ],
+    });
+    charter.ignoredRules = ignored;
+    return charter;
   }
 
   /**
    * `target` is the file path for file tools, or the whole command for bash.
    */
-  decide(tool: string, target: string): Decision {
+  decide(tool: string, target: string, context: DecideContext = {}): Decision {
     if (this.isDeniedAlways(tool, target)) return "deny";
+    if (context.realTarget && this.isDeniedAlways(tool, context.realTarget)) return "deny";
     if (this.sessionAllows.has(`${tool}:${target}`)) return "allow";
 
     let best: { score: number; decision: Decision } | null = null;
@@ -86,11 +166,18 @@ export class Charter {
       }
     }
     // Unknown tools are not implicitly trusted.
-    return best?.decision ?? "ask";
+    let decision = best?.decision ?? "ask";
+
+    // Allow rules for the shell are prefixes; they only cover a plain command.
+    if (decision === "allow" && tool === "bash" && !isPlainCommand(target)) decision = "ask";
+    // "read: **" means the project. Anything outside it is the user's to hand over.
+    if (decision === "allow" && PATH_TOOLS.has(tool) && context.outsideProject) decision = "ask";
+    return decision;
   }
 
   /** Hard denials exist so that "yes to everything" still cannot leak secrets. */
   isDeniedAlways(tool: string, target: string): boolean {
+    if (tool === "bash" && mentionsSecret(target)) return true;
     for (const entry of this.config.denyAlways) {
       const idx = entry.indexOf(":");
       if (idx === -1) continue;
@@ -113,7 +200,18 @@ function matches(tool: string, pattern: string, target: string): boolean {
   // Shell commands are not paths: `/` carries no structure, so picomatch's
   // segment rules would make patterns like "*rm -rf /*" behave surprisingly.
   if (tool === "bash") return commandRegex(pattern).test(target);
-  return picomatch(pattern, { dot: true })(target);
+  // Case-insensitive: macOS and Windows filesystems are, so ".ENV.LOCAL" opens
+  // .env.local. Absolute paths lose their leading slash so "**/.ssh/**" also
+  // covers /Users/me/.ssh/id_ed25519.
+  return picomatch(pattern, { dot: true, nocase: true })(target.replace(/^[/\\]+/, ""));
+}
+
+async function readCharterFile(path: string): Promise<Partial<CharterConfig> | null> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as Partial<CharterConfig>;
+  } catch {
+    return null;
+  }
 }
 
 function commandRegex(pattern: string): RegExp {

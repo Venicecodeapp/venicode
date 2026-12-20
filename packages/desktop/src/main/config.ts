@@ -1,7 +1,7 @@
 import { app, safeStorage } from "electron";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { PrivacyTier } from "@bauta/venice";
+import { isTier, type PrivacyTier } from "@bauta/venice";
 
 export interface AppConfig {
   cwd: string;
@@ -25,7 +25,11 @@ function configPath(): string {
 export async function loadConfig(): Promise<AppConfig> {
   try {
     const raw = await readFile(configPath(), "utf8");
-    return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppConfig>) };
+    const stored = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppConfig>) };
+    // A hand-edited or stale config must not carry an unknown tier past the
+    // privacy checks.
+    if (!isTier(stored.tier)) stored.tier = DEFAULTS.tier;
+    return stored;
   } catch {
     // No folder until the user picks one. Defaulting to the home directory
     // would point an agent that can edit files and run commands at

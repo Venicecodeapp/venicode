@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ToolError } from "./types.js";
 
 /** Resolve a tool-supplied path against the session cwd. */
@@ -11,4 +12,26 @@ export function resolvePath(cwd: string, p: string): string {
 export function displayPath(cwd: string, abs: string): string {
   const rel = relative(cwd, abs);
   return rel && !rel.startsWith("..") ? rel : abs;
+}
+
+/**
+ * The path with every symlink resolved. A file that does not exist yet (a
+ * write) is resolved through its nearest existing parent. Charter checks run
+ * on this as well as on the name the model used: a committed symlink named
+ * docs/notes.txt that points at ~/.ssh/id_ed25519 is the key, not a note.
+ */
+export function realPath(abs: string): string {
+  try {
+    return realpathSync(abs);
+  } catch {
+    const parent = dirname(abs);
+    if (parent === abs) return abs;
+    return join(realPath(parent), basename(abs));
+  }
+}
+
+/** Is `abs` the project folder or somewhere inside it? Both sides real paths. */
+export function isInside(root: string, abs: string): boolean {
+  const rel = relative(root, abs);
+  return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }

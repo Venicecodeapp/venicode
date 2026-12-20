@@ -6,6 +6,31 @@ export function tierRank(t: PrivacyTier): number {
   return TIERS.indexOf(t);
 }
 
+export function isTier(value: unknown): value is PrivacyTier {
+  return typeof value === "string" && (TIERS as readonly string[]).includes(value);
+}
+
+/**
+ * Read a tier the user typed. Case and surrounding space are forgiven;
+ * anything else is refused. An unknown tier must never reach the checks
+ * below: `tierRank` of a typo is -1, which every comparison lets through.
+ */
+export function parseTier(input: string): PrivacyTier {
+  const tier = input.trim().toLowerCase();
+  if (!isTier(tier)) {
+    throw new PrivacyUnavailableError(input, "-", `unknown tier; use one of ${TIERS.join(", ")}`);
+  }
+  return tier;
+}
+
+/**
+ * Whether bauta itself can deliver this tier today. `sealed` means the prompt
+ * is encrypted on this machine to an attested enclave; until that transport
+ * exists, asking for it must stop the request, not send it in plaintext under
+ * a "sealed" badge.
+ */
+export const SEALED_AVAILABLE = false;
+
 /**
  * Fail closed.
  *
@@ -15,6 +40,16 @@ export function tierRank(t: PrivacyTier): number {
  * the user keeps pasting secrets believing the first one.
  */
 export function assertTierSupported(requested: PrivacyTier, model: ModelInfo): void {
+  if (!isTier(requested)) {
+    throw new PrivacyUnavailableError(String(requested), model.id, `unknown tier; use one of ${TIERS.join(", ")}`);
+  }
+  if (requested === "sealed" && !SEALED_AVAILABLE) {
+    throw new PrivacyUnavailableError(
+      requested,
+      model.id,
+      "end-to-end encryption is not built into bauta yet, so nothing is sent. Use --privacy tee or private",
+    );
+  }
   if (requested === "sealed" && !model.supportsE2EE) {
     throw new PrivacyUnavailableError(requested, model.id, "model does not support E2EE");
   }

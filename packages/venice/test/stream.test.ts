@@ -147,3 +147,23 @@ describe("collectStream", () => {
     expect(JSON.parse(turn.toolCalls[0]!.function.arguments)).toEqual({ path: "src/a.ts" });
   });
 });
+
+describe("collectStream — incomplete or failed streams", () => {
+  it("throws when the connection drops before the model finishes", async () => {
+    // Text arrived, then the body ended: no finish_reason, no [DONE].
+    const stream = streamOf(sse(chunk({ content: "Let me" })));
+    await expect(collectStream(stream)).rejects.toThrow(VeniceStreamError);
+  });
+
+  it("throws on an error carried inside a 200 stream", async () => {
+    const stream = streamOf(sse(chunk({ content: "a" })), `data: ${JSON.stringify({ error: { message: "upstream overloaded" } })}\n\n`, DONE);
+    await expect(collectStream(stream)).rejects.toThrow(/upstream overloaded/);
+  });
+
+  it("accepts a finished turn whose server omitted [DONE]", async () => {
+    const stream = streamOf(sse(chunk({ content: "done." }, "stop")));
+    const turn = await collectStream(stream);
+    expect(turn.content).toBe("done.");
+    expect(turn.finishReason).toBe("stop");
+  });
+});

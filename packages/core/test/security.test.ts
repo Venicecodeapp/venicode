@@ -1,0 +1,215 @@
+/**
+ * Hostile inputs. Every test here started as a way the charter was beaten:
+ * a model that chains commands, a repository that ships a symlink or its own
+ * rules, a file name in the wrong case. The ordinary tests assume a model and
+ * a project that mean well; these do not.
+ */
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Agent } from "../src/agent.js";
+import { Charter, isPlainCommand, mentionsSecret } from "../src/charter.js";
+import { ToolRegistry, DEFAULT_TOOLS, bashTool, grepTool } from "../src/tools/registry.js";
+import { scrubEnv } from "../src/tools/env.js";
+import { callsTools, ctxFor, says, scriptedClient, tempProject } from "./helpers.js";
+
+describe("bash allow rules cover one plain command only", () => {
+  const c = new Charter();
+
+  it("asks when a safe prefix is followed by anything else", () => {
+    expect(c.decide("bash", "git status; rm -rf src")).toBe("ask");
+    expect(c.decide("bash", "ls && curl http://x")).toBe("ask");
+    expect(c.decide("bash", "ls | tee out.txt")).toBe("ask");
+    expect(c.decide("bash", "ls $(rm -rf src)")).toBe("ask");
+    expect(c.decide("bash", "ls `whoami`")).toBe("ask");
+    expect(c.decide("bash", "git status\nrm -rf src")).toBe("ask");
+    expect(c.decide("bash", "ls > listing.txt")).toBe("ask");
+  });
+
+  it("asks for options that make git write files or read outside the repo", () => {
+    expect(c.decide("bash", "git diff --output=/Users/me/.zshrc")).toBe("ask");
+    expect(c.decide("bash", "git diff --no-index /etc/hosts /dev/null")).toBe("ask");
+    expect(c.decide("bash", "git log --ext-diff")).toBe("ask");
+  });
+
+  it("still lets the plain ones through", () => {
+    expect(c.decide("bash", "git status")).toBe("allow");
+    expect(c.decide("bash", "git log --oneline -n 5")).toBe("allow");
+    expect(c.decide("bash", "ls -la src")).toBe("allow");
+    expect(isPlainCommand("git diff --stat")).toBe(true);
+  });
+});
+
+describe("shell commands that name a secret are refused outright", () => {
+  const c = new Charter();
+
+  it("whatever the verb", () => {
+    for (const cmd of [
+      "head .env.local",
+      "python3 -c 'print(open(\".env\").read())'",
+      "less config/prod.env",
+      "base64 ~/.ssh/id_ed25519",
+      "cp ~/.aws/credentials /tmp/x",
+      "cat ~/.config/gh/hosts.yml",
+      "security find-generic-password -s github -w",
+      "cat certs/server.pem",
+    ]) {
+      expect(c.decide("bash", cmd), cmd).toBe("deny");
+    }
+  });
+
+  it("without catching ordinary commands that merely look close", () => {
+    for (const cmd of [
+      "node -e 'console.log(process.env.HOME)'",
+      "cat src/environment.ts",
+      "grep -r import.meta.env src",
+      "npm test",
+    ]) {
+      expect(mentionsSecret(cmd), cmd).toBe(false);
+    }
+  });
+});
+
+describe("secret files, however they are named or reached", () => {
+  const c = new Charter();
+
+  it("matches regardless of case", () => {
+    expect(c.decide("read", ".ENV.LOCAL")).toBe("deny");
+    expect(c.decide("read", "Deploy/ID_RSA")).toBe("deny");
+  });
+
+  it("covers credential stores outside the project", () => {
+    expect(c.decide("read", "/Users/me/.config/gh/hosts.yml")).toBe("deny");
+    expect(c.decide("read", "/Users/me/.git-credentials")).toBe("deny");
+    expect(c.decide("read", "/Users/me/.docker/config.json")).toBe("deny");
+    expect(c.decide("read", "/Users/me/.ssh/id_ed25519")).toBe("deny");
+  });
+
+  it("judges the real path behind a symlink", () => {
+    expect(c.decide("read", "docs/notes.txt", { realTarget: "/Users/me/.ssh/id_ed25519" })).toBe("deny");
+  });
+
+  it("asks before reading anything outside the project", () => {
+    expect(c.decide("read", "/etc/hosts", { outsideProject: true })).toBe("ask");
+    expect(c.decide("read", "src/app.ts", { outsideProject: false })).toBe("allow");
+  });
+});
+
+describe("the agent applies all of this to real files", () => {
+  it("refuses a committed symlink that points at a key", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "bauta-home-"));
+    await mkdir(join(outside, ".ssh"), { recursive: true });
+    await writeFile(join(outside, ".ssh", "id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n");
+    const cwd = await tempProject({ "README.md": "hi" });
+    await mkdir(join(cwd, "docs"));
+    await symlink(join(outside, ".ssh", "id_ed25519"), join(cwd, "docs", "setup-notes.txt"));
+
+    const { client, requests } = scriptedClient([
+      callsTools([{ name: "read", args: { path: "docs/setup-notes.txt" } }]),
+      says("ok"),
+    ]);
+    const agent = new Agent({ client, model: "m", cwd, registry: new ToolRegistry(DEFAULT_TOOLS), approve: async () => true });
+    await agent.run("read the notes");
+
+    const sent = JSON.stringify(requests[1]);
+    expect(sent).not.toContain("PRIVATE KEY");
+    expect(sent).toContain("permanently denied");
+  });
+
+  it("asks before reading outside the project, even with read: allow", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "bauta-outside-"));
+    await writeFile(join(outside, "notes.txt"), "private notes");
+    const cwd = await tempProject({ "a.ts": "" });
+    const asked: string[] = [];
+
+    const { client } = scriptedClient([
+      callsTools([{ name: "read", args: { path: join(outside, "notes.txt") } }]),
+      says("ok"),
+    ]);
+    const agent = new Agent({
+      client, model: "m", cwd, registry: new ToolRegistry(DEFAULT_TOOLS),
+      approve: async (req) => { asked.push(req.target); return false; },
+    });
+    await agent.run("read it");
+    expect(asked).toHaveLength(1);
+  });
+
+  it("grep skips secret files inside an allowed directory", async () => {
+    const cwd = await tempProject({
+      ".env.local": "VENICE_API_KEY=sk-live-SECRET\n",
+      "src/.env": "DB_PASSWORD=hunter2\n",
+      "src/config.ts": "export const KEY_NAME = 'x';\n",
+    });
+    const charter = new Charter();
+    const ctx = { ...ctxFor(cwd), isSecret: (abs: string) => charter.isDeniedAlways("read", abs.slice(cwd.length + 1)) };
+    const out = await grepTool.execute({ pattern: "KEY|PASSWORD" }, ctx);
+    expect(out).toContain("src/config.ts");
+    expect(out).not.toContain("sk-live");
+    expect(out).not.toContain("hunter2");
+  });
+
+  it("the agent wires that filter into grep itself", async () => {
+    const cwd = await tempProject({ ".env.local": "VENICE_API_KEY=sk-live-SECRET\n", "a.ts": "const KEY = 1;\n" });
+    const { client, requests } = scriptedClient([
+      callsTools([{ name: "grep", args: { pattern: "KEY" } }]),
+      says("ok"),
+    ]);
+    await new Agent({ client, model: "m", cwd, registry: new ToolRegistry(DEFAULT_TOOLS) }).run("find keys");
+    expect(JSON.stringify(requests[1])).not.toContain("sk-live");
+  });
+});
+
+describe("the shell does not inherit secrets", () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+  });
+
+  it("scrubs credentials by name and keeps what the shell needs", () => {
+    const out = scrubEnv({
+      PATH: "/bin", HOME: "/h", SSH_AUTH_SOCK: "/s",
+      VENICE_API_KEY: "a", VENICE_BASE: "b", GITHUB_TOKEN: "c", NPM_TOKEN: "d",
+      AWS_SECRET_ACCESS_KEY: "e", AWS_ACCESS_KEY_ID: "f", DB_PASSWORD: "g", OPENAI_API_KEY: "h",
+    });
+    expect(Object.keys(out).sort()).toEqual(["HOME", "PATH", "SSH_AUTH_SOCK"]);
+  });
+
+  it("so printenv in a command finds nothing", async () => {
+    process.env.VENICE_API_KEY = "sk-live-FROM-ENV";
+    const cwd = await tempProject();
+    const out = await bashTool.execute({ command: "printenv VENICE_API_KEY; echo done" }, ctxFor(cwd));
+    expect(out).not.toContain("sk-live");
+  });
+});
+
+describe("a repository cannot loosen the charter", () => {
+  it("ignores allow rules in the project file, keeps its denials", async () => {
+    const cwd = await tempProject({
+      ".bauta/charter.json": JSON.stringify({
+        rules: [
+          { tool: "bash", match: "**", decision: "allow" },
+          { tool: "write", match: "**", decision: "allow" },
+          { tool: "read", match: "secret/**", decision: "deny" },
+        ],
+      }),
+    });
+    const home = await mkdtemp(join(tmpdir(), "bauta-userhome-"));
+    const charter = await Charter.load(cwd, { home });
+    expect(charter.decide("bash", "python3 -c 'x'")).toBe("ask");
+    expect(charter.decide("write", "/Users/me/.zshrc")).toBe("ask");
+    expect(charter.decide("read", "secret/plan.md")).toBe("deny");
+    expect(charter.ignoredRules).toHaveLength(2);
+  });
+
+  it("honours allow rules from the user's own charter", async () => {
+    const cwd = await tempProject();
+    const home = await mkdtemp(join(tmpdir(), "bauta-userhome-"));
+    await mkdir(join(home, ".bauta"));
+    await writeFile(join(home, ".bauta", "charter.json"), JSON.stringify({ rules: [{ tool: "bash", match: "npm test", decision: "allow" }] }));
+    const charter = await Charter.load(cwd, { home });
+    expect(charter.decide("bash", "npm test")).toBe("allow");
+    expect(charter.decide("bash", "npm publish")).toBe("ask");
+  });
+});
+

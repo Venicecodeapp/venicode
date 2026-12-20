@@ -10,7 +10,7 @@ import { VeniceStreamError } from "./errors.js";
  */
 export async function* parseSSE(
   body: ReadableStream<Uint8Array>,
-): AsyncGenerator<ChatChunk> {
+): AsyncGenerator<ChatChunk, boolean> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -28,13 +28,17 @@ export async function* parseSSE(
         const raw = buffer.slice(0, sep);
         buffer = buffer.slice(sep).replace(/^(\r?\n){1,2}/, "");
         const chunk = parseEvent(raw);
-        if (chunk === "done") return;
+        if (chunk === "done") return true;
         if (chunk) yield chunk;
       }
     }
     // Flush whatever is left (servers that omit the final blank line).
     const tail = parseEvent(buffer);
-    if (tail && tail !== "done") yield tail;
+    if (tail === "done") return true;
+    if (tail) yield tail;
+    // The body ended without [DONE]. The caller decides whether that is a
+    // finished turn (a finish_reason arrived) or a dropped connection.
+    return false;
   } finally {
     reader.releaseLock();
   }
@@ -94,6 +98,12 @@ export class StreamAccumulator {
   ) {}
 
   push(chunk: ChatChunk): void {
+    // An error sent inside a 200 stream is still an error. Treating it as an
+    // empty turn would end the task as if the model had nothing more to say.
+    if (chunk.error) {
+      const message = typeof chunk.error === "string" ? chunk.error : chunk.error.message ?? JSON.stringify(chunk.error);
+      throw new VeniceStreamError(`Venice reported an error mid-stream: ${message}`);
+    }
     if (chunk.usage) this.tokenUsage = chunk.usage;
 
     const choice = chunk.choices?.[0];
@@ -125,6 +135,11 @@ export class StreamAccumulator {
         this.onToolCallStart?.(call.name, index);
       }
     }
+  }
+
+  /** Did the stream say why it stopped? */
+  get finished(): boolean {
+    return this.finish !== null;
   }
 
   /** Did the model ask for tools, rather than just talking? */
@@ -161,6 +176,17 @@ export async function collectStream(
   onToolCallStart?: (name: string, index: number) => void,
 ): Promise<AssistantTurn> {
   const acc = new StreamAccumulator(onText, onToolCallStart);
-  for await (const chunk of parseSSE(body)) acc.push(chunk);
+  const events = parseSSE(body);
+  let step = await events.next();
+  while (!step.done) {
+    acc.push(step.value);
+    step = await events.next();
+  }
+  const sawDone = step.value;
+  // Neither [DONE] nor a finish_reason: the connection dropped mid-answer.
+  // Returning what arrived would hand the agent half a sentence as a final reply.
+  if (!sawDone && !acc.finished) {
+    throw new VeniceStreamError("The stream ended before the model finished (no finish_reason, no [DONE]).");
+  }
   return acc.result();
 }

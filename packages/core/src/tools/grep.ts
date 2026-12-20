@@ -31,7 +31,9 @@ export const grepTool = defineTool({
 
     const root = path ? resolvePath(ctx.cwd, path) : ctx.cwd;
     const matchFile = glob ? picomatch(glob, { dot: true }) : () => true;
-    const entries = (await walk(root)).filter((e) => matchFile(e.rel));
+    // Skip secrets file by file. The charter approved the directory; it never
+    // saw .env.local inside it.
+    const entries = (await walk(root)).filter((e) => matchFile(e.rel) && !ctx.isSecret?.(e.abs));
 
     const lines: string[] = [];
     const files: string[] = [];

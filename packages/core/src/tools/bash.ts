@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
+import { scrubEnv } from "./env.js";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
@@ -21,7 +22,7 @@ export const bashTool = defineTool({
       const child = spawn("bash", ["-c", command], {
         cwd: ctx.cwd,
         env: {
-          ...process.env,
+          ...scrubEnv(process.env),
           // Keep the agent out of interactive pagers and colour codes.
           GIT_PAGER: "cat",
           PAGER: "cat",

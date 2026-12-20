@@ -1,8 +1,8 @@
 import type { Message, ToolCall, VeniceClient, Usage } from "@bauta/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
-import { displayPath, resolvePath } from "./tools/paths.js";
-import { Charter, type Decision } from "./charter.js";
+import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
+import { Charter, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, type LedgerOptions } from "./ledger.js";
@@ -71,6 +71,8 @@ export class Agent {
   private wire: Message[];
   /** Wire size just after the last compaction, to stop it repeating pointlessly. */
   private compactedAt: number | null = null;
+  /** The project folder with symlinks resolved; "inside the project" is judged against this. */
+  private readonly realCwd: string;
 
   constructor(private readonly opts: AgentOptions) {
     this.registry = opts.registry ?? new ToolRegistry();
@@ -78,10 +80,18 @@ export class Agent {
     this.maxTurns = opts.maxTurns ?? 50;
     this.messages = opts.daybook ? opts.daybook.messages : [];
     this.wire = [...this.messages];
+    this.realCwd = realPath(opts.cwd);
     this.ctx = {
       cwd: opts.cwd,
       readFiles: new Set<string>(),
       signal: opts.signal,
+      isSecret: (abs) => {
+        const real = realPath(abs);
+        return (
+          this.charter.isDeniedAlways("read", displayPath(this.opts.cwd, abs)) ||
+          this.charter.isDeniedAlways("read", displayPath(this.realCwd, real))
+        );
+      },
     };
 
     // Resuming replays the conversation but deliberately NOT the set of files
@@ -258,14 +268,16 @@ export class Agent {
       return reply(`Error: invalid arguments for ${tool.name} — ${issues}`);
     }
 
-    const target = this.targetOf(tool.name, parsed.data);
+    const { target, context } = this.targetOf(tool.name, parsed.data);
     this.emit({ type: "tool-start", name: tool.name, target, input: parsed.data });
 
-    const decision = this.charter.decide(tool.name, target);
+    const decision = this.charter.decide(tool.name, target, context);
     this.emit({ type: "permission", name: tool.name, target, decision });
 
     if (decision === "deny") {
-      const hard = this.charter.isDeniedAlways(tool.name, target);
+      const hard =
+        this.charter.isDeniedAlways(tool.name, target) ||
+        (context.realTarget !== undefined && this.charter.isDeniedAlways(tool.name, context.realTarget));
       const msg = hard
         ? `Error: ${tool.name} on "${target}" is permanently denied by the charter. Do not try again or work around it.`
         : `Error: ${tool.name} on "${target}" was denied.`;
@@ -297,12 +309,27 @@ export class Agent {
     }
   }
 
-  private targetOf(toolName: string, input: unknown): string {
+  /**
+   * What the charter judges: the path as the model named it, plus where it
+   * really leads. A path that throws while being resolved is left to the tool
+   * to report, so the failure reaches the model as a tool error.
+   */
+  private targetOf(toolName: string, input: unknown): { target: string; context: DecideContext } {
     const data = input as Record<string, unknown>;
-    if (toolName === "bash") return String(data.command ?? "");
+    if (toolName === "bash") return { target: String(data.command ?? ""), context: {} };
     const p = data.path;
-    if (typeof p === "string") return displayPath(this.opts.cwd, resolvePath(this.opts.cwd, p));
-    return "";
+    if (typeof p !== "string" || p === "") return { target: "", context: {} };
+    const abs = resolvePath(this.opts.cwd, p);
+    const real = realPath(abs);
+    const target = displayPath(this.opts.cwd, abs);
+    const realTarget = displayPath(this.realCwd, real);
+    return {
+      target,
+      context: {
+        ...(realTarget !== target ? { realTarget } : {}),
+        outsideProject: !isInside(this.realCwd, real),
+      },
+    };
   }
 
   private finish(turns: number, reason: AgentResult["reason"], usage: Usage | null): AgentResult {
