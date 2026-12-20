@@ -1,5 +1,5 @@
-import type { AgentEvent } from "@bauta/core";
-import { tierBadge, type PrivacyTier } from "@bauta/venice";
+import type { AgentEvent } from "@veniceapp/core";
+import { tierBadge, type PrivacyTier } from "@veniceapp/venice";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);

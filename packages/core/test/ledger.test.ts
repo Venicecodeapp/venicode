@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "@bauta/venice";
-import { createReplayClient, replayText } from "@bauta/venice";
+import type { Message } from "@veniceapp/venice";
+import { createReplayClient, replayText } from "@veniceapp/venice";
 import {
   compact,
   elideHugeToolResults,
@@ -142,7 +142,7 @@ describe("compact on long and resumed sessions", () => {
       sizes.push(String(init.body).length);
       return new Response(replayText("S"), { status: 200 });
     }) as unknown as typeof fetch;
-    const { VeniceClient } = await import("@bauta/venice");
+    const { VeniceClient } = await import("@veniceapp/venice");
     const client = new VeniceClient({ apiKey: "t", fetchImpl });
 
     const result = await compact(messages, client, "m", { contextLimit: 16_000, keepRecent: 2 });
@@ -160,7 +160,7 @@ describe("compact on long and resumed sessions", () => {
       bodies.push(String(init.body));
       return new Response(replayText(`SUMMARY-${++n}`), { status: 200 });
     }) as unknown as typeof fetch;
-    const { VeniceClient } = await import("@bauta/venice");
+    const { VeniceClient } = await import("@veniceapp/venice");
     const client = new VeniceClient({ apiKey: "t", fetchImpl });
     const big = Array.from({ length: 12 }, (_, i) => user(`m${i} ${"z".repeat(4_000)}`));
 

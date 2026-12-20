@@ -7,8 +7,8 @@ export default defineConfig({
   resolve: {
     // Test against source, not dist: no build step in the inner loop.
     alias: {
-      "@bauta/venice": src("./packages/venice/src/index.ts"),
-      "@bauta/core": src("./packages/core/src/index.ts"),
+      "@veniceapp/venice": src("./packages/venice/src/index.ts"),
+      "@veniceapp/core": src("./packages/core/src/index.ts"),
     },
   },
   esbuild: { jsx: "automatic" },

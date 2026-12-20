@@ -19,3 +19,4 @@ export { createDemoProject, demoScript, DEMO_TASK } from "./demo.js";
 export { isProjectTrusted, trustProject, describeServers, mcpFingerprint, hasServers } from "./trust.js";
 export type { TrustOptions } from "./trust.js";
 export { scrubEnv } from "./tools/env.js";
+export { APP_NAME, APP_DIR, LEGACY_APP_DIR, userDir, migrateUserDir, projectFile, migrateProjectSessions } from "./appdir.js";

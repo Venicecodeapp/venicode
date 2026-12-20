@@ -1,4 +1,4 @@
-# bauta
+# veniceapp
 
 **Masked coding agent. Your code never leaves unmasked.**
 
@@ -8,7 +8,9 @@ to [Venice](https://venice.ai) and shows you which privacy mask it is wearing at
 times. When you ask for a tier it cannot give you, the request is not sent. `sealed`
 (end-to-end encryption) is not built yet, so today it is always refused, never faked.
 
-> Named after the Venetian *bauta*: a mask defined in law, shaped so the wearer could
+An independent open-source project. Not made by, endorsed by or affiliated with Venice.ai.
+
+> It wears a Venetian *bauta*: a mask defined in law, shaped so the wearer could
 > eat, drink and **speak** while staying anonymous. Venice was also the printing
 > capital that published what Rome had banned. Privacy and uncensored speech, in one object.
 
@@ -45,7 +47,7 @@ unmask edit src/sum.ts  +1 -1
 ### The desktop app
 
 ```bash
-pnpm --filter @bauta/desktop start
+pnpm --filter @veniceapp/desktop start
 ```
 
 Same agent, same charter, same diffs — in a window. It stores the API key with the
@@ -56,7 +58,7 @@ Node integration; it cannot reach the filesystem except through the agent.
 To build an installable app:
 
 ```bash
-pnpm --filter @bauta/desktop package
+pnpm --filter @veniceapp/desktop package
 ```
 
 The macOS build is **unsigned** — signing needs an Apple developer identity, and a
@@ -65,7 +67,7 @@ build that pretends to be signed is worse than one that admits it is not.
 ### Install the CLI locally
 
 ```bash
-ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/bauta
+ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/veniceapp
 ```
 
 ## With a key
@@ -76,11 +78,11 @@ node packages/cli/dist/main.js "fix the failing test in src/auth.ts"
 ```
 
 ```
-bauta                     start an interactive session
-bauta "<task>"            run one task and exit
-bauta --resume            continue the most recent session
-bauta --resume <id> "…"   continue a specific session
-bauta --sessions          list sessions recorded in this directory
+veniceapp                     start an interactive session
+veniceapp "<task>"            run one task and exit
+veniceapp --resume            continue the most recent session
+veniceapp --resume <id> "…"   continue a specific session
+veniceapp --sessions          list sessions recorded in this directory
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
   --model <id>            default: first catalogue model that can call tools
@@ -101,20 +103,20 @@ interrupts the task; twice quits.
 The full-screen interface is used when stdout is a terminal. In a pipe or a CI job it
 falls back to plain streaming on its own, so logs stay readable.
 
-Sessions (*ridotti*) are written to `.bauta/ridotto/<id>/` as an append-only
+Sessions (*ridotti*) are written to `.veniceapp/ridotto/<id>/` as an append-only
 `daybook.jsonl` — every message, in order, never rewritten.
 
 ## How it is put together
 
 | Package | What it owns |
 |---|---|
-| `@bauta/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| `@bauta/core` | Agent loop, the six tools, charter, system prompt. Headless |
-| `bauta` | CLI: the interactive ink interface, slash commands, approvals, update check |
-| `@bauta/desktop` | Electron app: window, keychain storage, the same agent over IPC |
+| `@veniceapp/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
+| `@veniceapp/core` | Agent loop, the six tools, charter, system prompt. Headless |
+| `veniceapp` | CLI: the interactive ink interface, slash commands, approvals, update check |
+| `@veniceapp/desktop` | Electron app: window, keychain storage, the same agent over IPC |
 
-The split is enforced by a simple test: `@bauta/core` must be testable with no terminal,
-`@bauta/venice` with no agent.
+The split is enforced by a simple test: `@veniceapp/core` must be testable with no terminal,
+`@veniceapp/venice` with no agent.
 
 ## What the tiers promise today
 
@@ -122,7 +124,7 @@ The split is enforced by a simple test: `@bauta/core` must be testable with no t
 | --- | --- |
 | `open` | Venice's ordinary service. |
 | `private` | Venice's no-retention models. The default. |
-| `tee` | Only models Venice's catalogue marks as running in a trusted execution environment. bauta checks the catalogue; it does not yet verify an attestation report itself. |
+| `tee` | Only models Venice's catalogue marks as running in a trusted execution environment. veniceapp checks the catalogue; it does not yet verify an attestation report itself. |
 | `sealed` | End-to-end encryption to the enclave. **Not built yet — always refused.** |
 
 A resumed session keeps the tier it was recorded at; resuming it at a weaker one is
@@ -149,9 +151,9 @@ refused, because resuming resends the whole conversation.
   credential removed from its environment. A command that names a secret file is
   refused outright — best effort, since a command can always build a path at run time,
   which is why anything beyond one plain read-only command asks first.
-- **A repository cannot vouch for itself.** A project's `.bauta/charter.json` can only
+- **A repository cannot vouch for itself.** A project's `.veniceapp/charter.json` can only
   tighten the rules; its `allow` rules are ignored and reported. Rules you trust go in
-  `~/.bauta/charter.json`. A project's MCP servers start only after you have seen their
+  `~/.veniceapp/charter.json`. A project's MCP servers start only after you have seen their
   command lines and said yes, and are asked about again if they change.
 - **Approvals are inspectable.** Every write and edit is shown as a real diff before it
   is applied. An approval you cannot inspect is not consent.
@@ -167,7 +169,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 306 tests, no network, no API key
+pnpm test          # 332 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```
@@ -185,14 +187,14 @@ source. Do that after each change.
 
 ### Extending it with MCP
 
-Drop a `.bauta/mcp.json` in the project:
+Drop a `.veniceapp/mcp.json` in the project:
 
 ```json
 { "servers": { "sqlite": { "command": "uvx", "args": ["mcp-server-sqlite", "--db", "app.db"] } } }
 ```
 
-The first time bauta opens the project it shows each server's command line and asks
-before starting any of them; the answer is kept in `~/.bauta/trust.json` for exactly
+The first time veniceapp opens the project it shows each server's command line and asks
+before starting any of them; the answer is kept in `~/.veniceapp/trust.json` for exactly
 that configuration. With no terminal to ask at, they do not start. Its tools appear as
 `mcp__sqlite__<tool>`. A server that will not start is reported and skipped — it never
 takes the session down.

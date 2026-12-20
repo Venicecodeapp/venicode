@@ -2,9 +2,10 @@
 .env.*.local
 node_modules/
 dist/
-.bauta/
+.veniceapp/
 spike/out/
 *.log
 .DS_Store
 release/
 build/icon.icns
+.bauta/

@@ -36,7 +36,7 @@ jobs:
       - run: pnpm -r build
 
       # The assembled agent, driven through whole tasks. Reports n/n.
-      - run: pnpm --filter @bauta/harness harness
+      - run: pnpm --filter @veniceapp/harness harness
 
       # The two worst bugs so far were invisible to the tests, which import
       # source, and only showed up when the built binary actually ran.

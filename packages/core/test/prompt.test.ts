@@ -7,7 +7,7 @@ import { buildSystemPrompt, readGitContext, readPromissione } from "../src/promp
 import { DEFAULT_TOOLS } from "../src/index.js";
 
 async function repo(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "bauta-prompt-"));
+  const root = await mkdtemp(join(tmpdir(), "veniceapp-prompt-"));
   await mkdir(join(root, ".git"), { recursive: true });
   for (const [path, body] of Object.entries(files)) {
     const full = join(root, path);
@@ -23,9 +23,9 @@ describe("readPromissione", () => {
     expect(await readPromissione(root)).toBe("Use tabs.");
   });
 
-  it("falls back to CLAUDE.md and then BAUTA.md", async () => {
+  it("falls back to CLAUDE.md and then VENICEAPP.md", async () => {
     expect(await readPromissione(await repo({ "CLAUDE.md": "From claude." }))).toBe("From claude.");
-    expect(await readPromissione(await repo({ "BAUTA.md": "From bauta." }))).toBe("From bauta.");
+    expect(await readPromissione(await repo({ "VENICEAPP.md": "From veniceapp." }))).toBe("From veniceapp.");
   });
 
   it("does not read the same directory's rules twice", async () => {
@@ -49,7 +49,7 @@ describe("readPromissione", () => {
   });
 
   it("stops at the repository root instead of walking the whole disk", async () => {
-    const outer = await mkdtemp(join(tmpdir(), "bauta-outer-"));
+    const outer = await mkdtemp(join(tmpdir(), "veniceapp-outer-"));
     await writeFile(join(outer, "AGENTS.md"), "Must not be read.", "utf8");
     const inner = join(outer, "project");
     await mkdir(join(inner, ".git"), { recursive: true });
@@ -71,7 +71,7 @@ describe("readPromissione", () => {
 
 describe("readGitContext", () => {
   it("reports the branch and whether the tree is dirty", async () => {
-    const root = await mkdtemp(join(tmpdir(), "bauta-git-"));
+    const root = await mkdtemp(join(tmpdir(), "veniceapp-git-"));
     const run = (args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
     run(["init", "-b", "work"]);
     run(["config", "user.email", "t@example.com"]);
@@ -87,7 +87,7 @@ describe("readGitContext", () => {
   });
 
   it("returns null outside a repository", async () => {
-    const plain = await mkdtemp(join(tmpdir(), "bauta-nogit-"));
+    const plain = await mkdtemp(join(tmpdir(), "veniceapp-nogit-"));
     expect(await readGitContext(plain)).toBeNull();
   });
 });
@@ -123,7 +123,7 @@ describe("buildSystemPrompt", () => {
 describe("readPromissione outside a repository and the home folder", () => {
   it("reads only the folder itself, not every parent up to /", async () => {
     // A tmp folder: no .git above it, and not inside the home directory.
-    const outer = await mkdtemp(join(tmpdir(), "bauta-loose-"));
+    const outer = await mkdtemp(join(tmpdir(), "veniceapp-loose-"));
     await writeFile(join(outer, "AGENTS.md"), "Planted by someone else.", "utf8");
     const inner = join(outer, "work");
     await mkdir(inner);

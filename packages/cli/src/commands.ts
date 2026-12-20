@@ -1,7 +1,7 @@
-import type { Charter, Daybook } from "@bauta/core";
-import { estimateTokens } from "@bauta/core";
-import type { Message, PrivacyTier } from "@bauta/venice";
-import { TIERS } from "@bauta/venice";
+import type { Charter, Daybook } from "@veniceapp/core";
+import { estimateTokens } from "@veniceapp/core";
+import type { Message, PrivacyTier } from "@veniceapp/venice";
+import { TIERS } from "@veniceapp/venice";
 
 /**
  * Slash commands.
@@ -83,7 +83,7 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
     case "/resume":
       return {
         text: ctx.daybook
-          ? `This session is ridotto ${ctx.daybook.id}.\nReopen it later with: bauta --resume ${ctx.daybook.id}`
+          ? `This session is ridotto ${ctx.daybook.id}.\nReopen it later with: veniceapp --resume ${ctx.daybook.id}`
           : "No session is being recorded.",
       };
 
@@ -107,7 +107,7 @@ function describeCharter(charter: Charter): string {
   lines.push(
     "",
     `${charter.config.denyAlways.length} hard denials that no approval can override.`,
-    "Edit .bauta/charter.json to change the rules. Hard denials cannot be removed.",
+    "Edit .veniceapp/charter.json to change the rules. Hard denials cannot be removed.",
   );
   return lines.join("\n");
 }

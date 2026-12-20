@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline/promises";
-import type { ApprovalRequest, Preview } from "@bauta/core";
+import type { ApprovalRequest, Preview } from "@veniceapp/core";
 import { bold, dim, yellow, green, red } from "./ui.js";
 
 /**

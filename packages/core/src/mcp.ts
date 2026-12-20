@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Tool } from "./tools/types.js";
 import { ToolError } from "./tools/types.js";
+import { APP_NAME, projectFile } from "./appdir.js";
 
 export interface McpServerConfig {
   command: string;
@@ -30,10 +30,13 @@ function sanitise(name: string): string {
   return name.replace(/[^A-Za-z0-9_-]/g, "_");
 }
 
-/** Reads `.bauta/mcp.json`. A missing or broken file means no MCP servers. */
+/**
+ * Reads `.veniceapp/mcp.json` (or a project's old `.bauta/mcp.json`). A
+ * missing or broken file means no MCP servers.
+ */
 export async function loadMcpConfig(cwd: string): Promise<McpConfig> {
   try {
-    const raw = await readFile(join(cwd, ".bauta", "mcp.json"), "utf8");
+    const raw = await readFile(await projectFile(cwd, "mcp.json"), "utf8");
     const parsed: unknown = JSON.parse(raw);
     const servers = (parsed as Partial<McpConfig>)?.servers;
     if (typeof servers !== "object" || servers === null) return { servers: {} };
@@ -89,7 +92,7 @@ export class McpHub {
     await Promise.all(
       Object.entries(config.servers).map(async ([name, server]) => {
         try {
-          const client = new Client({ name: "bauta", version: "0.1.0" });
+          const client = new Client({ name: APP_NAME, version: "0.1.0" });
           const transport = new StdioClientTransport({
             command: server.command,
             args: server.args ?? [],

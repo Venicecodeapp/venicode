@@ -54,6 +54,6 @@ const api = {
   },
 };
 
-contextBridge.exposeInMainWorld("bauta", api);
+contextBridge.exposeInMainWorld("veniceapp", api);
 
-export type BautaApi = typeof api;
+export type VeniceappApi = typeof api;

@@ -40,7 +40,7 @@ describe("VeniceClient", () => {
     const client = new VeniceClient({ apiKey: "test", fetchImpl: spy as unknown as typeof fetch });
     await client.chat({ model: "m", messages: [] });
     const headers = (spy.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
-    expect(headers["user-agent"]).toBe("bauta");
+    expect(headers["user-agent"]).toBe("veniceapp");
   });
 
   it("classifies rate limits and auth failures", async () => {

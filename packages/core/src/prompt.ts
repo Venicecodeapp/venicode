@@ -6,7 +6,7 @@ import type { Tool } from "./tools/types.js";
 import { describeShell } from "./tools/shell.js";
 
 /** Project instruction file. AGENTS.md is the de facto standard; we also read CLAUDE.md. */
-const PROMISSIONE_FILES = ["AGENTS.md", "CLAUDE.md", "BAUTA.md"];
+const PROMISSIONE_FILES = ["AGENTS.md", "CLAUDE.md", "VENICEAPP.md"];
 
 /**
  * Project instructions for `dir`, merged down the directory hierarchy.
@@ -122,7 +122,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
 
   parts.push(
     [
-      "You are bauta, a coding agent working in a terminal on the user's machine.",
+      "You are veniceapp, a coding agent working in a terminal on the user's machine.",
       "",
       "Work directly: read the files you need, make the change, then verify it by",
       "running the project's own tests or build. Prefer editing existing files over",

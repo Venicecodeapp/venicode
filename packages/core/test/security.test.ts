@@ -98,7 +98,7 @@ describe("secret files, however they are named or reached", () => {
 
 describe("the agent applies all of this to real files", () => {
   it("refuses a committed symlink that points at a key", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "bauta-home-"));
+    const outside = await mkdtemp(join(tmpdir(), "veniceapp-home-"));
     await mkdir(join(outside, ".ssh"), { recursive: true });
     await writeFile(join(outside, ".ssh", "id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n");
     const cwd = await tempProject({ "README.md": "hi" });
@@ -118,7 +118,7 @@ describe("the agent applies all of this to real files", () => {
   });
 
   it("asks before reading outside the project, even with read: allow", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "bauta-outside-"));
+    const outside = await mkdtemp(join(tmpdir(), "veniceapp-outside-"));
     await writeFile(join(outside, "notes.txt"), "private notes");
     const cwd = await tempProject({ "a.ts": "" });
     const asked: string[] = [];
@@ -186,7 +186,7 @@ describe("the shell does not inherit secrets", () => {
 describe("a repository cannot loosen the charter", () => {
   it("ignores allow rules in the project file, keeps its denials", async () => {
     const cwd = await tempProject({
-      ".bauta/charter.json": JSON.stringify({
+      ".veniceapp/charter.json": JSON.stringify({
         rules: [
           { tool: "bash", match: "**", decision: "allow" },
           { tool: "write", match: "**", decision: "allow" },
@@ -194,7 +194,7 @@ describe("a repository cannot loosen the charter", () => {
         ],
       }),
     });
-    const home = await mkdtemp(join(tmpdir(), "bauta-userhome-"));
+    const home = await mkdtemp(join(tmpdir(), "veniceapp-userhome-"));
     const charter = await Charter.load(cwd, { home });
     expect(charter.decide("bash", "python3 -c 'x'")).toBe("ask");
     expect(charter.decide("write", "/Users/me/.zshrc")).toBe("ask");
@@ -204,9 +204,9 @@ describe("a repository cannot loosen the charter", () => {
 
   it("honours allow rules from the user's own charter", async () => {
     const cwd = await tempProject();
-    const home = await mkdtemp(join(tmpdir(), "bauta-userhome-"));
-    await mkdir(join(home, ".bauta"));
-    await writeFile(join(home, ".bauta", "charter.json"), JSON.stringify({ rules: [{ tool: "bash", match: "npm test", decision: "allow" }] }));
+    const home = await mkdtemp(join(tmpdir(), "veniceapp-userhome-"));
+    await mkdir(join(home, ".veniceapp"));
+    await writeFile(join(home, ".veniceapp", "charter.json"), JSON.stringify({ rules: [{ tool: "bash", match: "npm test", decision: "allow" }] }));
     const charter = await Charter.load(cwd, { home });
     expect(charter.decide("bash", "npm test")).toBe("allow");
     expect(charter.decide("bash", "npm publish")).toBe("ask");

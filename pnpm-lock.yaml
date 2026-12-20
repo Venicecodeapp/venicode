@@ -23,10 +23,10 @@ importers:
 
   harness:
     dependencies:
-      '@bauta/core':
+      '@veniceapp/core':
         specifier: ^0.1.0
         version: link:../packages/core
-      '@bauta/venice':
+      '@veniceapp/venice':
         specifier: ^0.1.0
         version: link:../packages/venice
 
@@ -39,27 +39,27 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1
     devDependencies:
-      '@bauta/core':
-        specifier: ^0.1.0
-        version: link:../core
-      '@bauta/venice':
-        specifier: ^0.1.0
-        version: link:../venice
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3
+      '@veniceapp/core':
+        specifier: ^0.1.0
+        version: link:../core
+      '@veniceapp/venice':
+        specifier: ^0.1.0
+        version: link:../venice
       ink-testing-library:
         specifier: ^4.0.0
         version: 4.0.0(@types/react@19.3.3)
 
   packages/core:
     dependencies:
-      '@bauta/venice':
-        specifier: ^0.1.0
-        version: link:../venice
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
+      '@veniceapp/venice':
+        specifier: ^0.1.0
+        version: link:../venice
       diff:
         specifier: ^7.0.0
         version: 7.0.0
@@ -82,10 +82,10 @@ importers:
 
   packages/desktop:
     devDependencies:
-      '@bauta/core':
+      '@veniceapp/core':
         specifier: ^0.1.0
         version: link:../core
-      '@bauta/venice':
+      '@veniceapp/venice':
         specifier: ^0.1.0
         version: link:../venice
       electron:

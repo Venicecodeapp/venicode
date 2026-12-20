@@ -9,7 +9,7 @@ import {
   parseTier,
   tierRank,
   VeniceHttpError,
-} from "@bauta/venice";
+} from "@veniceapp/venice";
 import {
   Agent,
   Charter,
@@ -21,13 +21,14 @@ import {
   createDemoProject,
   demoScript,
   loadMcpConfig,
+  migrateUserDir,
   describeServers,
   hasServers,
   isProjectTrusted,
   trustProject,
   type AgentResult,
   type McpConfig,
-} from "@bauta/core";
+} from "@veniceapp/core";
 import { createInterface } from "node:readline/promises";
 import { loadApiKey } from "./env.js";
 import { makeApprover } from "./approve.js";
@@ -40,14 +41,14 @@ import { parseCli } from "./args.js";
 export const VERSION = "0.1.0";
 
 const USAGE = `
-${bold("bauta")} — masked coding agent
+${bold("veniceapp")} — masked coding agent
 
-  bauta                       start an interactive session
-  bauta "<task>"              run one task and exit
-  bauta --resume              continue the most recent session
-  bauta --resume <id> "<task>"  continue a specific session
-  bauta --sessions            list sessions in this directory
-  bauta --demo                run the agent on a throwaway project, no API key needed
+  veniceapp                       start an interactive session
+  veniceapp "<task>"              run one task and exit
+  veniceapp --resume              continue the most recent session
+  veniceapp --resume <id> "<task>"  continue a specific session
+  veniceapp --sessions            list sessions in this directory
+  veniceapp --demo                run the agent on a throwaway project, no API key needed
 
 Options
   --model <id>       model to use (default: picked from the catalogue)
@@ -58,7 +59,7 @@ Options
   --unbound          use the uncensored model
   --interactive, -i  keep the session open after the task instead of exiting
   --plain            stream to stdout instead of the full-screen interface
-  --no-update-check  skip the version check (also: BAUTA_NO_UPDATE_CHECK=1, CI)
+  --no-update-check  skip the version check (also: VENICEAPP_NO_UPDATE_CHECK=1, CI)
   --version
   --help
 
@@ -77,6 +78,10 @@ export async function main(argv: string[]): Promise<number> {
     process.stdout.write(USAGE);
     return 0;
   }
+
+  // Before anything reads ~/.veniceapp: bring over ~/.bauta from before the
+  // rename, once.
+  await migrateUserDir();
 
   // Kicked off here and awaited at the very end: the check must never delay
   // the task, and a slow or dead endpoint must never block it either.
@@ -103,7 +108,7 @@ export async function main(argv: string[]): Promise<number> {
       `${red("No Venice API key.")}\n` +
         `Set VENICE_API_KEY, or put it in .env.local next to the project.\n` +
         `Get one at https://venice.ai/settings/api\n\n` +
-        `${dim("To see the agent work without a key: bauta --demo")}\n`,
+        `${dim("To see the agent work without a key: veniceapp --demo")}\n`,
     );
     return 1;
   }
@@ -127,7 +132,7 @@ export async function main(argv: string[]): Promise<number> {
   if (resumeId) {
     reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
     if (!reopened) {
-      process.stderr.write(`${red("No session to resume here.")} ${dim("Try bauta --sessions")}
+      process.stderr.write(`${red("No session to resume here.")} ${dim("Try veniceapp --sessions")}
 `);
       return 1;
     }
@@ -151,7 +156,7 @@ export async function main(argv: string[]): Promise<number> {
   if (demo) {
     chosenModel = "demo-model";
     process.stdout.write(
-      `${bold("bauta demo")} ${dim("— recorded model, real tools, real files")}\n` +
+      `${bold("veniceapp demo")} ${dim("— recorded model, real tools, real files")}\n` +
         `${dim(`project: ${cwd}`)}\n\n`,
     );
   }
@@ -183,7 +188,7 @@ export async function main(argv: string[]): Promise<number> {
     if (err instanceof PrivacyUnavailableError) {
       process.stderr.write(
         `${red("Refusing to run.")} ${err.message}\n` +
-          `${dim("bauta does not quietly fall back to a weaker tier. Pick another model or lower --privacy deliberately.")}\n`,
+          `${dim("veniceapp does not quietly fall back to a weaker tier. Pick another model or lower --privacy deliberately.")}\n`,
       );
       return 1;
     }
@@ -214,7 +219,7 @@ export async function main(argv: string[]): Promise<number> {
     daybook = await Daybook.create(cwd, { cwd, model, tier, task });
   }
 
-  // MCP servers from .bauta/mcp.json. One that will not start is reported and
+  // MCP servers from .veniceapp/mcp.json. One that will not start is reported and
   // skipped; the session continues with the tools that did come up.
   const mcp = await McpHub.connect(await trustedMcpConfig(cwd), { cwd });
   for (const failure of mcp.errors) {
@@ -227,8 +232,8 @@ export async function main(argv: string[]): Promise<number> {
   const charter = await Charter.load(cwd);
   if (charter.ignoredRules.length > 0) {
     process.stderr.write(
-      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .bauta/charter.json.`)} ` +
-        `${dim("A project can only tighten the charter; put rules you trust in ~/.bauta/charter.json.")}\n`,
+      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .veniceapp/charter.json.`)} ` +
+        `${dim("A project can only tighten the charter; put rules you trust in ~/.veniceapp/charter.json.")}\n`,
     );
   }
   const registry = new ToolRegistry([...DEFAULT_TOOLS, ...mcp.tools()]);
@@ -442,7 +447,7 @@ class DemoSkip extends Error {}
  * Is this file the process entrypoint?
  *
  * Compared through realpath: when the binary is reached via a symlink on PATH,
- * argv[1] is the link ("…/bin/bauta") while import.meta.url is the real file
+ * argv[1] is the link ("…/bin/veniceapp") while import.meta.url is the real file
  * ("…/dist/main.js"), so a naive name comparison silently runs nothing at all.
  */
 function isEntrypoint(): boolean {
@@ -455,11 +460,11 @@ function isEntrypoint(): boolean {
   }
 }
 
-if (isEntrypoint() || process.env.BAUTA_FORCE_MAIN) {
+if (isEntrypoint() || process.env.VENICEAPP_FORCE_MAIN) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {
-      process.stderr.write(`${red("bauta failed:")} ${(err as Error).message}\n`);
+      process.stderr.write(`${red("veniceapp failed:")} ${(err as Error).message}\n`);
       process.exit(1);
     });
 }
@@ -467,7 +472,7 @@ if (isEntrypoint() || process.env.BAUTA_FORCE_MAIN) {
 /**
  * The project's MCP servers, if the user has agreed to run them.
  *
- * `.bauta/mcp.json` comes with the repository, so its commands are somebody
+ * `.veniceapp/mcp.json` comes with the repository, so its commands are somebody
  * else's code. They start only after the user has seen them and said yes, and
  * that yes is remembered for exactly this configuration. With nobody at a
  * terminal to ask, they do not start; --yes does not cover this, because it
@@ -481,7 +486,7 @@ export async function trustedMcpConfig(cwd: string): Promise<McpConfig> {
   process.stdout.write(`${yellow("This project wants to start MCP servers:")}\n${lines}\n`);
 
   if (!(process.stdin.isTTY && process.stdout.isTTY)) {
-    process.stdout.write(`${dim("Not started: no terminal to ask at. Run bauta here interactively once to review them.")}\n\n`);
+    process.stdout.write(`${dim("Not started: no terminal to ask at. Run veniceapp here interactively once to review them.")}\n\n`);
     return { servers: {} };
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });

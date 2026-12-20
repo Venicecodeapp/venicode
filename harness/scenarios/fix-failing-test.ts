@@ -1,4 +1,4 @@
-import { replayText, replayToolCalls } from "@bauta/venice";
+import { replayText, replayToolCalls } from "@veniceapp/venice";
 import { assert, assertIncludes, type Scenario } from "../types.ts";
 
 /** The whole point of the product, in one task: read, edit, verify. */

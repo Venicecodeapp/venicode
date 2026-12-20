@@ -1,4 +1,4 @@
-import { replayText, replayToolCalls } from "@bauta/venice";
+import { replayText, replayToolCalls } from "@veniceapp/venice";
 import { assert, type Scenario } from "../types.ts";
 
 /**

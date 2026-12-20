@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentResult, CharterConfig } from "@bauta/core";
+import type { AgentEvent, AgentResult, CharterConfig } from "@veniceapp/core";
 
 /**
  * One task scenario.

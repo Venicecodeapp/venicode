@@ -1,4 +1,4 @@
-# bauta
+# veniceapp
 
 **Masked coding agent. Your code never leaves unmasked.**
 
@@ -8,10 +8,10 @@ you which privacy mask it is wearing at all times. It talks to
 request is **not sent**.
 
 ```bash
-npm i -g bauta
-bauta                     # interactive session
-bauta "fix the failing test in src/auth.ts"
-bauta --demo              # see it work with no API key at all
+npm i -g veniceapp
+veniceapp                     # interactive session
+veniceapp "fix the failing test in src/auth.ts"
+veniceapp --demo              # see it work with no API key at all
 ```
 
 ```
@@ -39,8 +39,8 @@ In a session: `/help` `/charter` `/ledger` `/model` `/privacy` `/resume` `/clear
   file: no query string, no identifying header, no version reported upstream.
 
 Needs Node 22+ and a Venice API key (`VENICE_API_KEY`, or `.env.local` in the
-project). `bauta --demo` needs neither.
+project). `veniceapp --demo` needs neither.
 
-Full documentation: https://github.com/Venicecodeapp/bauta
+Full documentation: https://github.com/Venicecodeapp/veniceapp
 
 MIT

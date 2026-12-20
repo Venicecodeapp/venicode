@@ -18,10 +18,10 @@
     "isolatedModules": true,
     "baseUrl": ".",
     "paths": {
-      "@bauta/venice": [
+      "@veniceapp/venice": [
         "packages/venice/src/index.ts"
       ],
-      "@bauta/core": [
+      "@veniceapp/core": [
         "packages/core/src/index.ts"
       ]
     }

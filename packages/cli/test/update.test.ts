@@ -5,13 +5,19 @@ import { join } from "node:path";
 import {
   MANIFEST_URL,
   checkForUpdate,
+  type UpdateCheckOptions,
   compareVersions,
   formatNotice,
   updateCheckDisabled,
 } from "../src/update.js";
 
+// The real address is empty until the project's domain is live; the tests
+// point the check at a stand-in.
+const MANIFEST = "https://veniceapp.example/latest.json";
+const check = (opts: UpdateCheckOptions) => checkForUpdate({ manifestUrl: MANIFEST, ...opts });
+
 async function cacheFile(contents?: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "bauta-update-"));
+  const dir = await mkdtemp(join(tmpdir(), "veniceapp-update-"));
   const path = join(dir, "update-cache.json");
   if (contents !== undefined) await writeFile(path, contents, "utf8");
   return path;
@@ -55,7 +61,7 @@ describe("compareVersions", () => {
 describe("updateCheckDisabled", () => {
   it("stays quiet in CI and when told to", () => {
     expect(updateCheckDisabled({ CI: "true" })).toBe(true);
-    expect(updateCheckDisabled({ BAUTA_NO_UPDATE_CHECK: "1" })).toBe(true);
+    expect(updateCheckDisabled({ VENICEAPP_NO_UPDATE_CHECK: "1" })).toBe(true);
     expect(updateCheckDisabled({ NO_UPDATE_NOTIFIER: "1" })).toBe(true);
     expect(updateCheckDisabled({})).toBe(false);
   });
@@ -65,8 +71,8 @@ describe("checkForUpdate", () => {
   const env = {}; // no CI
 
   it("reports a newer version", async () => {
-    const { fetchImpl } = serve({ version: "0.3.0", url: "https://bauta.sh/changelog" });
-    const notice = await checkForUpdate({
+    const { fetchImpl } = serve({ version: "0.3.0", url: "https://veniceapp.example/changelog" });
+    const notice = await check({
       current: "0.1.0",
       env,
       fetchImpl,
@@ -77,13 +83,13 @@ describe("checkForUpdate", () => {
       current: "0.1.0",
       latest: "0.3.0",
       kind: "errata",
-      url: "https://bauta.sh/changelog",
+      url: "https://veniceapp.example/changelog",
     });
   });
 
   it("calls a major bump a new season", async () => {
     const { fetchImpl } = serve({ version: "1.0.0" });
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.9.0",
       env,
       fetchImpl,
@@ -95,20 +101,20 @@ describe("checkForUpdate", () => {
   it("says nothing when already current or ahead", async () => {
     const { fetchImpl } = serve({ version: "0.1.0" });
     expect(
-      await checkForUpdate({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() }),
+      await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() }),
     ).toBeNull();
     expect(
-      await checkForUpdate({ current: "0.2.0", env, fetchImpl, cachePath: await cacheFile() }),
+      await check({ current: "0.2.0", env, fetchImpl, cachePath: await cacheFile() }),
     ).toBeNull();
   });
 
   it("sends nothing that identifies the user", async () => {
     const { fetchImpl, calls } = serve({ version: "9.0.0" });
-    await checkForUpdate({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() });
+    await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() });
 
     expect(calls).toHaveLength(1);
     const [call] = calls;
-    expect(call!.url).toBe(MANIFEST_URL);
+    expect(call!.url).toBe(MANIFEST);
     expect(call!.url).not.toContain("?"); // no version, no id, no query at all
     expect(call!.init?.method ?? "GET").toBe("GET");
     expect(call!.init?.body).toBeUndefined();
@@ -118,7 +124,7 @@ describe("checkForUpdate", () => {
 
   it("makes no request at all when disabled", async () => {
     const { fetchImpl, calls } = serve({ version: "9.0.0" });
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.1.0",
       env,
       disabled: true,
@@ -131,7 +137,7 @@ describe("checkForUpdate", () => {
 
   it("makes no request in CI", async () => {
     const { fetchImpl, calls } = serve({ version: "9.0.0" });
-    await checkForUpdate({
+    await check({
       current: "0.1.0",
       env: { CI: "1" },
       fetchImpl,
@@ -141,7 +147,7 @@ describe("checkForUpdate", () => {
   });
 
   it("stays silent when the network fails", async () => {
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.1.0",
       env,
       fetchImpl: failing(new Error("ENOTFOUND")),
@@ -151,7 +157,7 @@ describe("checkForUpdate", () => {
   });
 
   it("stays silent on a timeout", async () => {
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.1.0",
       env,
       fetchImpl: failing(new DOMException("aborted", "AbortError")),
@@ -163,7 +169,7 @@ describe("checkForUpdate", () => {
   it("ignores a manifest that is not a version", async () => {
     const { fetchImpl } = serve({ version: "latest" });
     expect(
-      await checkForUpdate({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() }),
+      await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() }),
     ).toBeNull();
   });
 
@@ -172,8 +178,8 @@ describe("checkForUpdate", () => {
     const { fetchImpl, calls } = serve({ version: "0.4.0" });
     const now = () => 1_000_000;
 
-    const first = await checkForUpdate({ current: "0.1.0", env, fetchImpl, cachePath: path, now });
-    const second = await checkForUpdate({ current: "0.1.0", env, fetchImpl, cachePath: path, now });
+    const first = await check({ current: "0.1.0", env, fetchImpl, cachePath: path, now });
+    const second = await check({ current: "0.1.0", env, fetchImpl, cachePath: path, now });
 
     expect(first?.latest).toBe("0.4.0");
     expect(second?.latest).toBe("0.4.0");
@@ -188,7 +194,7 @@ describe("checkForUpdate", () => {
       JSON.stringify({ checkedAt: 0, latest: "0.2.0" }),
     );
     const { fetchImpl, calls } = serve({ version: "0.5.0" });
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.1.0",
       env,
       fetchImpl,
@@ -202,7 +208,7 @@ describe("checkForUpdate", () => {
 
   it("survives a corrupt cache file", async () => {
     const { fetchImpl } = serve({ version: "0.6.0" });
-    const notice = await checkForUpdate({
+    const notice = await check({
       current: "0.1.0",
       env,
       fetchImpl,
@@ -225,8 +231,18 @@ describe("formatNotice", () => {
       current: "0.1.0",
       latest: "0.2.0",
       kind: "errata",
-      url: "https://bauta.sh/changelog",
+      url: "https://veniceapp.example/changelog",
     });
-    expect(text).toContain("https://bauta.sh/changelog");
+    expect(text).toContain("https://veniceapp.example/changelog");
+  });
+});
+
+describe("without a manifest address", () => {
+  it("makes no request at all", async () => {
+    expect(MANIFEST_URL).toBe("");
+    const { fetchImpl, calls } = serve({ version: "9.0.0" });
+    const notice = await checkForUpdate({ current: "0.1.0", env: {}, fetchImpl, cachePath: await cacheFile() });
+    expect(notice).toBeNull();
+    expect(calls).toHaveLength(0);
   });
 });

@@ -1,14 +1,14 @@
-# @bauta/core
+# @veniceapp/core
 
-The bauta agent, headless: the tool loop, six tools, the permission layer, diff
+The veniceapp agent, headless: the tool loop, six tools, the permission layer, diff
 previews, append-only session records and context compaction. No terminal, no
 UI, no opinions about how you talk to the user.
 
 ```ts
-import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS } from "@bauta/core";
+import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS } from "@veniceapp/core";
 
 const agent = new Agent({
-  client,                       // @bauta/venice, or anything with the same chat()
+  client,                       // @veniceapp/venice, or anything with the same chat()
   model,
   cwd: process.cwd(),
   charter: await Charter.load(process.cwd()),
@@ -32,4 +32,4 @@ Rules it enforces for you:
   summary but keeps the task verbatim, never orphans a tool exchange, and trims
   a single tool result too large to keep.
 
-Extracted from [bauta](https://github.com/Venicecodeapp/bauta). Node 22+. MIT.
+Extracted from [veniceapp](https://github.com/Venicecodeapp/veniceapp). Node 22+. MIT.

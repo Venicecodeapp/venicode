@@ -1,10 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { userDir } from "@veniceapp/core";
 
 /**
  * Update check — the whole design in one place, because this is the only
- * code in bauta that touches the network for a reason other than inference.
+ * code in veniceapp that touches the network for a reason other than inference.
  *
  * It is a plain GET of a static JSON file. No query string, no headers that
  * identify the user, no POST body, no install id, no version reported
@@ -14,7 +14,12 @@ import { dirname, join } from "node:path";
  * It is also allowed to fail silently and often: offline, behind a proxy,
  * rate-limited, CI — all of these simply mean no notice this run.
  */
-export const MANIFEST_URL = "https://bauta.sh/latest.json";
+/**
+ * Where the version manifest lives. Empty until the project's own domain is
+ * live: an address on a domain we do not hold would let whoever registers it
+ * decide what this notice says. Empty means no check at all — no request.
+ */
+export const MANIFEST_URL: string = "";
 const TIMEOUT_MS = 2000;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -28,6 +33,8 @@ export interface UpdateNotice {
 
 export interface UpdateCheckOptions {
   current: string;
+  /** Defaults to MANIFEST_URL; tests point it elsewhere. */
+  manifestUrl?: string;
   /** Explicit opt-out, e.g. from `--no-update-check`. */
   disabled?: boolean;
   env?: Record<string, string | undefined>;
@@ -43,7 +50,7 @@ interface Cache {
 }
 
 export function defaultCachePath(): string {
-  return join(homedir(), ".bauta", "update-cache.json");
+  return join(userDir(), "update-cache.json");
 }
 
 /**
@@ -51,13 +58,14 @@ export function defaultCachePath(): string {
  * version notice in a build log is noise at best and a broken diff at worst.
  */
 export function updateCheckDisabled(env: Record<string, string | undefined>): boolean {
-  return Boolean(env.BAUTA_NO_UPDATE_CHECK || env.CI || env.NO_UPDATE_NOTIFIER);
+  return Boolean(env.VENICEAPP_NO_UPDATE_CHECK || env.CI || env.NO_UPDATE_NOTIFIER);
 }
 
 /** Returns a notice only when a newer version exists. Never throws. */
 export async function checkForUpdate(opts: UpdateCheckOptions): Promise<UpdateNotice | null> {
   const env = opts.env ?? process.env;
-  if (opts.disabled || updateCheckDisabled(env)) return null;
+  const manifestUrl = opts.manifestUrl ?? MANIFEST_URL;
+  if (!manifestUrl || opts.disabled || updateCheckDisabled(env)) return null;
 
   const now = opts.now ?? Date.now;
   const cachePath = opts.cachePath ?? defaultCachePath();
@@ -70,7 +78,7 @@ export async function checkForUpdate(opts: UpdateCheckOptions): Promise<UpdateNo
     latest = cached.latest;
     url = cached.url;
   } else {
-    const fetched = await fetchManifest(opts.fetchImpl ?? fetch);
+    const fetched = await fetchManifest(manifestUrl, opts.fetchImpl ?? fetch);
     if (!fetched) return null;
     latest = fetched.latest;
     url = fetched.url;
@@ -90,8 +98,8 @@ export async function checkForUpdate(opts: UpdateCheckOptions): Promise<UpdateNo
 export function formatNotice(notice: UpdateNotice): string {
   const headline =
     notice.kind === "new season"
-      ? `A new season is out: bauta ${notice.latest} (you have ${notice.current}).`
-      : `Errata available: bauta ${notice.latest} (you have ${notice.current}).`;
+      ? `A new season is out: veniceapp ${notice.latest} (you have ${notice.current}).`
+      : `Errata available: veniceapp ${notice.latest} (you have ${notice.current}).`;
   return notice.url ? `${headline}\n${notice.url}` : headline;
 }
 
@@ -122,12 +130,13 @@ function major(version: string): number {
 }
 
 async function fetchManifest(
+  manifestUrl: string,
   fetchImpl: typeof fetch,
 ): Promise<{ latest: string; url?: string } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const response = await fetchImpl(MANIFEST_URL, {
+    const response = await fetchImpl(manifestUrl, {
       signal: controller.signal,
       // No cookies, no cached credentials, nothing that could carry identity.
       credentials: "omit",

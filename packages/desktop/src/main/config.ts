@@ -1,7 +1,7 @@
 import { app, safeStorage } from "electron";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { isTier, type PrivacyTier } from "@bauta/venice";
+import { isTier, type PrivacyTier } from "@veniceapp/venice";
 
 export interface AppConfig {
   cwd: string;
@@ -22,9 +22,28 @@ function configPath(): string {
   return join(app.getPath("userData"), "config.json");
 }
 
+/**
+ * Until the rename the app was called bauta, and Electron kept its settings
+ * in a folder of that name. Read from there when the new one has nothing yet;
+ * the next save writes them to the new place. On macOS the stored key does
+ * not come along — it was encrypted under the old app's keychain entry — so
+ * the user is asked for it again.
+ */
+function legacyConfigPath(): string {
+  return join(app.getPath("appData"), "bauta", "config.json");
+}
+
+async function readStoredConfig(): Promise<string> {
+  try {
+    return await readFile(configPath(), "utf8");
+  } catch {
+    return await readFile(legacyConfigPath(), "utf8");
+  }
+}
+
 export async function loadConfig(): Promise<AppConfig> {
   try {
-    const raw = await readFile(configPath(), "utf8");
+    const raw = await readStoredConfig();
     const stored = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppConfig>) };
     // A hand-edited or stale config must not carry an unknown tier past the
     // privacy checks.

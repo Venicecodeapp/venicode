@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Message } from "@bauta/venice";
+import type { Message } from "@veniceapp/venice";
 import { Agent } from "../src/agent.js";
 import { Daybook } from "../src/daybook.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls } from "../src/exchanges.js";

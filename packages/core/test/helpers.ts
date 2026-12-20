@@ -1,11 +1,11 @@
 import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { VeniceClient } from "@bauta/venice";
+import { VeniceClient } from "@veniceapp/venice";
 import type { ToolContext } from "../src/tools/types.js";
 
 export async function tempProject(files: Record<string, string> = {}): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "bauta-test-"));
+  const dir = await mkdtemp(join(tmpdir(), "veniceapp-test-"));
   for (const [path, content] of Object.entries(files)) {
     const abs = join(dir, path);
     await mkdir(join(abs, ".."), { recursive: true });

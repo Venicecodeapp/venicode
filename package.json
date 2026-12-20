@@ -1,5 +1,5 @@
 {
-  "name": "bauta-monorepo",
+  "name": "veniceapp-monorepo",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.10.0",
@@ -10,8 +10,8 @@
     "build": "pnpm -r build",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -b --pretty",
-    "harness": "pnpm -r build && pnpm --filter @bauta/harness harness"
+    "typecheck": "pnpm -r typecheck",
+    "harness": "pnpm -r build && pnpm --filter @veniceapp/harness harness"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

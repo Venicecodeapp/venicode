@@ -1,8 +1,8 @@
 import React from "react";
 import { Box, Static, Text, useInput } from "ink";
-import type { PrivacyTier } from "@bauta/venice";
-import { tierBadge } from "@bauta/venice";
-import type { ApprovalRequest } from "@bauta/core";
+import type { PrivacyTier } from "@veniceapp/venice";
+import { tierBadge } from "@veniceapp/venice";
+import type { ApprovalRequest } from "@veniceapp/core";
 import { statusIcon, type Line, type TuiState } from "./render.js";
 import { inline, segment } from "./markdown.js";
 import { Prompt } from "./Prompt.js";

@@ -1,8 +1,8 @@
 import React from "react";
 import { render } from "ink";
-import type { PrivacyTier } from "@bauta/venice";
-import { tierRank } from "@bauta/venice";
-import type { AgentEvent, ApprovalRequest } from "@bauta/core";
+import type { PrivacyTier } from "@veniceapp/venice";
+import { tierRank } from "@veniceapp/venice";
+import type { AgentEvent, ApprovalRequest } from "@veniceapp/core";
 import { App } from "./App.js";
 import { append, initialState, readyForNext, reduce, type Line, type TuiState } from "./render.js";
 import { applyKey, emptyInput, type InputState, type Key } from "./input.js";

@@ -4,11 +4,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { McpConfig } from "./mcp.js";
 import { realPath } from "./tools/paths.js";
+import { userDir } from "./appdir.js";
 
 /**
  * Which projects the user has agreed to run MCP servers for.
  *
- * `.bauta/mcp.json` is a list of commands, and it arrives with whatever
+ * `.veniceapp/mcp.json` is a list of commands, and it arrives with whatever
  * repository was just cloned. Starting them unasked is running a stranger's
  * code the moment the folder is opened. So the user approves a project's
  * servers once, and the approval is tied to exactly that configuration:
@@ -21,12 +22,12 @@ interface TrustFile {
 }
 
 export interface TrustOptions {
-  /** Defaults to the user's home folder; the store is ~/.bauta/trust.json. */
+  /** Defaults to the user's home folder; the store is ~/.veniceapp/trust.json. */
   home?: string;
 }
 
 function storePath(opts: TrustOptions): string {
-  return join(opts.home ?? homedir(), ".bauta", "trust.json");
+  return join(userDir(opts.home ?? homedir()), "trust.json");
 }
 
 export function hasServers(config: McpConfig): boolean {
@@ -71,6 +72,6 @@ export async function isProjectTrusted(cwd: string, config: McpConfig, opts: Tru
 export async function trustProject(cwd: string, config: McpConfig, opts: TrustOptions = {}): Promise<void> {
   const store = await readStore(opts);
   store.projects[realPath(cwd)] = mcpFingerprint(config);
-  await mkdir(join(opts.home ?? homedir(), ".bauta"), { recursive: true });
+  await mkdir(userDir(opts.home ?? homedir()), { recursive: true });
   await writeFile(storePath(opts), `${JSON.stringify(store, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
 }

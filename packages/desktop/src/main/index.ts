@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { Daybook } from "@bauta/core";
-import { VeniceClient, isTier, type PrivacyTier } from "@bauta/venice";
+import { Daybook, migrateUserDir } from "@veniceapp/core";
+import { VeniceClient, isTier, type PrivacyTier } from "@veniceapp/venice";
 import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
@@ -16,11 +16,11 @@ async function createWindow(): Promise<void> {
     height: 760,
     minWidth: 720,
     minHeight: 520,
-    title: "bauta",
+    title: "veniceapp",
     backgroundColor: "#14110F",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // Windows and Linux would otherwise show Electron's File/Edit/View menu,
-    // which has nothing of bauta's in it. Alt still brings it up.
+    // which has nothing of veniceapp's in it. Alt still brings it up.
     autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
@@ -45,6 +45,7 @@ async function createWindow(): Promise<void> {
 }
 
 app.whenReady().then(async () => {
+  await migrateUserDir();
   config = await loadConfig();
   registerHandlers();
   await createWindow();

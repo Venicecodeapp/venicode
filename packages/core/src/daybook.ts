@@ -1,7 +1,8 @@
 import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { Message } from "@bauta/venice";
+import type { Message } from "@veniceapp/venice";
+import { APP_DIR, migrateProjectSessions } from "./appdir.js";
 
 export interface RidottoMeta {
   id: string;
@@ -15,7 +16,7 @@ export interface RidottoMeta {
   turns: number;
 }
 
-const ROOT = join(".bauta", "ridotto");
+const ROOT = join(APP_DIR, "ridotto");
 
 /**
  * daybook — the append-only record of a session, as a Venetian merchant kept
@@ -39,6 +40,7 @@ export class Daybook {
   }
 
   static async create(cwd: string, init: Omit<RidottoMeta, "id" | "createdAt" | "updatedAt" | "turns">): Promise<Daybook> {
+    await migrateProjectSessions(cwd);
     const id = Daybook.newId();
     const dir = join(cwd, ROOT, id);
     await mkdir(dir, { recursive: true });
@@ -50,6 +52,7 @@ export class Daybook {
 
   /** Reopen a session, replaying its messages so the agent keeps its memory. */
   static async open(cwd: string, id: string): Promise<Daybook> {
+    await migrateProjectSessions(cwd);
     const dir = join(cwd, ROOT, id);
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
     const messages = await readMessages(join(dir, "daybook.jsonl"));
@@ -57,6 +60,7 @@ export class Daybook {
   }
 
   static async list(cwd: string): Promise<RidottoMeta[]> {
+    await migrateProjectSessions(cwd);
     let ids: string[];
     try {
       ids = await readdir(join(cwd, ROOT));

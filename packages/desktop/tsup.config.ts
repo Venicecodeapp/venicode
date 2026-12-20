@@ -9,7 +9,7 @@ export default defineConfig([
     clean: true,
     // Electron's CJS main cannot require our ESM packages, so they are
     // compiled into the bundle. Electron itself stays external.
-    noExternal: [/^@bauta\//],
+    noExternal: [/^@veniceapp\//],
     external: ["electron"],
   },
   {

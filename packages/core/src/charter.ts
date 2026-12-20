@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import picomatch from "picomatch";
+import { projectFile, userDir } from "./appdir.js";
 
 export type Decision = "allow" | "ask" | "deny";
 
@@ -108,7 +109,7 @@ export interface DecideContext {
 }
 
 export interface CharterLoadOptions {
-  /** Where the user's own charter lives; defaults to ~/.bauta/charter.json. */
+  /** Home folder for the user's own charter (~/.veniceapp/charter.json). */
   home?: string;
 }
 
@@ -124,13 +125,14 @@ export class Charter {
   constructor(readonly config: CharterConfig = DEFAULT_CHARTER) {}
 
   /**
-   * Built-in rules, then the user's own ~/.bauta/charter.json (trusted, may
-   * allow), then the project's .bauta/charter.json (may only ask or deny).
+   * Built-in rules, then the user's own ~/.veniceapp/charter.json (trusted,
+   * may allow), then the project's .veniceapp/charter.json (may only ask or
+   * deny; a project still on the old .bauta/ folder is read from there).
    * Hard denials from all three add up; none can remove a built-in one.
    */
   static async load(cwd: string, opts: CharterLoadOptions = {}): Promise<Charter> {
-    const user = await readCharterFile(join(opts.home ?? homedir(), ".bauta", "charter.json"));
-    const project = await readCharterFile(join(cwd, ".bauta", "charter.json"));
+    const user = await readCharterFile(join(userDir(opts.home ?? homedir()), "charter.json"));
+    const project = await readCharterFile(await projectFile(cwd, "charter.json"));
 
     const projectRules = project?.rules ?? [];
     const ignored = projectRules.filter((r) => r.decision === "allow");

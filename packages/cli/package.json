@@ -1,11 +1,11 @@
 {
-  "name": "bauta",
+  "name": "veniceapp",
   "version": "0.1.0",
   "description": "Masked coding agent. Your code never leaves unmasked.",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "bauta": "./dist/main.js"
+    "veniceapp": "./dist/main.js"
   },
   "main": "./dist/main.js",
   "files": [
@@ -25,19 +25,19 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@bauta/core": "^0.1.0",
-    "@bauta/venice": "^0.1.0",
+    "@veniceapp/core": "^0.1.0",
+    "@veniceapp/venice": "^0.1.0",
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Venicecodeapp/bauta.git"
+    "url": "git+https://github.com/Venicecodeapp/veniceapp.git"
   },
   "bugs": {
-    "url": "https://github.com/Venicecodeapp/bauta/issues"
+    "url": "https://github.com/Venicecodeapp/veniceapp/issues"
   },
-  "homepage": "https://github.com/Venicecodeapp/bauta",
+  "homepage": "https://github.com/Venicecodeapp/veniceapp",
   "keywords": [
     "ai",
     "agent",

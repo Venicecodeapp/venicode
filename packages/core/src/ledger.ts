@@ -1,4 +1,4 @@
-import type { Message, VeniceClient } from "@bauta/venice";
+import type { Message, VeniceClient } from "@veniceapp/venice";
 
 export interface LedgerOptions {
   /** The model's context window, in tokens. */
