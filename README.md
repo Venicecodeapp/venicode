@@ -169,7 +169,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 332 tests, no network, no API key
+pnpm test          # 333 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```
@@ -199,7 +199,7 @@ that configuration. With no terminal to ask at, they do not start. Its tools app
 `mcp__sqlite__<tool>`. A server that will not start is reported and skipped — it never
 takes the session down.
 
-See [CONCEPT.md](CONCEPT.md) for the product thinking, [PLAN.md](PLAN.md) for the
-roadmap and [SECURITY.md](SECURITY.md) for what counts as a security bug.
+See [SECURITY.md](SECURITY.md) for what counts as a security bug and how to report one,
+and [RELEASING.md](RELEASING.md) for how a release is cut.
 
 MIT

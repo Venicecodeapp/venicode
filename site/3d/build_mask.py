@@ -2,8 +2,8 @@
 
 Run:  blender -b -P site/3d/build_mask.py -- [--glb out.glb] [--render out.png]
 
-The shape is not invented here. It follows the canonical silhouette locked in
-PROMPTS.md: a wide brow whose top edge dips slightly in the middle between two
+The shape is not invented here. It follows the canonical silhouette from the
+brand brief: a wide brow whose top edge dips slightly in the middle between two
 soft bumps, cheeks that narrow inward (the waist), then an angular chin shelf
 that flares back out to a flat bottom edge. No mouth. Two long, rounded,
 horizontal eye slits. The waist-then-flare is what keeps it a bauta rather

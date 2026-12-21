@@ -9,3 +9,8 @@ spike/out/
 release/
 build/icon.icns
 .bauta/
+
+# Private planning notes: kept on the maintainer's machine, not published.
+CONCEPT.md
+PLAN.md
+PROMPTS.md
