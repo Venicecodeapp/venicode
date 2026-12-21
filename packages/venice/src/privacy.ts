@@ -24,7 +24,7 @@ export function parseTier(input: string): PrivacyTier {
 }
 
 /**
- * Whether veniceapp itself can deliver this tier today. `sealed` means the prompt
+ * Whether venicode itself can deliver this tier today. `sealed` means the prompt
  * is encrypted on this machine to an attested enclave; until that transport
  * exists, asking for it must stop the request, not send it in plaintext under
  * a "sealed" badge.
@@ -47,7 +47,7 @@ export function assertTierSupported(requested: PrivacyTier, model: ModelInfo): v
     throw new PrivacyUnavailableError(
       requested,
       model.id,
-      "end-to-end encryption is not built into veniceapp yet, so nothing is sent. Use --privacy tee or private",
+      "end-to-end encryption is not built into venicode yet, so nothing is sent. Use --privacy tee or private",
     );
   }
   if (requested === "sealed" && !model.supportsE2EE) {

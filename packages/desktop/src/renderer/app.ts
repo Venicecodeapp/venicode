@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import { parseMarkdown, renderBlocks } from "./markdown.js";
-import type { AgentEvent, DiffLine, RidottoMeta } from "@veniceapp/core";
+import type { AgentEvent, DiffLine, RidottoMeta } from "@venicode/core";
 
 interface ApprovalPayload {
   id: string;
@@ -24,7 +24,7 @@ interface ModelRow { id: string; supportsFunctionCalling: boolean; supportsE2EE:
 
 declare global {
   interface Window {
-    veniceapp: {
+    venicode: {
       platform: string;
       copyText(text: string): Promise<void>;
       getConfig(): Promise<ConfigPayload>;
@@ -75,8 +75,8 @@ const TIER_BADGE: Record<string, string> = {
 };
 
 async function boot(): Promise<void> {
-  document.documentElement.dataset.platform = window.veniceapp.platform;
-  config = await window.veniceapp.getConfig();
+  document.documentElement.dataset.platform = window.venicode.platform;
+  config = await window.venicode.getConfig();
   renderConfig();
   await refreshSessions();
   wire();
@@ -119,7 +119,7 @@ function line(cls: string, text: string): HTMLElement {
 }
 
 const markdownOptions = {
-  copy: (text: string) => void window.veniceapp.copyText(text),
+  copy: (text: string) => void window.venicode.copyText(text),
   // window.open is caught in the main process and handed to the user's browser.
   open: (href: string) => void window.open(href, "_blank"),
 };
@@ -244,7 +244,7 @@ function showApproval(req: ApprovalPayload): void {
 
   const answer = (decision: string) => {
     overlay.hidden = true;
-    void window.veniceapp.respondApproval(req.id, decision);
+    void window.venicode.respondApproval(req.id, decision);
   };
   $("approve-yes").onclick = () => answer("yes");
   $("approve-no").onclick = () => answer("no");
@@ -268,7 +268,7 @@ async function refreshSessions(): Promise<void> {
   list.replaceChildren();
   if (!config.cwd) return;
 
-  for (const meta of await window.veniceapp.listSessions(config.cwd)) {
+  for (const meta of await window.venicode.listSessions(config.cwd)) {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
@@ -285,7 +285,7 @@ async function refreshSessions(): Promise<void> {
 }
 
 async function openSession(meta: RidottoMeta): Promise<void> {
-  const loaded = await window.veniceapp.loadSession(config.cwd, meta.id);
+  const loaded = await window.venicode.loadSession(config.cwd, meta.id);
   if (!loaded.ok) return;
   activeSessionId = meta.id;
   clearTranscript();
@@ -313,7 +313,7 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
 
   let result: StartResult;
   try {
-    result = await window.veniceapp.start({
+    result = await window.venicode.start({
       task,
       demo: demoRunning,
       resumeId: demoRunning ? null : activeSessionId,
@@ -343,19 +343,19 @@ function endRun(): void {
 }
 
 function wire(): void {
-  window.veniceapp.onEvent(onAgentEvent);
-  window.veniceapp.onApproval(showApproval);
-  window.veniceapp.onNotice((notice) => {
+  window.venicode.onEvent(onAgentEvent);
+  window.venicode.onApproval(showApproval);
+  window.venicode.onNotice((notice) => {
     line("msg system", notice.text);
   });
-  window.veniceapp.onMcpError((failure) => {
+  window.venicode.onMcpError((failure) => {
     line("msg error", `MCP server "${failure.server}" did not start and was skipped: ${failure.message}`);
   });
-  window.veniceapp.onError((err) => {
+  window.venicode.onError((err) => {
     line("msg error", err.message);
     endRun();
   });
-  window.veniceapp.onFinished((result) => {
+  window.venicode.onFinished((result) => {
     turnsLabel.textContent = `${result.turns} turns`;
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
@@ -378,7 +378,7 @@ function wire(): void {
     }
   };
 
-  stopBtn.onclick = () => void window.veniceapp.abort();
+  stopBtn.onclick = () => void window.venicode.abort();
 
   $("demo-btn").onclick = () => {
     clearTranscript();
@@ -395,7 +395,7 @@ function wire(): void {
   };
 
   $("folder-btn").onclick = async () => {
-    const picked = await window.veniceapp.pickFolder();
+    const picked = await window.venicode.pickFolder();
     if (!picked) return;
     config = { ...config, cwd: picked };
     activeSessionId = null;
@@ -408,30 +408,30 @@ function wire(): void {
     $("settings").hidden = true;
     const key = $<HTMLInputElement>("api-key").value.trim();
     if (key) {
-      const stored = await window.veniceapp.setApiKey(key);
+      const stored = await window.venicode.setApiKey(key);
       $<HTMLInputElement>("api-key").value = "";
       if (!stored.ok) line("msg error", stored.error ?? "Could not store the key.");
     }
-    config = await window.veniceapp.getConfig();
+    config = await window.venicode.getConfig();
     renderConfig();
   };
 
   $<HTMLSelectElement>("tier").onchange = async (e) => {
     const tier = (e.target as HTMLSelectElement).value;
     config = { ...config, tier };
-    await window.veniceapp.setConfig({ tier });
+    await window.venicode.setConfig({ tier });
     renderConfig();
   };
 
   $<HTMLSelectElement>("model-select").onchange = async (e) => {
     const model = (e.target as HTMLSelectElement).value || null;
     config = { ...config, model };
-    await window.veniceapp.setConfig({ model });
+    await window.venicode.setConfig({ model });
     renderConfig();
   };
 
   $("refresh-models").onclick = async () => {
-    const result = await window.veniceapp.listModels();
+    const result = await window.venicode.listModels();
     const select = $<HTMLSelectElement>("model-select");
     if (!result.ok) {
       $("key-state").textContent = result.error ?? "Could not reach Venice.";

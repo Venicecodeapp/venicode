@@ -1,5 +1,5 @@
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { ToolDef } from "@veniceapp/venice";
+import type { ToolDef } from "@venicode/venice";
 import type { Tool } from "./types.js";
 import { readTool } from "./read.js";
 import { writeTool } from "./write.js";

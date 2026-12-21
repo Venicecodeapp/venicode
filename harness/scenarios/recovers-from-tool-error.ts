@@ -1,4 +1,4 @@
-import { replayText, replayToolCalls } from "@veniceapp/venice";
+import { replayText, replayToolCalls } from "@venicode/venice";
 import { assert, assertIncludes, type Scenario } from "../types.ts";
 
 /**

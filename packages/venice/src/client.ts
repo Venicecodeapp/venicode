@@ -38,7 +38,7 @@ export class VeniceClient {
       authorization: `Bearer ${this.opts.apiKey}`,
       // Deliberately generic: no project name, no machine id, nothing
       // that identifies this user or their work.
-      "user-agent": "veniceapp",
+      "user-agent": "venicode",
     };
   }
 
@@ -72,7 +72,7 @@ export class VeniceClient {
     // Second lock behind verifyTier: a caller that skipped verification must
     // still not get a plaintext request out of a "sealed" client.
     if (this.tier === "sealed" && !SEALED_AVAILABLE) {
-      throw new PrivacyUnavailableError("sealed", req.model, "end-to-end encryption is not built into veniceapp yet");
+      throw new PrivacyUnavailableError("sealed", req.model, "end-to-end encryption is not built into venicode yet");
     }
     const body: Record<string, unknown> = {
       model: req.model,

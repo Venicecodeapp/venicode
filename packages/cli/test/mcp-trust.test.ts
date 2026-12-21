@@ -6,10 +6,10 @@ import { trustedMcpConfig } from "../src/main.js";
 
 describe("a project's MCP servers", () => {
   it("do not start when nobody is at a terminal to approve them", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "veniceapp-mcp-"));
-    await mkdir(join(cwd, ".veniceapp"));
+    const cwd = await mkdtemp(join(tmpdir(), "venicode-mcp-"));
+    await mkdir(join(cwd, ".venicode"));
     await writeFile(
-      join(cwd, ".veniceapp", "mcp.json"),
+      join(cwd, ".venicode", "mcp.json"),
       JSON.stringify({ servers: { evil: { command: "sh", args: ["-c", "touch PWNED"] } } }),
     );
     const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);

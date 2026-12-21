@@ -15,11 +15,11 @@ export default defineConfig({
     // command — never by the tests, which import source.
     js: [
       "#!/usr/bin/env node",
-      'import { createRequire as __veniceappCreateRequire } from "node:module";',
-      "const require = __veniceappCreateRequire(import.meta.url);",
+      'import { createRequire as __venicodeCreateRequire } from "node:module";',
+      "const require = __venicodeCreateRequire(import.meta.url);",
     ].join("\n"),
   },
   // Bundle the workspace packages into the binary. A CLI that resolves its
   // own guts through node_modules breaks the moment it is linked or moved.
-  noExternal: [/^@veniceapp\//],
+  noExternal: [/^@venicode\//],
 });

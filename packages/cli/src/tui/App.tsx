@@ -1,8 +1,8 @@
 import React from "react";
 import { Box, Static, Text, useInput } from "ink";
-import type { PrivacyTier } from "@veniceapp/venice";
-import { tierBadge } from "@veniceapp/venice";
-import type { ApprovalRequest } from "@veniceapp/core";
+import type { PrivacyTier } from "@venicode/venice";
+import { tierBadge } from "@venicode/venice";
+import type { ApprovalRequest } from "@venicode/core";
 import { statusIcon, type Line, type TuiState } from "./render.js";
 import { inline, segment } from "./markdown.js";
 import { Prompt } from "./Prompt.js";

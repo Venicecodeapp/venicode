@@ -1,4 +1,4 @@
-import type { Message, VeniceClient } from "@veniceapp/venice";
+import type { Message, VeniceClient } from "@venicode/venice";
 
 export interface LedgerOptions {
   /** The model's context window, in tokens. */

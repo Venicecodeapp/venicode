@@ -1,7 +1,7 @@
-import { createReplayClient, type VeniceClient } from "@veniceapp/venice";
-import { demoScript } from "@veniceapp/core";
+import { createReplayClient, type VeniceClient } from "@venicode/venice";
+import { demoScript } from "@venicode/core";
 
-export { createDemoProject, DEMO_TASK } from "@veniceapp/core";
+export { createDemoProject, DEMO_TASK } from "@venicode/core";
 
 export function createDemoClient(): VeniceClient {
   return createReplayClient(demoScript());

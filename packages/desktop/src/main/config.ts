@@ -1,7 +1,7 @@
 import { app, safeStorage } from "electron";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { isTier, type PrivacyTier } from "@veniceapp/venice";
+import { isTier, type PrivacyTier } from "@venicode/venice";
 
 export interface AppConfig {
   cwd: string;

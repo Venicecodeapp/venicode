@@ -1,5 +1,5 @@
 {
-  "name": "veniceapp-monorepo",
+  "name": "venicode-monorepo",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.10.0",
@@ -11,7 +11,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck",
-    "harness": "pnpm -r build && pnpm --filter @veniceapp/harness harness"
+    "harness": "pnpm -r build && pnpm --filter @venicode/harness harness"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

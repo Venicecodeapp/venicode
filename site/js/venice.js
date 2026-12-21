@@ -1,4 +1,4 @@
-// veniceapp — the set behind the mask: the lagoon at night.
+// venicode — the set behind the mask: the lagoon at night.
 // A sky with stars and a moon; two layers of skyline (domes, a campanile,
 // palazzi with Venetian funnel chimneys, lit windows); water that ripples and
 // breaks the moon and the windows into glints; mooring poles; mist on the

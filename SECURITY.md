@@ -1,6 +1,6 @@
 # Security
 
-veniceapp is a privacy tool. A bug here is not an inconvenience — it is the whole
+venicode is a privacy tool. A bug here is not an inconvenience — it is the whole
 product failing. Please report problems rather than filing them publicly.
 
 ## Reporting
@@ -14,7 +14,7 @@ Do not open a public issue for anything that exposes user data.
 ## What we consider a security bug
 
 - **A silent privacy downgrade.** Running at a weaker tier than the one asked
-  for, without refusing. veniceapp must fail closed: if `sealed` cannot be
+  for, without refusing. venicode must fail closed: if `sealed` cannot be
   verified, the request must not be sent at all.
 - **A secret reaching the model.** `read`, `grep` and `bash` must not be able
   to put `.env`, private keys, `.npmrc` or `~/.ssh` into a prompt — including
@@ -28,8 +28,8 @@ Do not open a public issue for anything that exposes user data.
 - **An environment leak into a subprocess.** MCP servers and `bash` must not
   receive the Venice API key, or any variable named like a credential.
 - **A repository acting without consent.** Opening a project must not run its
-  code (`.veniceapp/mcp.json`) before the user has said yes, and a project's own
-  `.veniceapp/charter.json` must not be able to loosen the rules.
+  code (`.venicode/mcp.json`) before the user has said yes, and a project's own
+  `.venicode/charter.json` must not be able to loosen the rules.
 
 ## What is not a security bug
 
@@ -41,7 +41,7 @@ Do not open a public issue for anything that exposes user data.
 
 ## Scope
 
-- The `sealed` transport is deliberately **not implemented**. veniceapp refuses the
+- The `sealed` transport is deliberately **not implemented**. venicode refuses the
   tier before anything is sent. Reports that it does not encrypt are expected
   and will be closed as known. Reports that *anything* is sent at `sealed` are
   critical.

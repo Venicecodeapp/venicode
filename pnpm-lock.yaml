@@ -23,10 +23,10 @@ importers:
 
   harness:
     dependencies:
-      '@veniceapp/core':
+      '@venicode/core':
         specifier: ^0.1.0
         version: link:../packages/core
-      '@veniceapp/venice':
+      '@venicode/venice':
         specifier: ^0.1.0
         version: link:../packages/venice
 
@@ -42,10 +42,10 @@ importers:
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3
-      '@veniceapp/core':
+      '@venicode/core':
         specifier: ^0.1.0
         version: link:../core
-      '@veniceapp/venice':
+      '@venicode/venice':
         specifier: ^0.1.0
         version: link:../venice
       ink-testing-library:
@@ -57,7 +57,7 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.32.2
         version: 1.32.2(zod@3.25.76)
-      '@veniceapp/venice':
+      '@venicode/venice':
         specifier: ^0.1.0
         version: link:../venice
       diff:
@@ -82,10 +82,10 @@ importers:
 
   packages/desktop:
     devDependencies:
-      '@veniceapp/core':
+      '@venicode/core':
         specifier: ^0.1.0
         version: link:../core
-      '@veniceapp/venice':
+      '@venicode/venice':
         specifier: ^0.1.0
         version: link:../venice
       electron:

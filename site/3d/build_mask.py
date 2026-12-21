@@ -1,4 +1,4 @@
-"""veniceapp — the mask (a bauta), in three dimensions.
+"""venicode — the mask (a bauta), in three dimensions.
 
 Run:  blender -b -P site/3d/build_mask.py -- [--glb out.glb] [--render out.png]
 

@@ -11,13 +11,12 @@ import {
   updateCheckDisabled,
 } from "../src/update.js";
 
-// The real address is empty until the project's domain is live; the tests
-// point the check at a stand-in.
-const MANIFEST = "https://veniceapp.example/latest.json";
+// The tests never touch the network: they point the check at a stand-in.
+const MANIFEST = "https://venicode.example/latest.json";
 const check = (opts: UpdateCheckOptions) => checkForUpdate({ manifestUrl: MANIFEST, ...opts });
 
 async function cacheFile(contents?: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "veniceapp-update-"));
+  const dir = await mkdtemp(join(tmpdir(), "venicode-update-"));
   const path = join(dir, "update-cache.json");
   if (contents !== undefined) await writeFile(path, contents, "utf8");
   return path;
@@ -61,7 +60,7 @@ describe("compareVersions", () => {
 describe("updateCheckDisabled", () => {
   it("stays quiet in CI and when told to", () => {
     expect(updateCheckDisabled({ CI: "true" })).toBe(true);
-    expect(updateCheckDisabled({ VENICEAPP_NO_UPDATE_CHECK: "1" })).toBe(true);
+    expect(updateCheckDisabled({ VENICODE_NO_UPDATE_CHECK: "1" })).toBe(true);
     expect(updateCheckDisabled({ NO_UPDATE_NOTIFIER: "1" })).toBe(true);
     expect(updateCheckDisabled({})).toBe(false);
   });
@@ -71,7 +70,7 @@ describe("checkForUpdate", () => {
   const env = {}; // no CI
 
   it("reports a newer version", async () => {
-    const { fetchImpl } = serve({ version: "0.3.0", url: "https://veniceapp.example/changelog" });
+    const { fetchImpl } = serve({ version: "0.3.0", url: "https://venicode.example/changelog" });
     const notice = await check({
       current: "0.1.0",
       env,
@@ -83,7 +82,7 @@ describe("checkForUpdate", () => {
       current: "0.1.0",
       latest: "0.3.0",
       kind: "errata",
-      url: "https://veniceapp.example/changelog",
+      url: "https://venicode.example/changelog",
     });
   });
 
@@ -231,17 +230,23 @@ describe("formatNotice", () => {
       current: "0.1.0",
       latest: "0.2.0",
       kind: "errata",
-      url: "https://veniceapp.example/changelog",
+      url: "https://venicode.example/changelog",
     });
-    expect(text).toContain("https://veniceapp.example/changelog");
+    expect(text).toContain("https://venicode.example/changelog");
   });
 });
 
-describe("without a manifest address", () => {
-  it("makes no request at all", async () => {
-    expect(MANIFEST_URL).toBe("");
+describe("the manifest address", () => {
+  it("is a plain https file on the project's own domain", () => {
+    const url = new URL(MANIFEST_URL);
+    expect(url.protocol).toBe("https:");
+    expect(url.hostname).toBe("venicode.com");
+    expect(url.search).toBe("");
+  });
+
+  it("when empty, means no request at all", async () => {
     const { fetchImpl, calls } = serve({ version: "9.0.0" });
-    const notice = await checkForUpdate({ current: "0.1.0", env: {}, fetchImpl, cachePath: await cacheFile() });
+    const notice = await checkForUpdate({ manifestUrl: "", current: "0.1.0", env: {}, fetchImpl, cachePath: await cacheFile() });
     expect(notice).toBeNull();
     expect(calls).toHaveLength(0);
   });

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { Message } from "@veniceapp/venice";
+import type { Message } from "@venicode/venice";
 import { APP_DIR, migrateProjectSessions } from "./appdir.js";
 
 export interface RidottoMeta {

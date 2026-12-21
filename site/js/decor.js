@@ -1,4 +1,4 @@
-// veniceapp — the mask's decoration, painted at load time.
+// venicode — the mask's decoration, painted at load time.
 // Gold leaf on gesso, the way Venetian mask-makers finish a bauta: a double
 // trim along the edge with a row of beads, gilded eye rims that sweep up into
 // scrolls, a red lozenge on the brow between two arabesques, a tear under

@@ -1,14 +1,14 @@
 # Packaging for the desktop app.
 #
-# Everything veniceapp needs at runtime is already bundled into dist/ by tsup, so
+# Everything venicode needs at runtime is already bundled into dist/ by tsup, so
 # the app ships without node_modules: `files` lists only the build output and
 # the package manifest. That alone is not enough — electron-builder also packs
-# every production dependency — so @veniceapp/core and @veniceapp/venice are
+# every production dependency — so @venicode/core and @venicode/venice are
 # devDependencies. As dependencies they dragged ~2,900 files (express, hono,
 # ajv…) into app.asar: 13 MB instead of under 1 MB.
-appId: com.veniceapp.desktop
-productName: veniceapp
-copyright: Copyright © 2026 veniceapp contributors
+appId: com.venicode.desktop
+productName: venicode
+copyright: Copyright © 2026 venicode contributors
 
 directories:
   output: release

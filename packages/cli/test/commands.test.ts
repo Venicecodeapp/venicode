@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Charter, DEFAULT_CHARTER } from "@veniceapp/core";
-import type { Message } from "@veniceapp/venice";
+import { Charter, DEFAULT_CHARTER } from "@venicode/core";
+import type { Message } from "@venicode/venice";
 import { COMMANDS, isCommand, runCommand, type CommandContext } from "../src/commands.js";
 
 function context(over: Partial<CommandContext> = {}): CommandContext {
@@ -101,7 +101,7 @@ describe("/resume", () => {
   it("gives the command to reopen this session", () => {
     const daybook = { id: "20261203-abc", messages: [], info: { turns: 0 } } as never;
     const text = runCommand("/resume", context({ daybook })).text ?? "";
-    expect(text).toContain("veniceapp --resume 20261203-abc");
+    expect(text).toContain("venicode --resume 20261203-abc");
   });
 
   it("says so when nothing is being recorded", () => {

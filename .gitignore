@@ -2,7 +2,7 @@
 .env.*.local
 node_modules/
 dist/
-.veniceapp/
+.venicode/
 spike/out/
 *.log
 .DS_Store

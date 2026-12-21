@@ -1,11 +1,11 @@
-# @veniceapp/venice
+# @venicode/venice
 
 Venice AI transport: streaming chat completions, tool-call assembly, the model
 catalogue, and the four privacy tiers as something enforced rather than hoped
 for.
 
 ```ts
-import { VeniceClient } from "@veniceapp/venice";
+import { VeniceClient } from "@venicode/venice";
 
 const client = new VeniceClient({ apiKey, tier: "tee" });
 
@@ -30,4 +30,4 @@ across reads, tool-call arguments arriving in fragments, missing ids, a missing
 `sealed` transport is deliberately not implemented: it throws rather than
 pretending to encrypt.
 
-Extracted from [veniceapp](https://github.com/Venicecodeapp/veniceapp). Node 22+. MIT.
+Extracted from [venicode](https://github.com/Venicecodeapp/venicode). Node 22+. MIT.

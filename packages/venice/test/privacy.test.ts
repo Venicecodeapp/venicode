@@ -32,11 +32,11 @@ describe("privacy ladder", () => {
       .toThrow(PrivacyUnavailableError);
   });
 
-  it("refuses sealed even on an E2EE model while veniceapp cannot encrypt", () => {
+  it("refuses sealed even on an E2EE model while venicode cannot encrypt", () => {
     // The catalogue flag says the model could take an encrypted prompt; it
     // does not encrypt anything. Until the transport exists, sealed sends nothing.
     expect(() => assertTierSupported("sealed", model({ supportsE2EE: true })))
-      .toThrow(/not built into veniceapp yet/);
+      .toThrow(/not built into venicode yet/);
   });
 
   it("allows tee on a model with attestation", () => {

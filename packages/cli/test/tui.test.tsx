@@ -1,7 +1,7 @@
 import React from "react";
 import { describe, expect, it } from "vitest";
 import { render } from "ink-testing-library";
-import type { AgentEvent } from "@veniceapp/core";
+import type { AgentEvent } from "@venicode/core";
 import { App, Markdown } from "../src/tui/App.js";
 import { append, initialState, reduce, statusIcon, type TuiState } from "../src/tui/render.js";
 import { inline, segment } from "../src/tui/markdown.js";

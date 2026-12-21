@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentResult, CharterConfig } from "@veniceapp/core";
+import type { AgentEvent, AgentResult, CharterConfig } from "@venicode/core";
 
 /**
  * One task scenario.

@@ -34,7 +34,7 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm test
       - run: pnpm -r build
-      - run: pnpm --filter @veniceapp/harness harness
+      - run: pnpm --filter @venicode/harness harness
 
       - name: tag must match the version
         if: startsWith(github.ref, 'refs/tags/')

@@ -1,4 +1,4 @@
-import { replayText } from "@veniceapp/venice";
+import { replayText } from "@venicode/venice";
 import { assertIncludes, assert, type Scenario } from "../types.ts";
 
 /** Project instructions must reach the model, and be marked as outranking defaults. */

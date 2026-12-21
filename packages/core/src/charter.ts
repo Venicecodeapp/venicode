@@ -109,7 +109,7 @@ export interface DecideContext {
 }
 
 export interface CharterLoadOptions {
-  /** Home folder for the user's own charter (~/.veniceapp/charter.json). */
+  /** Home folder for the user's own charter (~/.venicode/charter.json). */
   home?: string;
 }
 
@@ -125,8 +125,8 @@ export class Charter {
   constructor(readonly config: CharterConfig = DEFAULT_CHARTER) {}
 
   /**
-   * Built-in rules, then the user's own ~/.veniceapp/charter.json (trusted,
-   * may allow), then the project's .veniceapp/charter.json (may only ask or
+   * Built-in rules, then the user's own ~/.venicode/charter.json (trusted,
+   * may allow), then the project's .venicode/charter.json (may only ask or
    * deny; a project still on the old .bauta/ folder is read from there).
    * Hard denials from all three add up; none can remove a built-in one.
    */

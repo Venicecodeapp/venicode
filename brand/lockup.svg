@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 72" role="img" aria-label="veniceapp">
-  <title>veniceapp — horizontal lockup</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 72" role="img" aria-label="venicode">
+  <title>venicode — horizontal lockup</title>
   <!-- NOTE: wordmark uses a live font stack for v0. Before any public use,
        outline the text with a licensed Venetian old-style serif (Bembo / EB Garamond). -->
   <g transform="translate(8 4) scale(1)">
@@ -11,5 +11,5 @@
   </g>
   <text x="84" y="48" fill="currentColor"
         font-family="'EB Garamond','Bembo','Hoefler Text',Garamond,'Times New Roman',serif"
-        font-size="40" letter-spacing="1.5">veniceapp</text>
+        font-size="40" letter-spacing="1.5">venicode</text>
 </svg>

@@ -9,7 +9,7 @@ import { tempProject } from "./helpers.js";
 const config: McpConfig = { servers: { docs: { command: "node", args: ["server.mjs"], env: { MODE: "ro" } } } };
 
 async function home(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "veniceapp-trust-"));
+  return mkdtemp(join(tmpdir(), "venicode-trust-"));
 }
 
 describe("project trust for MCP servers", () => {
@@ -41,9 +41,9 @@ describe("project trust for MCP servers", () => {
   it.skipIf(process.platform === "win32")("keeps the store private to the user", async () => {
     const h = await home();
     await trustProject(await tempProject(), config, { home: h });
-    const mode = (await stat(join(h, ".veniceapp", "trust.json"))).mode & 0o777;
+    const mode = (await stat(join(h, ".venicode", "trust.json"))).mode & 0o777;
     expect(mode).toBe(0o600);
-    expect(JSON.parse(await readFile(join(h, ".veniceapp", "trust.json"), "utf8")).version).toBe(1);
+    expect(JSON.parse(await readFile(join(h, ".venicode", "trust.json"), "utf8")).version).toBe(1);
   });
 
   it("fingerprints ignore key order but not content", () => {

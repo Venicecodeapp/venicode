@@ -1,4 +1,4 @@
-import type { Message, ToolCall, VeniceClient, Usage } from "@veniceapp/venice";
+import type { Message, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";

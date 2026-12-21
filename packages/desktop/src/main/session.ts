@@ -15,8 +15,8 @@ import {
   type AgentEvent,
   type ApprovalRequest,
   type McpConfig,
-} from "@veniceapp/core";
-import { VeniceClient, type PrivacyTier } from "@veniceapp/venice";
+} from "@venicode/core";
+import { VeniceClient, type PrivacyTier } from "@venicode/venice";
 import { createDemoClient } from "./demo.js";
 
 export type ApprovalDecision = "yes" | "no" | "always";
@@ -83,7 +83,7 @@ export class DesktopSession {
     this.charter = await Charter.load(options.cwd);
     if (this.charter.ignoredRules.length > 0) {
       this.send("app:notice", {
-        text: `.veniceapp/charter.json: ${this.charter.ignoredRules.length} allow rule(s) ignored — a project can only tighten the charter. Put rules you trust in ~/.veniceapp/charter.json.`,
+        text: `.venicode/charter.json: ${this.charter.ignoredRules.length} allow rule(s) ignored — a project can only tighten the charter. Put rules you trust in ~/.venicode/charter.json.`,
       });
     }
     this.daybook = options.resumeId

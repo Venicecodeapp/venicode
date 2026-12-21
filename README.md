@@ -1,4 +1,4 @@
-# veniceapp
+# venicode
 
 **Masked coding agent. Your code never leaves unmasked.**
 
@@ -47,7 +47,7 @@ unmask edit src/sum.ts  +1 -1
 ### The desktop app
 
 ```bash
-pnpm --filter @veniceapp/desktop start
+pnpm --filter @venicode/desktop start
 ```
 
 Same agent, same charter, same diffs — in a window. It stores the API key with the
@@ -58,7 +58,7 @@ Node integration; it cannot reach the filesystem except through the agent.
 To build an installable app:
 
 ```bash
-pnpm --filter @veniceapp/desktop package
+pnpm --filter @venicode/desktop package
 ```
 
 The macOS build is **unsigned** — signing needs an Apple developer identity, and a
@@ -67,7 +67,7 @@ build that pretends to be signed is worse than one that admits it is not.
 ### Install the CLI locally
 
 ```bash
-ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/veniceapp
+ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/venicode
 ```
 
 ## With a key
@@ -78,11 +78,11 @@ node packages/cli/dist/main.js "fix the failing test in src/auth.ts"
 ```
 
 ```
-veniceapp                     start an interactive session
-veniceapp "<task>"            run one task and exit
-veniceapp --resume            continue the most recent session
-veniceapp --resume <id> "…"   continue a specific session
-veniceapp --sessions          list sessions recorded in this directory
+venicode                     start an interactive session
+venicode "<task>"            run one task and exit
+venicode --resume            continue the most recent session
+venicode --resume <id> "…"   continue a specific session
+venicode --sessions          list sessions recorded in this directory
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
   --model <id>            default: first catalogue model that can call tools
@@ -103,20 +103,20 @@ interrupts the task; twice quits.
 The full-screen interface is used when stdout is a terminal. In a pipe or a CI job it
 falls back to plain streaming on its own, so logs stay readable.
 
-Sessions (*ridotti*) are written to `.veniceapp/ridotto/<id>/` as an append-only
+Sessions (*ridotti*) are written to `.venicode/ridotto/<id>/` as an append-only
 `daybook.jsonl` — every message, in order, never rewritten.
 
 ## How it is put together
 
 | Package | What it owns |
 |---|---|
-| `@veniceapp/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| `@veniceapp/core` | Agent loop, the six tools, charter, system prompt. Headless |
-| `veniceapp` | CLI: the interactive ink interface, slash commands, approvals, update check |
-| `@veniceapp/desktop` | Electron app: window, keychain storage, the same agent over IPC |
+| `@venicode/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
+| `@venicode/core` | Agent loop, the six tools, charter, system prompt. Headless |
+| `venicode` | CLI: the interactive ink interface, slash commands, approvals, update check |
+| `@venicode/desktop` | Electron app: window, keychain storage, the same agent over IPC |
 
-The split is enforced by a simple test: `@veniceapp/core` must be testable with no terminal,
-`@veniceapp/venice` with no agent.
+The split is enforced by a simple test: `@venicode/core` must be testable with no terminal,
+`@venicode/venice` with no agent.
 
 ## What the tiers promise today
 
@@ -124,7 +124,7 @@ The split is enforced by a simple test: `@veniceapp/core` must be testable with 
 | --- | --- |
 | `open` | Venice's ordinary service. |
 | `private` | Venice's no-retention models. The default. |
-| `tee` | Only models Venice's catalogue marks as running in a trusted execution environment. veniceapp checks the catalogue; it does not yet verify an attestation report itself. |
+| `tee` | Only models Venice's catalogue marks as running in a trusted execution environment. venicode checks the catalogue; it does not yet verify an attestation report itself. |
 | `sealed` | End-to-end encryption to the enclave. **Not built yet — always refused.** |
 
 A resumed session keeps the tier it was recorded at; resuming it at a weaker one is
@@ -151,9 +151,9 @@ refused, because resuming resends the whole conversation.
   credential removed from its environment. A command that names a secret file is
   refused outright — best effort, since a command can always build a path at run time,
   which is why anything beyond one plain read-only command asks first.
-- **A repository cannot vouch for itself.** A project's `.veniceapp/charter.json` can only
+- **A repository cannot vouch for itself.** A project's `.venicode/charter.json` can only
   tighten the rules; its `allow` rules are ignored and reported. Rules you trust go in
-  `~/.veniceapp/charter.json`. A project's MCP servers start only after you have seen their
+  `~/.venicode/charter.json`. A project's MCP servers start only after you have seen their
   command lines and said yes, and are asked about again if they change.
 - **Approvals are inspectable.** Every write and edit is shown as a real diff before it
   is applied. An approval you cannot inspect is not consent.
@@ -187,14 +187,14 @@ source. Do that after each change.
 
 ### Extending it with MCP
 
-Drop a `.veniceapp/mcp.json` in the project:
+Drop a `.venicode/mcp.json` in the project:
 
 ```json
 { "servers": { "sqlite": { "command": "uvx", "args": ["mcp-server-sqlite", "--db", "app.db"] } } }
 ```
 
-The first time veniceapp opens the project it shows each server's command line and asks
-before starting any of them; the answer is kept in `~/.veniceapp/trust.json` for exactly
+The first time venicode opens the project it shows each server's command line and asks
+before starting any of them; the answer is kept in `~/.venicode/trust.json` for exactly
 that configuration. With no terminal to ask at, they do not start. Its tools appear as
 `mcp__sqlite__<tool>`. A server that will not start is reported and skipped — it never
 takes the session down.

@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@veniceapp/core";
+import type { AgentEvent } from "@venicode/core";
 
 /**
  * The TUI's model, kept apart from the rendering.

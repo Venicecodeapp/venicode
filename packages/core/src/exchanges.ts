@@ -1,4 +1,4 @@
-import type { Message } from "@veniceapp/venice";
+import type { Message } from "@venicode/venice";
 
 /** What the model is told about a call that never ran. */
 export const INTERRUPTED =

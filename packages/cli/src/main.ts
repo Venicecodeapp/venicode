@@ -9,7 +9,7 @@ import {
   parseTier,
   tierRank,
   VeniceHttpError,
-} from "@veniceapp/venice";
+} from "@venicode/venice";
 import {
   Agent,
   Charter,
@@ -28,7 +28,7 @@ import {
   trustProject,
   type AgentResult,
   type McpConfig,
-} from "@veniceapp/core";
+} from "@venicode/core";
 import { createInterface } from "node:readline/promises";
 import { loadApiKey } from "./env.js";
 import { makeApprover } from "./approve.js";
@@ -41,14 +41,14 @@ import { parseCli } from "./args.js";
 export const VERSION = "0.1.0";
 
 const USAGE = `
-${bold("veniceapp")} — masked coding agent
+${bold("venicode")} — masked coding agent
 
-  veniceapp                       start an interactive session
-  veniceapp "<task>"              run one task and exit
-  veniceapp --resume              continue the most recent session
-  veniceapp --resume <id> "<task>"  continue a specific session
-  veniceapp --sessions            list sessions in this directory
-  veniceapp --demo                run the agent on a throwaway project, no API key needed
+  venicode                       start an interactive session
+  venicode "<task>"              run one task and exit
+  venicode --resume              continue the most recent session
+  venicode --resume <id> "<task>"  continue a specific session
+  venicode --sessions            list sessions in this directory
+  venicode --demo                run the agent on a throwaway project, no API key needed
 
 Options
   --model <id>       model to use (default: picked from the catalogue)
@@ -59,7 +59,7 @@ Options
   --unbound          use the uncensored model
   --interactive, -i  keep the session open after the task instead of exiting
   --plain            stream to stdout instead of the full-screen interface
-  --no-update-check  skip the version check (also: VENICEAPP_NO_UPDATE_CHECK=1, CI)
+  --no-update-check  skip the version check (also: VENICODE_NO_UPDATE_CHECK=1, CI)
   --version
   --help
 
@@ -79,7 +79,7 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  // Before anything reads ~/.veniceapp: bring over ~/.bauta from before the
+  // Before anything reads ~/.venicode: bring over ~/.bauta from before the
   // rename, once.
   await migrateUserDir();
 
@@ -108,7 +108,7 @@ export async function main(argv: string[]): Promise<number> {
       `${red("No Venice API key.")}\n` +
         `Set VENICE_API_KEY, or put it in .env.local next to the project.\n` +
         `Get one at https://venice.ai/settings/api\n\n` +
-        `${dim("To see the agent work without a key: veniceapp --demo")}\n`,
+        `${dim("To see the agent work without a key: venicode --demo")}\n`,
     );
     return 1;
   }
@@ -132,7 +132,7 @@ export async function main(argv: string[]): Promise<number> {
   if (resumeId) {
     reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
     if (!reopened) {
-      process.stderr.write(`${red("No session to resume here.")} ${dim("Try veniceapp --sessions")}
+      process.stderr.write(`${red("No session to resume here.")} ${dim("Try venicode --sessions")}
 `);
       return 1;
     }
@@ -156,7 +156,7 @@ export async function main(argv: string[]): Promise<number> {
   if (demo) {
     chosenModel = "demo-model";
     process.stdout.write(
-      `${bold("veniceapp demo")} ${dim("— recorded model, real tools, real files")}\n` +
+      `${bold("venicode demo")} ${dim("— recorded model, real tools, real files")}\n` +
         `${dim(`project: ${cwd}`)}\n\n`,
     );
   }
@@ -188,7 +188,7 @@ export async function main(argv: string[]): Promise<number> {
     if (err instanceof PrivacyUnavailableError) {
       process.stderr.write(
         `${red("Refusing to run.")} ${err.message}\n` +
-          `${dim("veniceapp does not quietly fall back to a weaker tier. Pick another model or lower --privacy deliberately.")}\n`,
+          `${dim("venicode does not quietly fall back to a weaker tier. Pick another model or lower --privacy deliberately.")}\n`,
       );
       return 1;
     }
@@ -219,7 +219,7 @@ export async function main(argv: string[]): Promise<number> {
     daybook = await Daybook.create(cwd, { cwd, model, tier, task });
   }
 
-  // MCP servers from .veniceapp/mcp.json. One that will not start is reported and
+  // MCP servers from .venicode/mcp.json. One that will not start is reported and
   // skipped; the session continues with the tools that did come up.
   const mcp = await McpHub.connect(await trustedMcpConfig(cwd), { cwd });
   for (const failure of mcp.errors) {
@@ -232,8 +232,8 @@ export async function main(argv: string[]): Promise<number> {
   const charter = await Charter.load(cwd);
   if (charter.ignoredRules.length > 0) {
     process.stderr.write(
-      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .veniceapp/charter.json.`)} ` +
-        `${dim("A project can only tighten the charter; put rules you trust in ~/.veniceapp/charter.json.")}\n`,
+      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .venicode/charter.json.`)} ` +
+        `${dim("A project can only tighten the charter; put rules you trust in ~/.venicode/charter.json.")}\n`,
     );
   }
   const registry = new ToolRegistry([...DEFAULT_TOOLS, ...mcp.tools()]);
@@ -447,7 +447,7 @@ class DemoSkip extends Error {}
  * Is this file the process entrypoint?
  *
  * Compared through realpath: when the binary is reached via a symlink on PATH,
- * argv[1] is the link ("…/bin/veniceapp") while import.meta.url is the real file
+ * argv[1] is the link ("…/bin/venicode") while import.meta.url is the real file
  * ("…/dist/main.js"), so a naive name comparison silently runs nothing at all.
  */
 function isEntrypoint(): boolean {
@@ -460,11 +460,11 @@ function isEntrypoint(): boolean {
   }
 }
 
-if (isEntrypoint() || process.env.VENICEAPP_FORCE_MAIN) {
+if (isEntrypoint() || process.env.VENICODE_FORCE_MAIN) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {
-      process.stderr.write(`${red("veniceapp failed:")} ${(err as Error).message}\n`);
+      process.stderr.write(`${red("venicode failed:")} ${(err as Error).message}\n`);
       process.exit(1);
     });
 }
@@ -472,7 +472,7 @@ if (isEntrypoint() || process.env.VENICEAPP_FORCE_MAIN) {
 /**
  * The project's MCP servers, if the user has agreed to run them.
  *
- * `.veniceapp/mcp.json` comes with the repository, so its commands are somebody
+ * `.venicode/mcp.json` comes with the repository, so its commands are somebody
  * else's code. They start only after the user has seen them and said yes, and
  * that yes is remembered for exactly this configuration. With nobody at a
  * terminal to ask, they do not start; --yes does not cover this, because it
@@ -486,7 +486,7 @@ export async function trustedMcpConfig(cwd: string): Promise<McpConfig> {
   process.stdout.write(`${yellow("This project wants to start MCP servers:")}\n${lines}\n`);
 
   if (!(process.stdin.isTTY && process.stdout.isTTY)) {
-    process.stdout.write(`${dim("Not started: no terminal to ask at. Run veniceapp here interactively once to review them.")}\n\n`);
+    process.stdout.write(`${dim("Not started: no terminal to ask at. Run venicode here interactively once to review them.")}\n\n`);
     return { servers: {} };
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });

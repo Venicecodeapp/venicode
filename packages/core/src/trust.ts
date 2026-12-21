@@ -9,7 +9,7 @@ import { userDir } from "./appdir.js";
 /**
  * Which projects the user has agreed to run MCP servers for.
  *
- * `.veniceapp/mcp.json` is a list of commands, and it arrives with whatever
+ * `.venicode/mcp.json` is a list of commands, and it arrives with whatever
  * repository was just cloned. Starting them unasked is running a stranger's
  * code the moment the folder is opened. So the user approves a project's
  * servers once, and the approval is tied to exactly that configuration:
@@ -22,7 +22,7 @@ interface TrustFile {
 }
 
 export interface TrustOptions {
-  /** Defaults to the user's home folder; the store is ~/.veniceapp/trust.json. */
+  /** Defaults to the user's home folder; the store is ~/.venicode/trust.json. */
   home?: string;
 }
 

@@ -1,4 +1,4 @@
-import { replayText, replayToolCalls } from "@veniceapp/venice";
+import { replayText, replayToolCalls } from "@venicode/venice";
 import { assert, type Scenario } from "../types.ts";
 
 /** Blind edits destroy work. The rule has to hold even when approval says yes. */

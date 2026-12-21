@@ -31,7 +31,7 @@ function sanitise(name: string): string {
 }
 
 /**
- * Reads `.veniceapp/mcp.json` (or a project's old `.bauta/mcp.json`). A
+ * Reads `.venicode/mcp.json` (or a project's old `.bauta/mcp.json`). A
  * missing or broken file means no MCP servers.
  */
 export async function loadMcpConfig(cwd: string): Promise<McpConfig> {

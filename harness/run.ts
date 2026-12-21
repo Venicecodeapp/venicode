@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS, type AgentEvent } from "@veniceapp/core";
-import { createReplayClient } from "@veniceapp/venice";
+import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS, type AgentEvent } from "@venicode/core";
+import { createReplayClient } from "@venicode/venice";
 import type { Scenario, ScenarioContext } from "./types.ts";
 import { scenarios } from "./scenarios/index.ts";
 
@@ -14,7 +14,7 @@ import { scenarios } from "./scenarios/index.ts";
  * network — the model is a recording.
  */
 async function runScenario(scenario: Scenario): Promise<void> {
-  const cwd = await mkdtemp(join(tmpdir(), `veniceapp-harness-${scenario.name}-`));
+  const cwd = await mkdtemp(join(tmpdir(), `venicode-harness-${scenario.name}-`));
   for (const [path, body] of Object.entries(scenario.files)) {
     const full = join(cwd, path);
     await mkdir(dirname(full), { recursive: true });

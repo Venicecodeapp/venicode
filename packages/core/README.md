@@ -1,14 +1,14 @@
-# @veniceapp/core
+# @venicode/core
 
-The veniceapp agent, headless: the tool loop, six tools, the permission layer, diff
+The venicode agent, headless: the tool loop, six tools, the permission layer, diff
 previews, append-only session records and context compaction. No terminal, no
 UI, no opinions about how you talk to the user.
 
 ```ts
-import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS } from "@veniceapp/core";
+import { Agent, Charter, ToolRegistry, DEFAULT_TOOLS } from "@venicode/core";
 
 const agent = new Agent({
-  client,                       // @veniceapp/venice, or anything with the same chat()
+  client,                       // @venicode/venice, or anything with the same chat()
   model,
   cwd: process.cwd(),
   charter: await Charter.load(process.cwd()),
@@ -32,4 +32,4 @@ Rules it enforces for you:
   summary but keeps the task verbatim, never orphans a tool exchange, and trims
   a single tool result too large to keep.
 
-Extracted from [veniceapp](https://github.com/Venicecodeapp/veniceapp). Node 22+. MIT.
+Extracted from [venicode](https://github.com/Venicecodeapp/venicode). Node 22+. MIT.

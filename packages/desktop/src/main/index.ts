@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { Daybook, migrateUserDir } from "@veniceapp/core";
-import { VeniceClient, isTier, type PrivacyTier } from "@veniceapp/venice";
+import { Daybook, migrateUserDir } from "@venicode/core";
+import { VeniceClient, isTier, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
@@ -16,11 +16,11 @@ async function createWindow(): Promise<void> {
     height: 760,
     minWidth: 720,
     minHeight: 520,
-    title: "veniceapp",
+    title: "venicode",
     backgroundColor: "#14110F",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // Windows and Linux would otherwise show Electron's File/Edit/View menu,
-    // which has nothing of veniceapp's in it. Alt still brings it up.
+    // which has nothing of venicode's in it. Alt still brings it up.
     autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),

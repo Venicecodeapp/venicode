@@ -3,15 +3,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** The product's name, wherever a person reads it. */
-export const APP_NAME = "veniceapp";
+export const APP_NAME = "venicode";
 
 /** The folder the app keeps its state in — in the home folder and in each project. */
-export const APP_DIR = ".veniceapp";
+export const APP_DIR = ".venicode";
 
 /** Where that state lived while the project was called bauta. */
 export const LEGACY_APP_DIR = ".bauta";
 
-/** ~/.veniceapp: the user's own charter, MCP approvals, update cache. */
+/** ~/.venicode: the user's own charter, MCP approvals, update cache. */
 export function userDir(home: string = homedir()): string {
   return join(home, APP_DIR);
 }
@@ -26,7 +26,7 @@ async function exists(path: string): Promise<boolean> {
 }
 
 /**
- * Moves ~/.bauta to ~/.veniceapp the first time the renamed app runs, so the
+ * Moves ~/.bauta to ~/.venicode the first time the renamed app runs, so the
  * user's own charter, their MCP approvals and the update cache carry over.
  * Does nothing when there is nothing to move or the new folder already
  * exists. Never throws: a move that fails only means starting fresh.
@@ -44,7 +44,7 @@ export async function migrateUserDir(home: string = homedir()): Promise<boolean>
 }
 
 /**
- * The path of a file in the project's own folder (`.veniceapp/<name>`). When
+ * The path of a file in the project's own folder (`.venicode/<name>`). When
  * only the old `.bauta/<name>` exists, that one is used: a project's deny
  * rules and its MCP list must not quietly vanish because the app was renamed.
  * The project folder may be under version control, so it is read in place,
@@ -59,7 +59,7 @@ export async function projectFile(cwd: string, name: string): Promise<string> {
 
 /**
  * Sessions are the app's own record, not project files, so an old
- * `.bauta/ridotto` is moved to `.veniceapp/ridotto` once. The old `.bauta`
+ * `.bauta/ridotto` is moved to `.venicode/ridotto` once. The old `.bauta`
  * folder is removed only if that leaves it empty.
  */
 export async function migrateProjectSessions(cwd: string): Promise<void> {

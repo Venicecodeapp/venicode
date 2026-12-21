@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApprovalRequest } from "@veniceapp/core";
+import type { ApprovalRequest } from "@venicode/core";
 import { makeApprover } from "../src/approve.js";
 
 const request: ApprovalRequest = {

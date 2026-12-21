@@ -22,10 +22,10 @@ async function connect(servers: Record<string, { command: string; args?: string[
 }
 
 async function projectWith(config: unknown): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), "veniceapp-mcp-"));
-  await mkdir(join(cwd, ".veniceapp"), { recursive: true });
+  const cwd = await mkdtemp(join(tmpdir(), "venicode-mcp-"));
+  await mkdir(join(cwd, ".venicode"), { recursive: true });
   await writeFile(
-    join(cwd, ".veniceapp", "mcp.json"),
+    join(cwd, ".venicode", "mcp.json"),
     typeof config === "string" ? config : JSON.stringify(config),
     "utf8",
   );
@@ -33,7 +33,7 @@ async function projectWith(config: unknown): Promise<string> {
 }
 
 describe("loadMcpConfig", () => {
-  it("reads servers from .veniceapp/mcp.json", async () => {
+  it("reads servers from .venicode/mcp.json", async () => {
     const cwd = await projectWith({ servers: { fs: { command: "npx", args: ["-y", "server"] } } });
     expect(await loadMcpConfig(cwd)).toEqual({
       servers: { fs: { command: "npx", args: ["-y", "server"] } },
@@ -41,7 +41,7 @@ describe("loadMcpConfig", () => {
   });
 
   it("returns nothing when there is no config", async () => {
-    const cwd = await mkdtemp(join(tmpdir(), "veniceapp-mcp-"));
+    const cwd = await mkdtemp(join(tmpdir(), "venicode-mcp-"));
     expect(await loadMcpConfig(cwd)).toEqual({ servers: {} });
   });
 

@@ -18,10 +18,10 @@
     "isolatedModules": true,
     "baseUrl": ".",
     "paths": {
-      "@veniceapp/venice": [
+      "@venicode/venice": [
         "packages/venice/src/index.ts"
       ],
-      "@veniceapp/core": [
+      "@venicode/core": [
         "packages/core/src/index.ts"
       ]
     }

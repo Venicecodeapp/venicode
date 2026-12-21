@@ -1,5 +1,5 @@
 {
-  "name": "@veniceapp/harness",
+  "name": "@venicode/harness",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -8,7 +8,7 @@
     "harness": "node --experimental-strip-types run.ts"
   },
   "dependencies": {
-    "@veniceapp/core": "^0.1.0",
-    "@veniceapp/venice": "^0.1.0"
+    "@venicode/core": "^0.1.0",
+    "@venicode/venice": "^0.1.0"
   }
 }

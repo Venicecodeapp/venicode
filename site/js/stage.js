@@ -1,4 +1,4 @@
-// veniceapp — the stage.
+// venicode — the stage.
 // One mask (a bauta), built in Blender (site/3d/build_mask.py) and gilded at
 // load time (decor.js), in front of the lagoon at night (venice.js).
 // Each section of the page names a state; scroll position picks a point

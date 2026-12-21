@@ -1,4 +1,4 @@
-// veniceapp — the page: reveal on scroll, the pinned tier list, download buttons.
+// venicode — the page: reveal on scroll, the pinned tier list, download buttons.
 // Works without WebGL; the stage is decoration on top of this.
 const root = document.documentElement;
 root.classList.add('js');

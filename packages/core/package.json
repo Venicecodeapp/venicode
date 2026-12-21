@@ -1,7 +1,7 @@
 {
-  "name": "@veniceapp/core",
+  "name": "@venicode/core",
   "version": "0.1.0",
-  "description": "veniceapp agent core \u2014 tool loop, tools, charter. Headless.",
+  "description": "venicode agent core \u2014 tool loop, tools, charter. Headless.",
   "type": "module",
   "license": "MIT",
   "main": "./dist/index.js",
@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@veniceapp/venice": "^0.1.0",
+    "@venicode/venice": "^0.1.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "diff": "^7.0.0",
     "picomatch": "^4.0.2",
@@ -37,12 +37,12 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Venicecodeapp/veniceapp.git"
+    "url": "git+https://github.com/Venicecodeapp/venicode.git"
   },
   "bugs": {
-    "url": "https://github.com/Venicecodeapp/veniceapp/issues"
+    "url": "https://github.com/Venicecodeapp/venicode/issues"
   },
-  "homepage": "https://github.com/Venicecodeapp/veniceapp#readme",
+  "homepage": "https://github.com/Venicecodeapp/venicode#readme",
   "publishConfig": {
     "access": "public"
   },

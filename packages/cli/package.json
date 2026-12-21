@@ -1,11 +1,11 @@
 {
-  "name": "veniceapp",
+  "name": "venicode",
   "version": "0.1.0",
   "description": "Masked coding agent. Your code never leaves unmasked.",
   "type": "module",
   "license": "MIT",
   "bin": {
-    "veniceapp": "./dist/main.js"
+    "venicode": "./dist/main.js"
   },
   "main": "./dist/main.js",
   "files": [
@@ -25,19 +25,19 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "@veniceapp/core": "^0.1.0",
-    "@veniceapp/venice": "^0.1.0",
+    "@venicode/core": "^0.1.0",
+    "@venicode/venice": "^0.1.0",
     "@types/react": "^19.3.3",
     "ink-testing-library": "^4.0.0"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Venicecodeapp/veniceapp.git"
+    "url": "git+https://github.com/Venicecodeapp/venicode.git"
   },
   "bugs": {
-    "url": "https://github.com/Venicecodeapp/veniceapp/issues"
+    "url": "https://github.com/Venicecodeapp/venicode/issues"
   },
-  "homepage": "https://github.com/Venicecodeapp/veniceapp",
+  "homepage": "https://github.com/Venicecodeapp/venicode",
   "keywords": [
     "ai",
     "agent",
