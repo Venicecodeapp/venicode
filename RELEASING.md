@@ -22,7 +22,9 @@ registry before the one that names it:
       which is `site/latest.json`; until the site is deployed the request
       simply fails and nothing is shown. Never point `MANIFEST_URL` at a
       domain we do not hold.
-- [ ] A security mailbox on the domain, then its address in `SECURITY.md`.
+- [x] Security mailbox: `security@venicode.com`, named in `SECURITY.md` and in
+      `site/.well-known/security.txt`. Renew that file's `Expires` date before
+      it lapses (it is set a year ahead).
 
 ## Publishing is public, even from a private repository
 

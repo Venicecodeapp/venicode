@@ -5,7 +5,8 @@ product failing. Please report problems rather than filing them publicly.
 
 ## Reporting
 
-Open a private advisory on the repository (GitHub → Security → Report a vulnerability).
+Write to `security@venicode.com`, or open a private advisory on the repository
+(GitHub → Security → Report a vulnerability).
 Please include what you did, what happened, and what you expected. We aim to
 acknowledge within 72 hours.
 
