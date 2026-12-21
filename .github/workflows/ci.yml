@@ -9,10 +9,13 @@ jobs:
   check:
     # Windows is in the matrix because nobody on the team runs it day to day:
     # shell choice, backslash paths and process-tree kills only break there.
+    # macOS runs in macos.yml (weekly, on tags and on demand): hosted macOS
+    # runners are often unavailable, and a job that never starts should not
+    # put a red mark on every commit.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

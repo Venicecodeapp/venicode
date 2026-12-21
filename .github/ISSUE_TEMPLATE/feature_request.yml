@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest something venicode should do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: How you imagine it working. Rough is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy impact
+      description: Would this send anything new off your machine, or change what a privacy tier promises? "None" is a fine answer.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered

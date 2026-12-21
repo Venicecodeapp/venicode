@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in venicode does not work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. **If this is a security problem** (a privacy
+        downgrade, a secret reaching the model, an approval that can be bypassed),
+        do not file it here: use *Security → Report a vulnerability* instead.
+
+        Please never paste your Venice API key, or code you are not allowed to share.
+  - type: input
+    id: version
+    attributes:
+      label: venicode version
+      description: Output of `venicode --version`, or the version in the desktop app's title bar.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Terminal (CLI)
+        - Desktop app
+        - Both
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and privacy tier
+      description: The `--model` and `--privacy` you used, if any.
+      placeholder: "z-ai-glm-5-3, private"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, and what venicode did. Paste error output as text, not as a screenshot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smaller the better. If it happens with `--demo`, say so; that rules out the model.
+      placeholder: |
+        1. venicode --demo
+        2. ...

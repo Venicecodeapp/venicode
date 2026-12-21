@@ -1,0 +1,41 @@
+name: macos
+
+# Same checks as ci.yml, on macOS. Not on every push: see the note in ci.yml.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm -r typecheck
+
+      # No network and no API key: the model is a recording in every layer.
+      - run: pnpm test
+
+      - run: pnpm -r build
+
+      # The assembled agent, driven through whole tasks. Reports n/n.
+      - run: pnpm --filter @venicode/harness harness
+
+      # The two worst bugs so far were invisible to the tests, which import
+      # source, and only showed up when the built binary actually ran.
+      - name: run the built binary
+        run: node packages/cli/dist/main.js --demo

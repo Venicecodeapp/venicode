@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/Venicecodeapp/venicode/security/advisories/new
+    about: Privacy downgrades, secrets reaching the model, approvals that can be bypassed. Please do not file these publicly.
+  - name: Questions about Venice itself
+    url: https://venice.ai
+    about: API keys, pricing, accounts and models are Venice's. venicode is an independent project.
