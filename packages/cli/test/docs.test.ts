@@ -41,7 +41,8 @@ describe("site/docs", () => {
 
   it("names every slash command", () => {
     const page = pages.get("terminal")!;
-    for (const [usage] of COMMANDS) expect(page, usage).toContain(`<code>${usage}</code>`);
+    const escaped = (text: string): string => text.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    for (const [usage] of COMMANDS) expect(page, usage).toContain(`<code>${escaped(usage)}</code>`);
   });
 
   it("has no link that goes nowhere", async () => {

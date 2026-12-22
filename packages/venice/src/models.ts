@@ -33,8 +33,8 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
       supportsFunctionCalling: caps.supportsFunctionCalling !== false,
       traits: Array.isArray(spec.traits) ? spec.traits.filter((t: unknown) => typeof t === "string") : [],
       optimizedForCode: caps.optimizedForCode === true,
-      supportsVision: caps.supportsVision === true,
-      maxImages: num(caps.maxImages),
+      // One, unless the catalogue says it takes more.
+      maxImages: caps.supportsVision === true ? (num(caps.maxImages) ?? 1) : 0,
       price: asPrice(spec.pricing),
       offline: spec.offline === true,
       retiring: spec.deprecation != null,
@@ -103,8 +103,14 @@ export function pickUncensored(models: Map<string, ModelInfo>): ModelInfo | null
  * not one that venicode would then refuse to talk to. Among those that do,
  * Venice's own pick for code comes first, then models tuned for code.
  */
-export function pickCodingModel(models: Map<string, ModelInfo>, tier: PrivacyTier): ModelInfo | null {
-  const usable = [...models.values()].filter((m) => m.supportsFunctionCalling && !m.offline && meetsTier(tier, m));
+export function pickCodingModel(
+  models: Map<string, ModelInfo>,
+  tier: PrivacyTier,
+  needs: { images?: number } = {},
+): ModelInfo | null {
+  const usable = [...models.values()].filter(
+    (m) => m.supportsFunctionCalling && !m.offline && meetsTier(tier, m) && (m.maxImages ?? 0) >= (needs.images ?? 0),
+  );
   const lasting = usable.filter((m) => !m.retiring);
   const from = lasting.length > 0 ? lasting : usable;
   return (

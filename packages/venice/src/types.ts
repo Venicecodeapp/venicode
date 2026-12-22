@@ -64,9 +64,8 @@ export interface ModelInfo {
   traits: string[];
   /** Venice marks the model as tuned for code. */
   optimizedForCode?: boolean;
-  supportsVision?: boolean;
-  /** Pictures allowed in one request, when the catalogue says. */
-  maxImages?: number | null;
+  /** Pictures allowed in one request; 0 for a model that cannot see. */
+  maxImages?: number;
   price?: ModelPrice | null;
   /** Listed, but not answering right now. */
   offline?: boolean;

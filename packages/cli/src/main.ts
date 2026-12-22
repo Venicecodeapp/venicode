@@ -10,6 +10,8 @@ import {
   pickCodingModel,
   weakensTier,
   VeniceHttpError,
+  type ImagePart,
+  type ModelInfo,
 } from "@venicode/venice";
 import {
   Agent,
@@ -21,6 +23,9 @@ import {
   ToolRegistry,
   createDemoProject,
   demoScript,
+  describeUndo,
+  imageProblem,
+  loadImage,
   loadMcpConfig,
   migrateUserDir,
   describeServers,
@@ -50,6 +55,7 @@ ${bold("venicode")} — masked coding agent
   venicode --resume              continue the most recent session
   venicode --resume <id> "<task>"  continue a specific session
   venicode --sessions            list sessions in this directory
+  venicode --undo                undo the last task's changes to files
   venicode --demo                run the agent on a throwaway project, no API key needed
 
 Options
@@ -57,6 +63,8 @@ Options
   --privacy <tier>   open | private | tee | sealed   (default: private)
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
+  --plan             plan first: look around, change nothing, answer with a plan
+  --image <path>     send a picture with the task (repeat for more)
   --yes              approve every tool call (hard denials still apply)
   --unbound          use the uncensored model
   --interactive, -i  keep the session open after the task instead of exiting
@@ -65,7 +73,7 @@ Options
   --version
   --help
 
-In an interactive session: /help /charter /ledger /cost /model /privacy /resume /clear /exit
+In an interactive session: /help /plan /go /undo /image /charter /ledger /cost /model /privacy /resume /clear /exit
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
 `;
 
@@ -97,6 +105,16 @@ export async function main(argv: string[]): Promise<number> {
   const cwd = demo ? await createDemoProject() : values.cwd ?? process.cwd();
 
   if (values.sessions) return listSessions(cwd);
+  if (demo && (values.plan || values.image)) {
+    process.stderr.write(`${red("Not in the demo.")} ${dim("Its model is a recording: it cannot plan or look at pictures.")}\n`);
+    return 1;
+  }
+
+  if (values.undo) {
+    const session = resumeId && resumeId !== "latest" ? await Daybook.open(cwd, resumeId).catch(() => null) : await Daybook.latest(cwd);
+    process.stdout.write(`${session ? describeUndo(await session.undo()) : "No session here, so nothing to undo."}\n`);
+    return 0;
+  }
 
   const task = demo ? positionals.join(" ").trim() || DEMO_TASK : positionals.join(" ").trim();
   // No task and no terminal to ask at: there is nothing to do but explain.
@@ -104,6 +122,14 @@ export async function main(argv: string[]): Promise<number> {
     process.stdout.write(USAGE);
     return 1;
   }
+  let images: ImagePart[] = [];
+  try {
+    images = await Promise.all((values.image ?? []).map((path) => loadImage(path, cwd)));
+  } catch (err) {
+    process.stderr.write(`${red((err as Error).message)}\n`);
+    return 1;
+  }
+
   const apiKey = demo ? "demo" : await loadApiKey(cwd);
   if (!apiKey) {
     process.stderr.write(
@@ -155,6 +181,7 @@ export async function main(argv: string[]): Promise<number> {
 
   let chosenModel = values.model ?? reopened?.info.model ?? null;
   let contextLimit: number | undefined;
+  let maxImages: number | undefined;
   if (demo) {
     chosenModel = "demo-model";
     process.stdout.write(
@@ -174,14 +201,21 @@ export async function main(argv: string[]): Promise<number> {
       chosenModel = uncensored.id;
     }
     if (!chosenModel) {
-      const candidate = pickCodingModel(models, tier);
+      const candidate = pickCodingModel(models, tier, { images: images.length });
       if (!candidate) {
-        process.stderr.write(`${red(`No model in the catalogue meets "${tier}" and can call tools.`)}\n`);
+        const needs = images.length > 0 ? "can call tools and can look at your pictures" : "can call tools";
+        process.stderr.write(`${red(`No model in the catalogue meets "${tier}", ${needs}.`)}\n`);
         return 1;
       }
       chosenModel = candidate.id;
     }
+    const problem = imageProblem(models.get(chosenModel), images.length);
+    if (problem) {
+      process.stderr.write(`${red(problem)} ${dim(seeingModel(models, tier, images.length, "--model"))}\n`);
+      return 1;
+    }
     contextLimit = models.get(chosenModel)?.contextLength ?? undefined;
+    maxImages = models.get(chosenModel)?.maxImages;
     // Fail closed before any prompt text is sent anywhere.
     await client.verifyTier(chosenModel);
   } catch (err) {
@@ -274,6 +308,7 @@ export async function main(argv: string[]): Promise<number> {
         contextLimit: contextLimit ?? null,
         ridotto: daybook.id,
         costUsd: daybook.info.costUsd ?? null,
+        plan: values.plan,
         interactive,
         onInterrupt,
       })
@@ -281,6 +316,7 @@ export async function main(argv: string[]): Promise<number> {
   tuiRef = tui;
 
   let turns = 0;
+  let plan = values.plan;
   let agent = makeAgent();
 
   function makeAgent(): Agent {
@@ -293,6 +329,7 @@ export async function main(argv: string[]): Promise<number> {
       daybook,
       maxTurns: values["max-turns"] ? Number(values["max-turns"]) : undefined,
       ...(contextLimit !== undefined ? { contextLimit } : {}),
+      ...(maxImages !== undefined ? { maxImages } : {}),
       approve: values.yes
         ? async () => true
         : tui
@@ -314,7 +351,9 @@ export async function main(argv: string[]): Promise<number> {
     tui?.setInterrupting(false);
     tui?.setBusy(true);
     try {
-      return await agent.run(what, { signal: controller.signal });
+      const attached = images;
+      images = [];
+      return await agent.run(what, { signal: controller.signal, plan, images: attached });
     } catch (err) {
       // One failed task must not end the session: say what happened and give
       // the prompt back.
@@ -329,13 +368,22 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
 
-  if (!tui) process.stdout.write(`${statusLine(tier, model, 0)}\n\n`);
+  /** What the user said, as it appears on screen. */
+  const spoken = (text: string): string => [text, ...images.map((image) => `[${image.name}]`)].join(" ");
+  const afterPlan = (result: AgentResult): void => {
+    if (plan && result.reason === "stop") tui!.say({ kind: "note", text: "/go carries this out. Or say what to change." });
+  };
+
+  if (!tui) process.stdout.write(`${statusLine(tier, model, 0)}${plan ? dim(" · plan mode") : ""}\n\n`);
 
   let last: AgentResult | null = null;
 
   if (task || resumeId) {
     last = await runTask(task || "Continue where we left off.");
-    if (interactive) tui!.nextTask();
+    if (interactive) {
+      afterPlan(last);
+      tui!.nextTask();
+    }
   }
 
   if (interactive) {
@@ -346,6 +394,12 @@ export async function main(argv: string[]): Promise<number> {
       if (line === null) break;
 
       if (isCommand(line)) {
+        if (demo && /^\s*\/(?:plan\b|go\b|image\b|(?:model|privacy)\s+\S)/.test(line)) {
+          // One recorded model and no catalogue. Checking a change would mean a
+          // real request to Venice, which the demo must never make.
+          tui!.say({ kind: "note", text: "Not in the demo: its model is a recording." });
+          continue;
+        }
         const result = runCommand(line, {
           charter,
           daybook,
@@ -359,6 +413,8 @@ export async function main(argv: string[]): Promise<number> {
           tier,
           version: VERSION,
           cwd,
+          plan,
+          attached: images.map((image) => image.name),
         });
 
         if (result.unknown) {
@@ -368,13 +424,37 @@ export async function main(argv: string[]): Promise<number> {
         if (result.text) tui!.say({ kind: "note", text: result.text });
         if (result.exit) break;
 
-        if ((result.setModel || result.setTier) && demo) {
-          // The demo has a recorded model and no catalogue. Verifying a change
-          // would mean a real request to Venice, which the demo must never make.
-          tui!.say({
-            kind: "note",
-            text: "Not in the demo: there is one recorded model and no catalogue to check against.",
-          });
+        if (result.undo) {
+          tui!.say({ kind: "note", text: describeUndo(await agent.undo()) });
+          continue;
+        }
+
+        if (result.attach) {
+          try {
+            const image = await loadImage(result.attach, cwd);
+            const models = await client.models();
+            const problem = imageProblem(models.get(model), images.length + 1);
+            if (problem) throw new Error(`${problem} ${seeingModel(models, tier, images.length + 1, "/model")}`);
+            images.push(image);
+            tui!.say({ kind: "note", text: `${image.name} goes with your next message.` });
+          } catch (err) {
+            tui!.say({ kind: "warning", text: (err as Error).message });
+          }
+          continue;
+        }
+        if (result.detach) images = [];
+
+        if (result.setPlan !== undefined) {
+          plan = result.setPlan;
+          tui!.setPlan(plan);
+        }
+
+        if (result.go) {
+          plan = false;
+          tui!.setPlan(false);
+          tui!.say({ kind: "user", text: spoken("Go ahead with the plan.") });
+          last = await runTask("Go ahead with the plan.");
+          tui!.nextTask();
           continue;
         }
 
@@ -388,7 +468,13 @@ export async function main(argv: string[]): Promise<number> {
             continue;
           }
           model = result.setModel;
-          contextLimit = (await client.models()).get(model)?.contextLength ?? undefined;
+          const info = (await client.models()).get(model);
+          contextLimit = info?.contextLength ?? undefined;
+          maxImages = info?.maxImages;
+          if (imageProblem(info, images.length)) {
+            images = [];
+            tui!.say({ kind: "warning", text: `${model} cannot take the attached pictures, so they are dropped.` });
+          }
           tui!.setModel(model);
           tui!.setUsage(agent.wireTokens, contextLimit ?? null);
           agent = makeAgent();
@@ -414,13 +500,14 @@ export async function main(argv: string[]): Promise<number> {
           daybook = await Daybook.create(cwd, { cwd, model, tier, task: "(cleared)" });
           agent = makeAgent();
           tui!.setUsage(0, contextLimit ?? null);
-          tui!.resetCost();
+          tui!.setSession(daybook.id);
         }
         continue;
       }
 
-      tui!.say({ kind: "user", text: line });
+      tui!.say({ kind: "user", text: spoken(line) });
       last = await runTask(line);
+      afterPlan(last);
       tui!.nextTask();
     }
   }
@@ -431,11 +518,20 @@ export async function main(argv: string[]): Promise<number> {
     const cost = agent.costUsd === null ? "" : `· ${dollars(agent.costUsd)} `;
     process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`${cost}· ridotto ${daybook.id}`)}\n`);
   }
+  if (plan && !interactive && last?.reason === "stop") {
+    process.stdout.write(`${dim(`Nothing was changed. To carry the plan out: venicode --resume ${daybook.id} "go ahead"`)}\n`);
+  }
 
   const notice = await update;
   if (notice) process.stdout.write(`\n${dim(formatNotice(notice))}\n`);
 
   return last === null || last.reason === "stop" ? 0 : 1;
+}
+
+/** Where to turn when the model in use cannot look at pictures. */
+function seeingModel(models: Map<string, ModelInfo>, tier: PrivacyTier, count: number, how: string): string {
+  const other = pickCodingModel(models, tier, { images: count });
+  return other ? `Try ${how} ${other.id}` : `No model at "${tier}" can.`;
 }
 
 async function listSessions(cwd: string): Promise<number> {
@@ -445,9 +541,9 @@ async function listSessions(cwd: string): Promise<number> {
     return 0;
   }
   for (const s of sessions) {
-    const when = s.updatedAt.replace("T", " ").slice(0, 16);
+    const when = new Date(s.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
     process.stdout.write(
-      `${bold(s.id)}  ${dim(when)}  ${dim(`${s.turns} turns`)}  ${s.task.slice(0, 60)}\n`,
+      `${bold(s.id)}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${s.task.slice(0, 60)}\n`,
     );
   }
   return 0;

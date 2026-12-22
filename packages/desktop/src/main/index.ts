@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { Daybook, migrateUserDir } from "@venicode/core";
+import { Daybook, asImage, describeUndo, migrateUserDir, withoutNotes } from "@venicode/core";
 import { VeniceClient, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
@@ -131,7 +131,19 @@ function registerHandlers(): void {
   ipcMain.handle("session:load", async (_e, { cwd, id }: { cwd: string; id: string }) => {
     try {
       const db = await Daybook.open(cwd || config.cwd, id);
-      return { ok: true, meta: db.info, messages: db.messages };
+      // For showing: what venicode added for the model is not what the user typed.
+      const messages = db.messages.map((m) => (m.role === "user" ? { ...m, content: withoutNotes(m.content ?? "") } : m));
+      return { ok: true, meta: db.info, messages, undoable: await db.changes.count() };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  ipcMain.handle("session:undo", async (_e, id: string) => {
+    if (session?.isRunning) return { ok: false, error: "Wait until the task is finished, or stop it." };
+    try {
+      const db = await Daybook.open(config.cwd, id);
+      return { ok: true, text: describeUndo(await db.undo()), undoable: await db.changes.count() };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
@@ -143,6 +155,8 @@ function registerHandlers(): void {
     resumeId?: string | null;
     tier?: PrivacyTier;
     model?: string;
+    plan?: boolean;
+    images?: { name: string; bytes: Uint8Array }[];
   }) => {
     if (!session) return { ok: false, error: "No window." };
     try {
@@ -160,10 +174,15 @@ function registerHandlers(): void {
     resumeId?: string | null;
     tier?: PrivacyTier;
     model?: string;
-  }): Promise<{ ok: boolean; error?: string; sessionId?: string }> {
+    plan?: boolean;
+    images?: { name: string; bytes: Uint8Array }[];
+  }): Promise<{ ok: boolean; error?: string; sessionId?: string; model?: string }> {
     const demo = options.demo === true;
     const cwd = demo ? await createDemoProject() : config.cwd;
     if (!cwd) return { ok: false, error: "Choose a project folder first." };
+
+    // Checked here again: what a picture is gets decided by its bytes, not by the window.
+    const images = demo ? [] : (options.images ?? []).map(({ name, bytes }) => asImage(String(name), new Uint8Array(bytes)));
 
     const apiKey = demo ? null : await resolveApiKey(config);
     // Only a tier that exists; the renderer is not trusted to send one.
@@ -177,15 +196,18 @@ function registerHandlers(): void {
       if (!model) {
         try {
           const models = await new VeniceClient({ apiKey }).models();
-          model = pickCodingModel(models, tier)?.id ?? null;
+          model = pickCodingModel(models, tier, { images: images.length })?.id ?? null;
         } catch (err) {
           return { ok: false, error: (err as Error).message };
         }
       }
-      if (!model) return { ok: false, error: `No model in the catalogue meets "${tier}" and can call tools.` };
+      if (!model) {
+        const needs = images.length > 0 ? "can call tools and can look at your pictures" : "can call tools";
+        return { ok: false, error: `No model in the catalogue meets "${tier}", ${needs}.` };
+      }
     }
 
-    return session.start({
+    const started = await session.start({
       task: demo ? DEMO_TASK : options.task,
       cwd,
       model: model ?? "demo-model",
@@ -194,7 +216,10 @@ function registerHandlers(): void {
       demo,
       // The demo always starts clean in its own throwaway folder.
       resumeId: demo ? null : options.resumeId ?? null,
+      plan: !demo && options.plan === true,
+      images,
     });
+    return { ...started, ...(model ? { model } : {}) };
   }
 
   ipcMain.handle("session:abort", () => {

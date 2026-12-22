@@ -189,6 +189,11 @@ export class Charter {
     return decision;
   }
 
+  /** A command the built-in rules let run unasked: it looks and changes nothing. */
+  onlyLooks(command: string): boolean {
+    return this.best("built-in", "bash", command)?.decision === "allow" && isPlainCommand(command) && staysInProject(command);
+  }
+
   /** One side's rules in the order they are tried, for showing them. */
   rulesFrom(source: RuleSource): CharterRule[] {
     return this.config.rules

@@ -15,10 +15,17 @@
 <p>When the agent wants to change a file or run a command, the app shows the diff or the command and waits. There is no time limit and no default answer.</p>
 <ul>
   <li><b>Allow</b> lets it happen once.</li>
-  <li><b>Always this session</b> also allows the same tool on the same file, or the same command, until the task ends.</li>
+  <li><b>Always this session</b> also allows the same tool on the same file, or the same command, for the rest of the session.</li>
   <li><b>Deny</b> refuses. The agent is told, and should ask you what to do instead.</li>
 </ul>
 <p><b>Stop</b> ends the task. Changes it already made stay in your files.</p>
+
+<h2>Plan, pictures and undo</h2>
+<ul>
+  <li><b>Plan first</b> makes the agent look around and answer with a plan, without changing anything. When you agree with it, press <b>Go ahead</b>. <a href="/docs/terminal#plan-first">More about plan mode</a>.</li>
+  <li><b>Attach picture</b> sends a screenshot or a sketch with your message. You can also paste or drop one. The model has to be able to look at pictures.</li>
+  <li><b>Undo changes</b> puts files back as they were before the last task that changed them. <a href="/docs/sessions#undo-a-task">What it covers</a>.</li>
+</ul>
 
 <h2>Sessions</h2>
 <p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one.</p>

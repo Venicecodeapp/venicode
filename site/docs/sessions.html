@@ -73,7 +73,8 @@
 <p>Each session, or <i>ridotto</i>, has its own folder inside the project:</p>
 <div class="code output"><pre tabindex="0"><code>.venicode/ridotto/20261222-101500-3fa1/
   daybook.jsonl   every message, in order
-  meta.json       the first task, the model, the tier, the dates</code></pre></div>
+  meta.json       the first task, the model, the tier, the dates, the cost
+  undo/           files as they were before each task changed them</code></pre></div>
 <div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode puts a <code>.gitignore</code> inside the folder that covers everything in it, so Git leaves it out by itself. If you committed sessions before, or use another version control system, exclude the folder yourself:</p>
 <div class="code"><p class="code-label">.gitignore</p><pre tabindex="0"><code>.venicode/ridotto/</code></pre></div></div>
 
@@ -88,6 +89,17 @@ venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"</cod
   <li><b>The model comes back with it</b>, unless you name another with <code>--model</code>.</li>
   <li><b>Permissions don’t.</b> Anything you allowed “for this session” has to be allowed again, and the agent must read a file again before it may edit it.</li>
 </ul>
+
+<h2 id="undo-a-task">Undo a task <a class="anchor" href="#undo-a-task" aria-label="Link to this section">#</a></h2>
+<p>Before the agent changes a file, venicode keeps a copy of it in the session’s folder. To go back to how things were before the last task, type <code>/undo</code>, press <b>Undo changes</b> in the desktop app, or run:</p>
+<div class="code"><pre tabindex="0"><code>venicode --undo</code></pre></div>
+<p>Files the task changed are restored, and files it created are removed. Do it again to undo the task before that. The agent is told with your next message.</p>
+<ul>
+  <li><b>What commands did is not undone.</b> If the agent ran an installer, a migration or a script, venicode can’t know what that changed. It tells you how many commands the task ran.</li>
+  <li><b>Your own edits are safe.</b> A file that has changed since the task is left as it is, and listed.</li>
+  <li>Files outside the project and inside <code>.git</code> are never touched.</li>
+</ul>
+<p>It is a convenience, not a backup. Commit your work before a big task.</p>
 
 <h2 id="delete-one">Delete one <a class="anchor" href="#delete-one" aria-label="Link to this section">#</a></h2>
 <p>There is no command for it yet. Delete the session’s folder.</p>
@@ -116,6 +128,7 @@ venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"</cod
     <ul>
       <li><a href="#where-they-are-kept">Where they are kept</a></li>
       <li><a href="#resume-one">Resume one</a></li>
+      <li><a href="#undo-a-task">Undo a task</a></li>
       <li><a href="#delete-one">Delete one</a></li>
       <li><a href="#when-a-conversation-gets-long">When a conversation gets long</a></li>
     </ul>

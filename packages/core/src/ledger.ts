@@ -166,7 +166,8 @@ function renderForSummary(message: Message, capChars: number): string {
     const calls = (message.tool_calls ?? []).map((c) => `-> ${c.function.name}(${c.function.arguments})`);
     text = `ASSISTANT:\n${[message.content ?? "", ...calls].filter(Boolean).join("\n")}`;
   } else {
-    text = `${message.role.toUpperCase()}:\n${message.content ?? ""}`;
+    const pictures = (message.images ?? []).map((image) => `\n[picture: ${image.name}]`).join("");
+    text = `${message.role.toUpperCase()}:\n${message.content ?? ""}${pictures}`;
   }
   if (text.length <= capChars) return text;
   return `${text.slice(0, capChars)}\n[... ${(text.length - capChars).toLocaleString()} characters left out of the summary]`;

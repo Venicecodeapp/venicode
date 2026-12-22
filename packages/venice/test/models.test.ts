@@ -98,3 +98,26 @@ describe("the model used when none is named", () => {
     expect(pick("private", model("down", "private", { offline: true }))).toBeNull();
   });
 });
+
+describe("pictures", () => {
+  const model = (id: string, capabilities: object, traits: string[] = []) => ({
+    id,
+    model_spec: { privacy: "private", traits, capabilities: { supportsFunctionCalling: true, ...capabilities } },
+  });
+  const models = parseModels({
+    data: [
+      model("blind", {}, ["default_code"]),
+      model("one", { supportsVision: true }),
+      model("ten", { supportsVision: true, supportsMultipleImages: true, maxImages: 10 }),
+    ],
+  });
+
+  it("are counted per model: none, one unless it says more, or as many as it says", () => {
+    expect(["blind", "one", "ten"].map((id) => models.get(id)!.maxImages)).toEqual([0, 1, 10]);
+  });
+
+  it("decide which model is picked when there are some", () => {
+    const pick = (images?: number) => pickCodingModel(models, "private", { images })?.id;
+    expect([pick(), pick(1), pick(3), pick(11)]).toEqual(["blind", "one", "ten", undefined]);
+  });
+});

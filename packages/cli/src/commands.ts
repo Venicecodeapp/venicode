@@ -28,6 +28,10 @@ export interface CommandContext {
   tier: PrivacyTier;
   version: string;
   cwd: string;
+  /** Plan mode is on. */
+  plan: boolean;
+  /** Names of the pictures waiting for the next message. */
+  attached: string[];
 }
 
 export interface CommandResult {
@@ -40,11 +44,25 @@ export interface CommandResult {
   /** Switch model or tier. The caller applies it, because it must re-verify. */
   setModel?: string;
   setTier?: PrivacyTier;
+  /** Turn plan mode on or off. */
+  setPlan?: boolean;
+  /** Leave plan mode and carry the plan out. */
+  go?: boolean;
+  /** Undo the last task's changes to files. */
+  undo?: boolean;
+  /** Path of a picture to send with the next message. */
+  attach?: string;
+  /** Drop the pictures waiting to be sent. */
+  detach?: boolean;
   /** The command was not recognised. */
   unknown?: string;
 }
 
 export const COMMANDS = [
+  ["/plan", "plan first and change nothing; again to turn it off"],
+  ["/go", "carry out the plan"],
+  ["/undo", "undo the last task's changes to files"],
+  ["/image <path>", "send a picture with your next message"],
   ["/charter", "show the permission rules in force"],
   ["/ledger", "show context use and what has been compacted"],
   ["/cost", "show what this session has cost"],
@@ -68,6 +86,26 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
     case "/help":
     case "/?":
       return { text: COMMANDS.map(([usage, what]) => `  ${usage.padEnd(18)}${what}`).join("\n") };
+
+    case "/plan":
+      return ctx.plan
+        ? { setPlan: false, text: "Plan mode is off." }
+        : { setPlan: true, text: "Plan mode is on: nothing is changed until you type /go." };
+
+    case "/go":
+      return ctx.plan ? { go: true } : { text: "There is no plan to carry out. /plan turns plan mode on." };
+
+    case "/undo":
+      return { undo: true };
+
+    case "/image":
+      if (argument === "clear") return { detach: true, text: "No picture goes with your next message." };
+      if (argument) return { attach: argument };
+      return {
+        text: ctx.attached.length
+          ? `With your next message: ${ctx.attached.join(", ")}. Drop with /image clear.`
+          : "Usage: /image <path to a PNG, JPEG or WebP file>",
+      };
 
     case "/charter":
       return { text: describeCharter(ctx.charter) };

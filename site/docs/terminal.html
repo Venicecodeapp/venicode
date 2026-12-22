@@ -78,6 +78,7 @@
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
   <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task.</td></tr>
   <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
+  <tr><td><code>venicode --undo</code></td><td>Undoes the file changes of the last task in the latest session. See <a href="/docs/sessions#undo-a-task">Undo a task</a>.</td></tr>
   <tr><td><code>venicode --demo</code></td><td>Runs the demo: no key, no network, a throwaway project. Add <code>-i</code> to stay and look around.</td></tr>
 </table></div>
 
@@ -88,6 +89,8 @@
   <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
   <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one.</td></tr>
   <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns. The default is 50.</td></tr>
+  <tr><td><code>--plan</code></td><td>Plan first: the agent looks around, changes nothing and answers with a plan. See <a href="#plan-first">Plan first</a>.</td></tr>
+  <tr><td><code>--image &lt;path&gt;</code></td><td>Send a picture with the task. Repeat it for more. See <a href="#send-a-picture">Send a picture</a>.</td></tr>
   <tr><td><code>--yes</code></td><td>Approve everything without asking. The hard denials still apply. See <a href="/docs/permissions#approve-everything">Permissions</a> before you use it.</td></tr>
   <tr><td><code>--unbound</code></td><td>Use the model Venice marks as most uncensored.</td></tr>
   <tr><td><code>--interactive</code>, <code>-i</code></td><td>Stay open after the task.</td></tr>
@@ -101,6 +104,10 @@
 <div class="table" tabindex="0"><table>
   <tr><th>Command</th><th>What it does</th></tr>
   <tr><td><code>/help</code></td><td>Lists the commands.</td></tr>
+  <tr><td><code>/plan</code></td><td>Turns plan mode on, and off again.</td></tr>
+  <tr><td><code>/go</code></td><td>Leaves plan mode and carries the plan out.</td></tr>
+  <tr><td><code>/undo</code></td><td>Undoes the file changes of the last task. Again for the one before it.</td></tr>
+  <tr><td><code>/image &lt;path&gt;</code></td><td>Sends a picture with your next message. <code>/image clear</code> drops it.</td></tr>
   <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
   <tr><td><code>/ledger</code></td><td>Shows how full the model’s context window is, and whether older turns were summarised.</td></tr>
   <tr><td><code>/cost</code></td><td>Shows what this session has cost, and your Venice balance when Venice sent it.</td></tr>
@@ -110,6 +117,20 @@
   <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk.</td></tr>
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table></div>
+
+<h2 id="plan-first">Plan first <a class="anchor" href="#plan-first" aria-label="Link to this section">#</a></h2>
+<p>For a big or risky task, type <code>/plan</code> before you describe it. The agent reads and searches as usual, but it can’t change a file, and the only commands that run are the few that just look: <code>git status</code>, <code>git diff</code>, <code>git log</code> and <code>ls</code>. That holds even with <code>--yes</code>.</p>
+<p>It answers with a plan. Say what you want different, and when you agree, type <code>/go</code>. From then on changes ask for approval as they always do.</p>
+<p>In a single run, the plan and the work are two commands:</p>
+<div class="code"><pre tabindex="0"><code>venicode --plan "move the date helpers into one file"
+venicode --resume "go ahead"</code></pre></div>
+
+<h2 id="send-a-picture">Send a picture <a class="anchor" href="#send-a-picture" aria-label="Link to this section">#</a></h2>
+<p>Show the agent a screenshot of a broken page or a sketch of the one you want:</p>
+<div class="code"><pre tabindex="0"><code>venicode --image broken.png "the header overlaps the menu, fix it"</code></pre></div>
+<p>In a session, type <code>/image</code> and a path, then your message. Most terminals write the path for you when you drag the file in. PNG, JPEG and WebP work, up to 10 MB each.</p>
+<p>The model has to be able to look at pictures, and many good coding models can’t. If yours can’t, venicode says so and names one that can. If you didn’t choose a model, it picks one that can by itself.</p>
+<p>A picture is sent again with every request after it, which costs tokens. Start a new session when you no longer need it.</p>
 
 <h2 id="keys">Keys <a class="anchor" href="#keys" aria-label="Link to this section">#</a></h2>
 <div class="table" tabindex="0"><table>
@@ -124,7 +145,7 @@
 
 <h2 id="the-status-line">The status line <a class="anchor" href="#the-status-line" aria-label="Link to this section">#</a></h2>
 <div class="code output"><pre tabindex="0"><code>◐ private deepseek-v4-pro-0813 · turn 4 · ledger 12% · 31.2k tok · $0.1840 · ridotto 20261222-101500-3fa1</code></pre></div>
-<p>From left to right: the privacy tier, the model, how many turns this task has taken, how full the model’s window is, about how many tokens each request carries, what the session has cost, and the session’s ID.</p>
+<p>From left to right: the privacy tier, <code>plan</code> when plan mode is on, the model, how many turns this task has taken, how full the model’s window is, about how many tokens each request carries, what the session has cost, and the session’s ID.</p>
 
 <h2 id="scripts-and-ci">Scripts and CI <a class="anchor" href="#scripts-and-ci" aria-label="Link to this section">#</a></h2>
 <p>When its output isn’t a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>
@@ -153,6 +174,8 @@
       <li><a href="#start-it">Start it</a></li>
       <li><a href="#options">Options</a></li>
       <li><a href="#commands-in-a-session">Commands in a session</a></li>
+      <li><a href="#plan-first">Plan first</a></li>
+      <li><a href="#send-a-picture">Send a picture</a></li>
       <li><a href="#keys">Keys</a></li>
       <li><a href="#the-status-line">The status line</a></li>
       <li><a href="#scripts-and-ci">Scripts and CI</a></li>

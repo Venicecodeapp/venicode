@@ -1,4 +1,4 @@
-import type { AssistantTurn, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
+import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
@@ -7,6 +7,9 @@ import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js"
 import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, SUMMARY_MARK, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
+import { withinImageLimit } from "./images.js";
+import { addNote, PLAN_NOTE, PLAN_OVER_NOTE } from "./notes.js";
+import type { UndoResult } from "./changes.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
 
 export type AgentEvent =
@@ -47,10 +50,19 @@ export interface AgentOptions {
    */
   contextLimit?: number;
   ledger?: Omit<LedgerOptions, "contextLimit">;
+  /** Pictures the model takes in one request. Older ones beyond that are left out. */
+  maxImages?: number;
   /** Called when the charter says "ask". Returning false refuses the call. */
   approve?: (req: ApprovalRequest) => Promise<boolean>;
   onEvent?: (event: AgentEvent) => void;
   signal?: AbortSignal;
+}
+
+export interface RunOptions {
+  signal?: AbortSignal;
+  /** Look and think, but change nothing: the answer is a plan. */
+  plan?: boolean;
+  images?: ImagePart[];
 }
 
 export interface AgentResult {
@@ -84,6 +96,7 @@ export class Agent {
   private tokenRatio = 1;
   /** Null until a request has had a known price. */
   private spentUsd: number | null;
+  private planning = false;
   /** The project folder with symlinks resolved; "inside the project" is judged against this. */
   private readonly realCwd: string;
 
@@ -102,6 +115,7 @@ export class Agent {
       cwd: opts.cwd,
       readFiles: new Set<string>(),
       signal: opts.signal,
+      ...(opts.daybook ? { changes: opts.daybook.changes } : {}),
       isSecret: (abs) => {
         const real = realPath(abs);
         return (
@@ -138,9 +152,11 @@ export class Agent {
    * then carry on. An AbortController cannot be un-aborted, so the signal has
    * to arrive here rather than in the constructor.
    */
-  async run(task: string, runOpts: { signal?: AbortSignal } = {}): Promise<AgentResult> {
+  async run(task: string, runOpts: RunOptions = {}): Promise<AgentResult> {
     const signal = runOpts.signal ?? this.opts.signal;
     this.ctx.signal = signal;
+    this.planning = runOpts.plan === true;
+    this.opts.daybook?.changes.begin(task);
 
     // Close any exchange the last run left open, on disk as well as on the
     // wire, before the new task is added after it.
@@ -167,9 +183,15 @@ export class Agent {
         }),
       });
     }
-    await this.record({ role: "user", content: task });
+    await this.record({
+      role: "user",
+      content: await this.withNotes(task),
+      ...(runOpts.images?.length ? { images: runOpts.images } : {}),
+    });
 
-    const tools = this.registry.definitions();
+    // What the model is not offered it does not try; what it tries all the
+    // same is refused when it does.
+    const tools = this.registry.definitions().filter((t) => !this.planning || this.worksInPlan(t.function.name));
     let usage: Usage | null = null;
     let turns = 0;
 
@@ -180,7 +202,7 @@ export class Agent {
       await this.opts.daybook?.setTurns(turns);
       await this.maybeCompact();
 
-      const sent = withCurrentReasoning(this.wire);
+      const sent = this.outgoing();
       let thinking = false;
       const turn = await this.opts.client.chat({
         model: this.opts.model,
@@ -216,6 +238,32 @@ export class Agent {
     }
 
     return this.finish(turns, "max-turns", usage);
+  }
+
+  private async withNotes(task: string): Promise<string> {
+    const undone = await this.opts.daybook?.takeNote();
+    const before = this.messages.findLast((m) => m.role === "user");
+    const planned = before?.content?.includes(PLAN_NOTE) ?? false;
+    const notes = [undone, this.planning ? PLAN_NOTE : planned ? PLAN_OVER_NOTE : null];
+    return notes.reduce<string>((text, note) => (note ? addNote(text, note) : text), task);
+  }
+
+  /** bash is offered in plan mode for the commands that only look. */
+  private worksInPlan(name: string): boolean {
+    return name === "bash" || this.registry.get(name)?.mutates === false;
+  }
+
+  /** Undo the last task's changes to files. Null when there is nothing on record. */
+  async undo(): Promise<UndoResult | null> {
+    const result = await this.opts.daybook?.undo();
+    // What was read is no longer what is there.
+    if (result) this.ctx.readFiles.clear();
+    return result ?? null;
+  }
+
+  /** The messages as they are sent: without old reasoning, or more pictures than the model takes. */
+  private outgoing(): Message[] {
+    return withinImageLimit(withCurrentReasoning(this.wire), this.opts.maxImages ?? Infinity);
   }
 
   /**
@@ -294,7 +342,7 @@ export class Agent {
   /** Tokens each request carries, estimated. */
   get wireTokens(): number {
     if (this.wire.length === 0) return 0;
-    return Math.round((estimateTokens(withCurrentReasoning(this.wire)) + this.toolTokens) * this.tokenRatio);
+    return Math.round((estimateTokens(this.outgoing()) + this.toolTokens) * this.tokenRatio);
   }
 
   /** Whether older turns are being sent as a summary. */
@@ -379,6 +427,15 @@ export class Agent {
     const { target, context } = this.targetOf(tool.name, parsed.data);
     this.emit({ type: "tool-start", name: tool.name, target, input: parsed.data });
 
+    if (this.planning && tool.mutates && !(tool.name === "bash" && this.charter.onlyLooks(target))) {
+      this.emit({ type: "permission", name: tool.name, target, decision: "deny" });
+      const msg =
+        `Error: plan mode is on, so ${tool.name} did not run.\n` +
+        `Hint: use read, grep and glob, or a plain git status, git diff, git log or ls. Then answer with the plan.`;
+      this.emit({ type: "tool-end", name: tool.name, target, ok: false, result: msg });
+      return reply(msg);
+    }
+
     const decision = this.charter.decide(tool.name, target, context);
     this.emit({ type: "permission", name: tool.name, target, decision });
 
@@ -409,7 +466,12 @@ export class Agent {
     }
 
     try {
-      const result = await tool.execute(parsed.data, this.ctx);
+      const execute = (): Promise<string> => tool.execute(parsed.data, this.ctx);
+      // Files are recorded one by one as they are written. What a command or
+      // somebody else's tool changes, nobody can say.
+      const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !(tool.name === "bash" && this.charter.onlyLooks(target));
+      const changes = this.opts.daybook?.changes;
+      const result = await (unknown && changes ? changes.around(execute) : execute());
       this.emit({ type: "tool-end", name: tool.name, target, ok: true, result });
       return reply(result);
     } catch (err) {

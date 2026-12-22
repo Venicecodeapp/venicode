@@ -19,6 +19,8 @@ export interface AppProps {
   pending: ApprovalRequest | null;
   onAnswer: (answer: "yes" | "no" | "always") => void;
   interrupting: boolean;
+  /** Plan mode is on. */
+  plan?: boolean;
   ridotto?: string;
   /** Present in interactive mode; absent for a one-shot run. */
   input?: InputState;
@@ -218,6 +220,7 @@ function Status(props: AppProps): React.ReactElement {
     <Box marginTop={1} justifyContent="space-between">
       <Text>
         <Text color={tier === "sealed" ? "green" : "yellow"}>{tierBadge(tier)}</Text>
+        {props.plan ? <Text color="cyan">{" plan"}</Text> : null}
         <Text dimColor>{` ${parts.join(" · ")}`}</Text>
       </Text>
       {props.version ? <Text dimColor>{`v${props.version}`}</Text> : null}

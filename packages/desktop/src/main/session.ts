@@ -7,6 +7,7 @@ import {
   Daybook,
   McpHub,
   ToolRegistry,
+  imageProblem,
   loadMcpConfig,
   describeServers,
   hasServers,
@@ -16,7 +17,7 @@ import {
   type ApprovalRequest,
   type McpConfig,
 } from "@venicode/core";
-import { VeniceClient, weakensTier, type PrivacyTier } from "@venicode/venice";
+import { VeniceClient, pickCodingModel, weakensTier, type ImagePart, type PrivacyTier } from "@venicode/venice";
 import { createDemoClient } from "./demo.js";
 
 export type ApprovalDecision = "yes" | "no" | "always";
@@ -29,6 +30,9 @@ export interface StartOptions {
   apiKey: string | null;
   demo: boolean;
   resumeId?: string | null;
+  /** Look and think, but change nothing: the answer is a plan. */
+  plan?: boolean;
+  images?: ImagePart[];
 }
 
 /**
@@ -98,12 +102,21 @@ export class DesktopSession {
 
     // Fail closed before a single character of the prompt leaves the machine.
     let contextLimit: number | undefined;
+    let maxImages: number | undefined;
     if (!options.demo) {
       if (!options.apiKey) return { ok: false, error: "No Venice API key." };
       try {
         await client.verifyTier(options.model);
         const models = await client.models();
-        contextLimit = models.get(options.model)?.contextLength ?? undefined;
+        const model = models.get(options.model);
+        const count = options.images?.length ?? 0;
+        const problem = imageProblem(model, count);
+        if (problem) {
+          const other = pickCodingModel(models, options.tier, { images: count });
+          return { ok: false, error: `${problem} ${other ? `Choose ${other.id} in Settings.` : `No model at "${options.tier}" can.`}` };
+        }
+        contextLimit = model?.contextLength ?? undefined;
+        maxImages = model?.maxImages;
       } catch (err) {
         return { ok: false, error: (err as Error).message };
       }
@@ -143,6 +156,7 @@ export class DesktopSession {
       registry: new ToolRegistry([...DEFAULT_TOOLS, ...this.mcp.tools()]),
       daybook: this.daybook,
       contextLimit,
+      ...(maxImages !== undefined ? { maxImages } : {}),
       signal: this.controller.signal,
       approve: (req) => this.askWindow(req),
       onEvent: (event: AgentEvent) => this.send("agent:event", event),
@@ -154,12 +168,12 @@ export class DesktopSession {
     void (async () => {
       let ending: [channel: string, payload: unknown];
       try {
-        const result = await agent.run(options.task);
+        const result = await agent.run(options.task, { plan: options.plan === true, images: options.images ?? [] });
         await daybook.flush();
         const { reason, turns, finalText, usage } = result;
-        ending = ["agent:finished", { reason, turns, finalText, usage, sessionId }];
+        ending = ["agent:finished", { reason, turns, finalText, usage, sessionId, undoable: await daybook.changes.count() }];
       } catch (err) {
-        ending = ["agent:error", { message: (err as Error).message }];
+        ending = ["agent:error", { message: (err as Error).message, undoable: await daybook.changes.count() }];
       }
       void this.mcp?.close();
       this.mcp = null;

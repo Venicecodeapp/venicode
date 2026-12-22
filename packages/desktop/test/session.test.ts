@@ -109,4 +109,37 @@ describe("continuing a session on the desktop", () => {
     expect(session.isRunning).toBe(false);
     expect(await Daybook.list(cwd)).toEqual([]);
   });
+
+  it("in plan mode changes nothing; carrying it out can be undone afterwards", async () => {
+    const { access } = await import("node:fs/promises");
+    const cwd = await project();
+    const { window, sent, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    const write = replayToolCalls([{ name: "write", args: { path: "a.txt", content: "1" } }]);
+    const run = async (plan: boolean, resumeId: string | null) => {
+      replies = [write, replayText("done")];
+      const finished = next("agent:finished");
+      await session.start({ ...start, cwd, tier: "private", plan, resumeId });
+      return finished;
+    };
+    const first = await run(true, null);
+    expect(first.undoable).toBe(0);
+    expect(sent.some((s) => s.channel === "approval:request")).toBe(false);
+    await expect(access(join(cwd, "a.txt"))).rejects.toThrow();
+
+    void next("approval:request").then((req) => session.respond(req.id, "yes"));
+    const second = await run(false, first.sessionId);
+    expect(second.undoable).toBe(1);
+    await (await Daybook.open(cwd, first.sessionId)).undo();
+    await expect(access(join(cwd, "a.txt"))).rejects.toThrow();
+  });
+
+  it("refuses a picture the model cannot look at before anything is sent or recorded", async () => {
+    const cwd = await project();
+    const images = [{ name: "a.png", mediaType: "image/png", data: "AAAA" }];
+    const result = await new DesktopSession(fakeWindow().window).start({ ...start, cwd, tier: "private", images });
+    expect(result).toEqual({ ok: false, error: 'm cannot look at pictures. No model at "private" can.' });
+    expect(requests.every((url) => url.includes("/models"))).toBe(true);
+    expect(await Daybook.list(cwd)).toEqual([]);
+  });
 });

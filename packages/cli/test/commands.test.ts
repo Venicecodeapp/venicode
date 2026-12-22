@@ -17,6 +17,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     tier: "private",
     version: "0.1.0",
     cwd: "/work",
+    plan: false,
+    attached: [],
     ...over,
   };
 }
@@ -71,6 +73,26 @@ describe("/ledger", () => {
     const text =
       runCommand("/ledger", context({ messages, wireTokens: 10, contextLimit: 8000, compacted: true })).text ?? "";
     expect(text).toContain("folded into a summary");
+  });
+});
+
+describe("/plan and /go", () => {
+  it("turn plan mode on, off, and into work", () => {
+    expect(runCommand("/plan", context())).toMatchObject({ setPlan: true });
+    expect(runCommand("/plan", context({ plan: true }))).toMatchObject({ setPlan: false });
+    expect(runCommand("/go", context({ plan: true }))).toEqual({ go: true });
+  });
+
+  it("do not start work when there is no plan", () => {
+    expect(runCommand("/go", context()).go).toBeUndefined();
+  });
+});
+
+describe("/image", () => {
+  it("takes a path with spaces, lists what waits, and drops it", () => {
+    expect(runCommand("/image my shot.png", context())).toEqual({ attach: "my shot.png" });
+    expect(runCommand("/image", context({ attached: ["a.png", "b.png"] })).text).toContain("a.png, b.png");
+    expect(runCommand("/image clear", context({ attached: ["a.png"] }))).toMatchObject({ detach: true });
   });
 });
 

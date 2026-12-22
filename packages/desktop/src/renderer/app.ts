@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { parseMarkdown, renderBlocks } from "./markdown.js";
 import type { AgentEvent, DiffLine, RidottoMeta } from "@venicode/core";
+import type { Message } from "@venicode/venice";
 
 interface ApprovalPayload {
   id: string;
@@ -19,7 +20,7 @@ interface ConfigPayload {
   hasApiKey: boolean;
 }
 
-interface StartResult { ok: boolean; error?: string; sessionId?: string }
+interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string }
 interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[] }
 
 declare global {
@@ -33,14 +34,18 @@ declare global {
       pickFolder(): Promise<string | null>;
       listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
       listSessions(cwd: string): Promise<RidottoMeta[]>;
-      loadSession(cwd: string, id: string): Promise<{ ok: boolean; messages?: Array<{ role: string; content: string | null }> }>;
-      start(options: { task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string }): Promise<StartResult>;
+      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: Message[]; undoable?: number }>;
+      undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
+      start(options: {
+        task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string;
+        plan?: boolean; images?: { name: string; bytes: Uint8Array }[];
+      }): Promise<StartResult>;
       abort(): Promise<unknown>;
       respondApproval(id: string, decision: string): Promise<unknown>;
       onEvent(fn: (event: AgentEvent) => void): () => void;
       onApproval(fn: (req: ApprovalPayload) => void): () => void;
-      onFinished(fn: (result: { reason: string; turns: number; sessionId: string }) => void): () => void;
-      onError(fn: (err: { message: string }) => void): () => void;
+      onFinished(fn: (result: { reason: string; turns: number; sessionId: string; undoable: number }) => void): () => void;
+      onError(fn: (err: { message: string; undoable: number }) => void): () => void;
       onMcpError(fn: (failure: { server: string; message: string }) => void): () => void;
       onNotice(fn: (notice: { text: string }) => void): () => void;
     };
@@ -64,6 +69,13 @@ let running = false;
 let activeSessionId: string | null = null;
 /** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
 let demoRunning = false;
+/** Plan mode: the next message is answered with a plan and changes nothing. */
+let plan = false;
+/** Whether the task that is running was sent in plan mode. */
+let planned = false;
+interface Picture { name: string; bytes: Uint8Array; url: string }
+/** Waiting for the next message. */
+let pictures: Picture[] = [];
 /** The element the model's text is currently streaming into. */
 let streamTarget: HTMLElement | null = null;
 /** The raw markdown behind each assistant message, re-rendered as it grows. */
@@ -116,6 +128,70 @@ function line(cls: string, text: string): HTMLElement {
   transcript.append(el);
   transcript.scrollTop = transcript.scrollHeight;
   return el;
+}
+
+function userLine(text: string, urls: string[] = []): void {
+  const el = line("msg user", text);
+  if (urls.length === 0) return;
+  const row = document.createElement("div");
+  row.className = "pictures";
+  for (const url of urls) {
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "";
+    row.append(img);
+  }
+  el.append(row);
+  transcript.scrollTop = transcript.scrollHeight;
+}
+
+function setPlan(on: boolean): void {
+  plan = on;
+  $("plan-btn").setAttribute("aria-pressed", String(on));
+}
+
+function setUndoable(count: number): void {
+  $("undo-btn").hidden = count === 0 || activeSessionId === null;
+}
+
+async function attach(files: Iterable<File>): Promise<void> {
+  for (const file of files) {
+    if (!/^image\/(?:png|jpeg|webp)$/.test(file.type)) {
+      line("msg error", `${file.name} is not a PNG, JPEG or WebP picture.`);
+      continue;
+    }
+    const url = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    pictures.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), url });
+  }
+  renderPictures();
+}
+
+function renderPictures(): void {
+  const row = $("attachments");
+  row.hidden = pictures.length === 0;
+  row.replaceChildren(...pictures.map((picture) => {
+    const item = document.createElement("div");
+    item.className = "attachment";
+    const img = document.createElement("img");
+    img.src = picture.url;
+    img.alt = picture.name;
+    img.title = picture.name;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Remove ${picture.name}`);
+    remove.onclick = () => {
+      pictures = pictures.filter((p) => p !== picture);
+      renderPictures();
+    };
+    item.append(img, remove);
+    return item;
+  }));
 }
 
 const markdownOptions = {
@@ -302,7 +378,8 @@ async function refreshSessions(): Promise<void> {
     btn.append(document.createTextNode(meta.task || meta.id));
     const sub = document.createElement("span");
     sub.className = "meta";
-    sub.textContent = `${meta.updatedAt.replace("T", " ").slice(0, 16)} · ${meta.turns} turns`;
+    const when = new Date(meta.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
+    sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}`;
     btn.append(sub);
     btn.onclick = () => void openSession(meta);
     li.append(btn);
@@ -311,15 +388,24 @@ async function refreshSessions(): Promise<void> {
 }
 
 async function openSession(meta: RidottoMeta): Promise<void> {
+  // The transcript on screen belongs to the task that is running.
+  if (running) return;
   const loaded = await window.venicode.loadSession(config.cwd, meta.id);
-  if (!loaded.ok) return;
+  if (!loaded.ok) {
+    line("msg error", loaded.error ?? "This session could not be opened.");
+    return;
+  }
   activeSessionId = meta.id;
+  setUndoable(loaded.undoable ?? 0);
   turn = 0;
   costUsd = meta.costUsd ?? null;
   renderTurns();
   clearTranscript();
   for (const message of loaded.messages ?? []) {
-    if (message.role === "user") line("msg user", message.content ?? "");
+    if (message.role === "user") {
+      const urls = (message.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`);
+      userLine(message.content ?? "", urls);
+    }
     else if (message.role === "assistant" && message.content) assistantLine(message.content);
   }
   line("msg system", `— resumed ridotto ${meta.id} —`);
@@ -329,10 +415,12 @@ async function openSession(meta: RidottoMeta): Promise<void> {
 async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> {
   if (running || (!task && !opts.demo)) return;
   if (empty.isConnected) empty.remove();
-  if (task) line("msg user", task);
+  const attached = opts.demo ? [] : pictures;
+  if (task) userLine(task, attached.map((picture) => picture.url));
 
   setRunning(true);
   demoRunning = opts.demo === true;
+  planned = plan && !demoRunning;
   if (demoRunning) {
     // The scripted model never reaches Venice; the badge must not claim a tier.
     badge.textContent = "◌ demo";
@@ -348,17 +436,42 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
       resumeId: demoRunning ? null : activeSessionId,
       tier: config.tier,
       ...(config.model ? { model: config.model } : {}),
+      plan: planned,
+      images: attached.map(({ name, bytes }) => ({ name, bytes })),
     });
   } catch (err) {
     result = { ok: false, error: (err as Error).message };
   }
 
   if (!result.ok) {
+    // Nothing was sent, so nothing that was written or attached is lost.
+    if (task && !input.value) input.value = task;
     line("msg error", result.error ?? "Could not start.");
     endRun();
     return;
   }
+  pictures = pictures.filter((picture) => !attached.includes(picture));
+  renderPictures();
   activeSessionId = result.sessionId ?? null;
+  // "auto" says nothing about what the code is being sent to.
+  if (!demoRunning && result.model) modelLabel.textContent = result.model;
+}
+
+/** After a plan: one click carries it out. */
+function offerToGoAhead(): void {
+  const row = line("msg next", "Nothing was changed. Say what to change in the plan, or");
+  const go = document.createElement("button");
+  go.type = "button";
+  go.className = "primary";
+  go.textContent = "Go ahead";
+  go.onclick = () => {
+    if (running) return;
+    row.remove();
+    setPlan(false);
+    void send("Go ahead with the plan.");
+  };
+  row.append(go);
+  transcript.scrollTop = transcript.scrollHeight;
 }
 
 function endRun(): void {
@@ -383,6 +496,7 @@ function wire(): void {
   window.venicode.onError((err) => {
     line("msg error", err.message);
     endRun();
+    setUndoable(err.undoable);
   });
   window.venicode.onFinished((result) => {
     turn = result.turns;
@@ -390,7 +504,9 @@ function wire(): void {
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
+    if (planned && result.reason === "stop") offerToGoAhead();
     endRun();
+    setUndoable(result.undoable);
     void refreshSessions();
   });
 
@@ -401,6 +517,42 @@ function wire(): void {
     void send(task);
   };
 
+  $("plan-btn").onclick = () => setPlan(!plan);
+  $("undo-btn").onclick = async () => {
+    if (running || !activeSessionId) return;
+    const result = await window.venicode.undo(activeSessionId);
+    line(result.ok ? "msg note undone" : "msg error", result.text ?? result.error ?? "Could not undo.");
+    if (result.ok) setUndoable(result.undoable ?? 0);
+  };
+
+  const picker = $<HTMLInputElement>("attach-input");
+  $("attach-btn").onclick = () => picker.click();
+  picker.onchange = () => {
+    void attach([...(picker.files ?? [])]);
+    picker.value = "";
+  };
+  input.onpaste = (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.length === 0) return;
+    e.preventDefault();
+    void attach(files);
+  };
+  // Dropped anywhere in the window, a file must not open in place of the app.
+  const composer = $("composer");
+  document.ondragover = (e) => {
+    e.preventDefault();
+    composer.classList.add("dropping");
+  };
+  document.ondragleave = (e) => {
+    if (!e.relatedTarget) composer.classList.remove("dropping");
+  };
+  document.ondrop = (e) => {
+    e.preventDefault();
+    composer.classList.remove("dropping");
+    void attach([...(e.dataTransfer?.files ?? [])]);
+  };
+
+  input.placeholder = `Describe the change… (${window.venicode.platform === "darwin" ? "⌘↵" : "Ctrl+Enter"} to send)`;
   input.onkeydown = (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -411,14 +563,18 @@ function wire(): void {
   stopBtn.onclick = () => void window.venicode.abort();
 
   $("demo-btn").onclick = () => {
+    if (running) return;
     clearTranscript();
     activeSessionId = null;
+    setUndoable(0);
     line("msg system", "Demo: a throwaway project and a scripted model. Everything else is real.");
     void send("", { demo: true });
   };
 
   $("new-btn").onclick = () => {
+    if (running) return;
     activeSessionId = null;
+    setUndoable(0);
     turn = 0;
     costUsd = null;
     renderTurns();
@@ -432,6 +588,7 @@ function wire(): void {
     if (!picked) return;
     config = { ...config, cwd: picked };
     activeSessionId = null;
+    setUndoable(0);
     renderConfig();
     await refreshSessions();
   };

@@ -1,8 +1,9 @@
-import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { weakensTier, type Message, type PrivacyTier } from "@venicode/venice";
 import { APP_DIR, migrateProjectSessions } from "./appdir.js";
+import { Changes, type UndoResult } from "./changes.js";
 
 export interface RidottoMeta {
   id: string;
@@ -16,6 +17,8 @@ export interface RidottoMeta {
   turns: number;
   /** What Venice charged for it, in US dollars, when that is known. */
   costUsd?: number;
+  /** For the model, to go with the next message: its changes were undone. */
+  note?: string;
 }
 
 const ROOT = join(APP_DIR, "ridotto");
@@ -28,13 +31,18 @@ const ROOT = join(APP_DIR, "ridotto");
 export class Daybook {
   /** Serialises appends: concurrent tool results must not interleave mid-line. */
   private queue: Promise<void> = Promise.resolve();
+  /** What each task did to the project's files. */
+  readonly changes: Changes;
 
   private constructor(
     readonly id: string,
     readonly dir: string,
+    cwd: string,
     private meta: RidottoMeta,
     readonly messages: Message[],
-  ) {}
+  ) {
+    this.changes = new Changes(join(dir, "undo"), cwd);
+  }
 
   static newId(now = new Date()): string {
     const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "-");
@@ -50,17 +58,22 @@ export class Daybook {
     const now = new Date().toISOString();
     const meta: RidottoMeta = { ...init, id, createdAt: now, updatedAt: now, turns: 0 };
     await writeFile(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
-    return new Daybook(id, dir, meta, []);
+    return new Daybook(id, dir, cwd, meta, []);
   }
 
   /** Reopen a session, replaying its messages so the agent keeps its memory. */
   static async open(cwd: string, id: string): Promise<Daybook> {
     await migrateProjectSessions(cwd);
-    const dir = join(cwd, ROOT, id);
+    const dir = folderOf(cwd, id);
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
     const messages = await readMessages(join(dir, "daybook.jsonl"));
     await keepOutOfGit(cwd);
-    return new Daybook(id, dir, meta, messages);
+    return new Daybook(id, dir, cwd, meta, messages);
+  }
+
+  /** Delete a session for good, with everything recorded in it. */
+  static async remove(cwd: string, id: string): Promise<void> {
+    await rm(folderOf(cwd, id), { recursive: true, force: true });
   }
 
   static async list(cwd: string): Promise<RidottoMeta[]> {
@@ -105,6 +118,27 @@ export class Daybook {
     await this.saveMeta();
   }
 
+  /** Undo the last task's changes to files, and have the model told. */
+  async undo(): Promise<UndoResult | null> {
+    const result = await this.changes.undo();
+    const back = result ? [...result.restored, ...result.removed] : [];
+    if (back.length > 0) {
+      const note = `The user undid what you did for "${result!.task}". As they were before it: ${back.join(", ")}. Read them again before you edit.`;
+      this.meta = { ...this.meta, note: [this.meta.note, note].filter(Boolean).join(" ") };
+      await this.saveMeta();
+    }
+    return result;
+  }
+
+  /** The note waiting for the model, once. */
+  async takeNote(): Promise<string | null> {
+    const { note, ...meta } = this.meta;
+    if (!note) return null;
+    this.meta = meta;
+    await this.saveMeta();
+    return note;
+  }
+
   /**
    * Remember the strongest tier this session has run at. Without it, work done
    * at `tee` in a session that began at `private` could be resumed, and so
@@ -128,6 +162,12 @@ export class Daybook {
   get info(): RidottoMeta {
     return this.meta;
   }
+}
+
+/** An id is one folder name. It must not lead anywhere else, least of all when deleting. */
+function folderOf(cwd: string, id: string): string {
+  if (!/^[\w-]+$/.test(id)) throw new Error(`"${id}" is not a session.`);
+  return join(cwd, ROOT, id);
 }
 
 /**

@@ -17,6 +17,8 @@ const api = {
   listSessions: (cwd: string) => ipcRenderer.invoke("session:list", cwd),
   loadSession: (cwd: string, id: string) => ipcRenderer.invoke("session:load", { cwd, id }),
 
+  undo: (id: string) => ipcRenderer.invoke("session:undo", id),
+
   start: (options: unknown) => ipcRenderer.invoke("session:start", options),
   abort: () => ipcRenderer.invoke("session:abort"),
   respondApproval: (id: string, decision: string) =>

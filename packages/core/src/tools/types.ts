@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { Changes } from "../changes.js";
 
 export interface ToolContext {
   /** Everything resolves against this. */
@@ -15,6 +16,8 @@ export interface ToolContext {
    * (grep) must ask this per file: the charter only ever sees their root.
    */
   isSecret?: (absPath: string) => boolean;
+  /** Told before a file is written, so the change can be undone. */
+  changes?: Pick<Changes, "record">;
 }
 
 export class ToolError extends Error {

@@ -19,8 +19,9 @@ export interface TuiHandle {
   setModel: (model: string) => void;
   setTier: (tier: PrivacyTier) => void;
   setUsage: (wireTokens: number, contextLimit: number | null) => void;
-  /** A new session starts from nothing spent. */
-  resetCost: () => void;
+  setPlan: (on: boolean) => void;
+  /** A new session, with nothing spent yet. */
+  setSession: (id: string) => void;
   readonly balanceUsd: number | null;
   nextTask: () => void;
   stop: () => Promise<void>;
@@ -34,6 +35,8 @@ export interface TuiOptions {
   ridotto?: string;
   /** What a resumed session has cost already. */
   costUsd?: number | null;
+  /** Plan mode is on from the start. */
+  plan?: boolean;
   /** Show an input box and let the user keep going. */
   interactive?: boolean;
   onInterrupt?: () => void;
@@ -60,6 +63,8 @@ export function startTui(opts: TuiOptions): TuiHandle {
   let model = opts.model;
   let contextLimit = opts.contextLimit ?? null;
   let wireTokens: number | undefined;
+  let ridotto = opts.ridotto;
+  let plan = opts.plan ?? false;
   const sessionAllowed = new Set<string>();
 
   // The element handed over is always an App. Wrapping it in a function made
@@ -78,7 +83,8 @@ export function startTui(opts: TuiOptions): TuiHandle {
       contextLimit,
       ...(opts.version ? { version: opts.version } : {}),
       ...(wireTokens !== undefined ? { wireTokens } : {}),
-      ...(opts.ridotto ? { ridotto: opts.ridotto } : {}),
+      ...(ridotto ? { ridotto } : {}),
+      plan,
       ...(opts.interactive ? { input, onKey: handleKey } : {}),
       ...(opts.onInterrupt ? { onInterrupt: opts.onInterrupt } : {}),
       onAnswer: (value: "yes" | "no" | "always") => answer?.(value),
@@ -171,7 +177,13 @@ export function startTui(opts: TuiOptions): TuiHandle {
       paint();
     },
 
-    resetCost() {
+    setPlan(on) {
+      plan = on;
+      paint();
+    },
+
+    setSession(id) {
+      ridotto = id;
       state = { ...state, costUsd: null };
       paint();
     },

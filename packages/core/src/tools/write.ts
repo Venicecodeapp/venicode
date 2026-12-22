@@ -32,6 +32,7 @@ export const writeTool = defineTool({
     }
     if (existing === content) return `No change: ${path} already has this content.`;
 
+    await ctx.changes?.record(abs, content);
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, content, "utf8");
     ctx.readFiles.add(abs);

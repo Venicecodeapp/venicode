@@ -136,6 +136,23 @@ textarea {
 textarea:focus { outline: none; border-color: var(--paper-dim); }
 .composer-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .composer-hint { flex: 1; font-size: 11px; color: var(--paper-dim); }
+.toggle[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.composer.dropping textarea { border-color: var(--gold); }
+
+.attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.attachments[hidden] { display: none; }
+.attachment { position: relative; }
+.attachment img, .msg.user img {
+  display: block; height: 56px; max-width: 120px; object-fit: cover;
+  border: 1px solid var(--ink-line); border-radius: 6px;
+}
+.msg.user .pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.attachment button {
+  position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--ink-line);
+  background: var(--ink-raised); color: var(--paper); font-size: 11px; line-height: 1;
+}
+.msg.next { display: flex; align-items: center; gap: 12px; color: var(--paper-dim); font-size: 12px; }
 
 .primary {
   background: var(--venetian); color: #fff;
@@ -191,5 +208,6 @@ textarea:focus { outline: none; border-color: var(--paper-dim); }
   font-style: italic;
   border-top: 1px solid var(--ink-line);
   padding-top: 8px;
-  margin-top: 8px;
+  margin: 8px 0 14px;
 }
+.msg.undone { white-space: pre-wrap; font-style: normal; }

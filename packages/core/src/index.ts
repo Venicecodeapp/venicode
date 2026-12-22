@@ -1,5 +1,9 @@
 export { Agent } from "./agent.js";
-export type { AgentEvent, AgentOptions, AgentResult, ApprovalRequest } from "./agent.js";
+export type { AgentEvent, AgentOptions, AgentResult, ApprovalRequest, RunOptions } from "./agent.js";
+export { describeUndo } from "./changes.js";
+export type { UndoResult } from "./changes.js";
+export { asImage, loadImage, imageProblem } from "./images.js";
+export { withoutNotes } from "./notes.js";
 export { Charter, CharterError, DEFAULT_CHARTER, isPlainCommand, mentionsSecret } from "./charter.js";
 export type { CharterConfig, CharterRule, RuleSource, Decision, DecideContext, CharterLoadOptions } from "./charter.js";
 export { buildSystemPrompt, readPromissione, readGitContext } from "./prompt.js";

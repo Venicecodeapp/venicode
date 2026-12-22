@@ -53,6 +53,7 @@ export const editTool = defineTool({
       ? text.split(old_string).join(new_string)
       : text.replace(old_string, () => new_string); // a function, so "$&" or "$1" in new code is written as typed
 
+    await ctx.changes?.record(abs, updated);
     await writeFile(abs, updated, "utf8");
     return replace_all
       ? `Replaced ${count} occurrence(s) in ${path}.`

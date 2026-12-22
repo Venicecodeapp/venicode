@@ -85,9 +85,12 @@ venicode "<task>"            run one task and exit
 venicode --resume            continue the most recent session
 venicode --resume <id> "…"   continue a specific session
 venicode --sessions          list sessions recorded in this directory
+venicode --undo              undo the last task's changes to files
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
-  --model <id>            default: first catalogue model that can call tools
+  --model <id>            default: the catalogue's pick for code at your tier
+  --plan                  look around, change nothing, answer with a plan
+  --image <path>          send a picture with the task (repeat for more)
   --unbound               use the uncensored model
   --yes                   approve every call (hard denials still apply)
   --max-turns <n>         default 50
@@ -96,7 +99,9 @@ venicode --sessions          list sessions recorded in this directory
   --no-update-check       skip the version check
 ```
 
-In a session: `/help` `/charter` `/ledger` `/model` `/privacy` `/resume` `/clear` `/exit`.
+In a session: `/help` `/plan` `/go` `/undo` `/image` `/charter` `/ledger` `/cost` `/model`
+`/privacy` `/resume` `/clear` `/exit`. The [documentation](https://venicode.com/docs/terminal)
+explains each one.
 
 Enter sends. `\` or Alt-Enter starts another line, the up arrow walks history, and a
 paste stays a paste — it never submits itself, however many newlines it holds. Ctrl-C
@@ -171,7 +176,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 390 tests, no network, no API key
+pnpm test          # 413 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```

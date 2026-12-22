@@ -50,8 +50,13 @@
       </div>
 
       <form class="composer" id="composer">
-        <textarea id="input" rows="3" placeholder="Describe the change… (⌘↵ to send)"></textarea>
+        <div class="attachments" id="attachments" hidden></div>
+        <textarea id="input" rows="3" placeholder="Describe the change…"></textarea>
         <div class="composer-actions">
+          <button id="attach-btn" class="ghost small" type="button" title="PNG, JPEG or WebP. You can also paste or drop a picture.">Attach picture</button>
+          <input id="attach-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+          <button id="plan-btn" class="ghost small toggle" type="button" aria-pressed="false" title="Look around and answer with a plan. Nothing is changed.">Plan first</button>
+          <button id="undo-btn" class="ghost small" type="button" title="Put files back as they were before the last task that changed them. What commands did is not undone." hidden>Undo changes</button>
           <span class="composer-hint" id="composer-hint"></span>
           <button id="stop-btn" class="ghost" type="button" hidden>Stop</button>
           <button id="send-btn" class="primary" type="submit">Send</button>
