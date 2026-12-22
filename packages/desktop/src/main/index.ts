@@ -1,8 +1,8 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { Daybook, asImage, describeUndo, migrateUserDir, withoutNotes } from "@venicode/core";
-import { VeniceClient, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
-import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
+import { VeniceClient, VeniceHttpError, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
+import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
 
@@ -35,7 +35,9 @@ async function createWindow(): Promise<void> {
   // Never let the page navigate itself somewhere else, and open real links
   // in the user's browser rather than inside the app.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
+    // Web pages only: a model's answer can hold any link, and the system would
+    // open file:, smb: and every app's own scheme just as readily.
+    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -64,6 +66,7 @@ function registerHandlers(): void {
     ...config,
     apiKeySealed: null,
     hasApiKey: (await resolveApiKey(config)) !== null,
+    hasStoredKey: openApiKey(config.apiKeySealed) !== null,
   }));
 
   ipcMain.handle("config:set", async (_e, patch: Partial<AppConfig>) => {
@@ -75,14 +78,37 @@ function registerHandlers(): void {
     return { ok: true };
   });
 
-  ipcMain.handle("config:set-key", async (_e, key: string) => {
+  ipcMain.handle("config:set-key", async (_e, typed: unknown) => {
+    const key = String(typed ?? "").trim();
+    if (!key) return { ok: false, error: "Paste a key first." };
+
+    // Tried before it is stored: a key with a character missing should be
+    // found out here, not in the middle of the first task.
+    let said = "The key works.";
+    let checked = true;
+    try {
+      const { balanceUsd } = await new VeniceClient({ apiKey: key, retry: { retries: 1 } }).checkKey();
+      if (balanceUsd !== null) said += ` USD balance: $${balanceUsd.toFixed(2)}.`;
+    } catch (err) {
+      if (err instanceof VeniceHttpError && err.isAuth) {
+        return { ok: false, error: "Venice does not accept this key. Check that you copied all of it." };
+      }
+      checked = false;
+      said = `Saved, but not checked. ${(err as Error).message}`;
+    }
+
     const sealed = sealApiKey(key);
     if (!sealed) {
       return { ok: false, error: "This system cannot encrypt stored secrets. Use VENICE_API_KEY instead." };
     }
     config = { ...config, apiKeySealed: sealed };
     await saveConfig(config);
-    return { ok: true };
+    return { ok: true, checked, text: said };
+  });
+
+  ipcMain.handle("config:forget-key", async () => {
+    config = { ...config, apiKeySealed: null };
+    await saveConfig(config);
   });
 
   // The copy buttons on code blocks. The sandboxed renderer has no clipboard
@@ -134,6 +160,28 @@ function registerHandlers(): void {
       // For showing: what venicode added for the model is not what the user typed.
       const messages = db.messages.map((m) => (m.role === "user" ? { ...m, content: withoutNotes(m.content ?? "") } : m));
       return { ok: true, meta: db.info, messages, undoable: await db.changes.count() };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  ipcMain.handle("session:delete", async (_e, id: string) => {
+    if (session?.isRunning && session.sessionId === id) {
+      return { ok: false, error: "This session is running. Stop it first." };
+    }
+    if (!window) return { ok: false, error: "No window." };
+    const { response } = await dialog.showMessageBox(window, {
+      type: "question",
+      buttons: ["Delete", "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "Delete this session?",
+      detail: "Its record is removed for good, and with it the copies that undo needs. Your project's files stay as they are.",
+    });
+    if (response !== 0) return { ok: true, deleted: false };
+    try {
+      await Daybook.remove(config.cwd, id);
+      return { ok: true, deleted: true };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }

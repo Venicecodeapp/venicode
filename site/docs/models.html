@@ -92,10 +92,13 @@
 <p>This prints every model that meets the private tier and can call tools. It needs no key. Run it in a macOS or Linux terminal, or in Git Bash:</p>
 <div class="code"><pre tabindex="0"><code>node -e 'fetch("https://api.venice.ai/api/v1/models?type=text").then(r=>r.json()).then(({data})=>{for(const m of data){const s=m.model_spec;if(s.privacy==="private"&&s.capabilities.supportsFunctionCalling)console.log(m.id)}})'</code></pre></div>
 <p>For models that meet the <span class="tier tee">tee</span> tier, replace <code>s.privacy==="private"</code> with <code class="long">s.capabilities.supportsTeeAttestation</code>.</p>
-<p>In the desktop app, open <b>Settings</b> and press <b>Refresh catalogue</b>. The list shows every model that can call tools. The ones that don’t meet your tier are there too, but you can’t choose them.</p>
+<p>In the desktop app, open <b>Settings</b>. The list of models shows every model that can call tools. The ones that don’t meet your tier are there too, but you can’t choose them.</p>
 
 <h2 id="switch-during-a-session">Switch during a session <a class="anchor" href="#switch-during-a-session" aria-label="Link to this section">#</a></h2>
 <p>In the terminal, type <code>/model</code> to see the current model or <code>/model &lt;id&gt;</code> to change it. The new model is checked against your privacy tier first. If it falls short, you keep the one you had.</p>
+
+<h2 id="models-that-see-pictures">Models that see pictures <a class="anchor" href="#models-that-see-pictures" aria-label="Link to this section">#</a></h2>
+<p>To <a href="/docs/terminal#send-a-picture">send a picture</a>, the model has to accept images, and Venice’s list says which ones do. Venice’s default for code, <code>deepseek-v4-pro-0813</code>, doesn’t. On 22 December 2026, <code>qwen-3-8-27b</code> was Venice’s default for pictures, and it meets the <span class="tier private">private</span> tier. If you send a picture without naming a model, venicode picks one that can see it. Some models take only one picture at a time.</p>
 
 <h2 id="the-uncensored-model">The uncensored model <a class="anchor" href="#the-uncensored-model" aria-label="Link to this section">#</a></h2>
 <p><code>--unbound</code> uses the model Venice marks as its most uncensored. Permissions and privacy rules stay the same.</p>
@@ -120,6 +123,7 @@
       <li><a href="#models-to-start-with">Models to start with</a></li>
       <li><a href="#list-what-is-available">List what is available</a></li>
       <li><a href="#switch-during-a-session">Switch during a session</a></li>
+      <li><a href="#models-that-see-pictures">Models that see pictures</a></li>
       <li><a href="#the-uncensored-model">The uncensored model</a></li>
       <li><a href="#what-it-costs">What it costs</a></li>
     </ul>

@@ -11,12 +11,14 @@ const api = {
   copyText: (text: string) => ipcRenderer.invoke("clipboard:write", text),
   setConfig: (patch: unknown) => ipcRenderer.invoke("config:set", patch),
   setApiKey: (key: string) => ipcRenderer.invoke("config:set-key", key),
+  forgetApiKey: () => ipcRenderer.invoke("config:forget-key"),
   pickFolder: () => ipcRenderer.invoke("dialog:pick-folder"),
 
   listModels: () => ipcRenderer.invoke("venice:models"),
   listSessions: (cwd: string) => ipcRenderer.invoke("session:list", cwd),
   loadSession: (cwd: string, id: string) => ipcRenderer.invoke("session:load", { cwd, id }),
 
+  deleteSession: (id: string) => ipcRenderer.invoke("session:delete", id),
   undo: (id: string) => ipcRenderer.invoke("session:undo", id),
 
   start: (options: unknown) => ipcRenderer.invoke("session:start", options),

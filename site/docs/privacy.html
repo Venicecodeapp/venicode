@@ -89,9 +89,11 @@
 <ul>
   <li>what you type, and your project’s <a href="/docs/instructions">instruction files</a></li>
   <li>the contents of files the agent reads, its search results, and the output of commands it runs</li>
+  <li>pictures you attach, exactly as they are, including any location or camera details stored in the file</li>
   <li>the path of the project folder, your operating system and shell, the Git branch, and whether there are uncommitted changes</li>
 </ul>
 <p>venicode turns off Venice’s web search for these requests, so your prompt isn’t used to search the web.</p>
+<p>The desktop app also asks Venice whether a key works, and what the balance is, when you save one.</p>
 <p><b>To venicode.com</b>, from the terminal version only: a request for one small file that holds the latest version number, at most once a day. It carries no ID and doesn’t say which version you have. To turn it off, use <code>--no-update-check</code> or set <code>VENICODE_NO_UPDATE_CHECK=1</code>. It is also off in CI.</p>
 <p><b>To anyone else:</b> nothing from venicode itself. Commands you approve and MCP servers you start can use the network like any other program.</p>
 <p>There is no telemetry, no crash reporting and no account.</p>

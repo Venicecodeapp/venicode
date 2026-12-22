@@ -44,8 +44,35 @@
       <div class="transcript" id="transcript">
         <div class="empty" id="empty">
           <img src="mark.svg" alt="" class="empty-mark" width="56" height="56">
-          <h1>Your code never leaves unmasked.</h1>
-          <p>Choose a project folder and describe what you want changed.</p>
+          <div id="ready">
+            <h1>Your code never leaves unmasked.</h1>
+            <p>Describe what you want changed. You see every change before it happens.</p>
+          </div>
+          <div id="setup" hidden>
+            <h1>Three steps to your first task</h1>
+            <ol class="steps">
+              <li id="step-demo">
+                <h2>See it work</h2>
+                <p>A throwaway project and a recorded model. The files, the test run and the approvals are real.</p>
+                <button id="setup-demo" class="ghost" type="button">Run the demo</button>
+              </li>
+              <li id="step-key">
+                <h2>Add your Venice API key</h2>
+                <p>Venice runs the model and charges your account. The key is encrypted by your system and stays on this computer.</p>
+                <form class="key-form" id="setup-key-form">
+                  <input id="setup-key" type="password" placeholder="Paste your key" autocomplete="off" aria-label="Venice API key">
+                  <button class="primary" type="submit">Check and save</button>
+                </form>
+                <p class="result" id="setup-key-result" role="status"></p>
+                <button id="get-key" class="link" type="button">Get a key at venice.ai</button>
+              </li>
+              <li id="step-folder">
+                <h2>Choose your project</h2>
+                <p>The agent works in this folder. It asks before it changes a file or runs a command.</p>
+                <button id="setup-folder" class="ghost" type="button">Choose a folder…</button>
+              </li>
+            </ol>
+          </div>
         </div>
       </div>
 
@@ -102,11 +129,15 @@
         </label>
         <button id="refresh-models" class="ghost small" type="button">Refresh catalogue</button>
 
-        <label class="field">
-          <span>Venice API key</span>
-          <input id="api-key" type="password" placeholder="Paste to store in the OS keychain" autocomplete="off">
-        </label>
-        <p class="note" id="key-state">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
+        <form class="field" id="key-form">
+          <label for="api-key">Venice API key</label>
+          <span class="key-form">
+            <input id="api-key" type="password" placeholder="Paste a key" autocomplete="off">
+            <button class="ghost" type="submit">Check and save</button>
+            <button id="forget-key" class="ghost" type="button" hidden>Forget stored key</button>
+          </span>
+        </form>
+        <p class="note" id="key-state" role="status">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
       </div>
       <div class="dialog-actions">
         <button id="settings-close" class="primary" type="button">Done</button>

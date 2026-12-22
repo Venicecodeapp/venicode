@@ -92,6 +92,9 @@
 <p>If you refuse, the agent is told and should ask what you want instead. <b>Always this session</b> covers exactly what is on screen: this tool on this file, or this very command. For a file, that means later edits to it go through without showing you the diff. For a tool from an MCP server, it covers that tool with the same arguments.</p>
 <p>A very long diff is cut after 120 lines, and the last line says how many more there are. When you see that, refuse and ask for smaller steps, or look at the result with <code>git diff</code>.</p>
 
+<h2 id="look-don-t-touch">Look, don’t touch <a class="anchor" href="#look-don-t-touch" aria-label="Link to this section">#</a></h2>
+<p>In <a href="/docs/terminal#plan-first">plan mode</a> the agent can’t change anything. It isn’t offered the tools that write, and if it tries one anyway it is refused without asking you. Your own <code>allow</code> rules and <code>--yes</code> don’t change that.</p>
+
 <h2 id="what-is-never-allowed">What is never allowed <a class="anchor" href="#what-is-never-allowed" aria-label="Link to this section">#</a></h2>
 <p>These can’t be approved, and <code>--yes</code> doesn’t change them:</p>
 <ul>
@@ -160,6 +163,7 @@
     <ul>
       <li><a href="#the-default-rules">The default rules</a></li>
       <li><a href="#approving">Approving</a></li>
+      <li><a href="#look-don-t-touch">Look, don’t touch</a></li>
       <li><a href="#what-is-never-allowed">What is never allowed</a></li>
       <li><a href="#plain-commands">Plain commands</a></li>
       <li><a href="#change-the-rules">Change the rules</a></li>

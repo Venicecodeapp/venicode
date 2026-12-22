@@ -7,7 +7,6 @@ spike/out/
 *.log
 .DS_Store
 release/
-build/icon.icns
 .bauta/
 
 # Private planning notes: kept on the maintainer's machine, not published.

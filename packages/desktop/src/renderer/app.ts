@@ -18,6 +18,8 @@ interface ConfigPayload {
   model: string | null;
   tier: string;
   hasApiKey: boolean;
+  /** The app itself holds a key, rather than the environment or .env.local. */
+  hasStoredKey: boolean;
 }
 
 interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string }
@@ -30,11 +32,13 @@ declare global {
       copyText(text: string): Promise<void>;
       getConfig(): Promise<ConfigPayload>;
       setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean }>;
-      setApiKey(key: string): Promise<{ ok: boolean; error?: string }>;
+      setApiKey(key: string): Promise<{ ok: boolean; error?: string; checked?: boolean; text?: string }>;
+      forgetApiKey(): Promise<void>;
       pickFolder(): Promise<string | null>;
       listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
       listSessions(cwd: string): Promise<RidottoMeta[]>;
       loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: Message[]; undoable?: number }>;
+      deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
       start(options: {
         task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string;
@@ -64,11 +68,12 @@ const badge = $("badge");
 const modelLabel = $("model");
 const turnsLabel = $("turns");
 
-let config: ConfigPayload = { cwd: "", model: null, tier: "private", hasApiKey: false };
+let config: ConfigPayload = { cwd: "", model: null, tier: "private", hasApiKey: false, hasStoredKey: false };
 let running = false;
 let activeSessionId: string | null = null;
 /** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
 let demoRunning = false;
+let demoSeen = false;
 /** Plan mode: the next message is answered with a plan and changes nothing. */
 let plan = false;
 /** Whether the task that is running was sent in plan mode. */
@@ -111,9 +116,75 @@ function renderConfig(): void {
     select.append(option);
   }
   select.value = config.model ?? "";
-  $("key-state").textContent = config.hasApiKey
-    ? "A key is available. Env and .env.local take precedence over the stored one."
-    : "No key yet. Paste one here, or set VENICE_API_KEY.";
+  $("forget-key").hidden = !config.hasStoredKey;
+  $("key-state").className = "note";
+  $("key-state").textContent = !config.hasApiKey
+    ? "No key yet. Paste one here, or set VENICE_API_KEY."
+    : config.hasStoredKey
+      ? "A key is stored, encrypted by your system. VENICE_API_KEY and .env.local are used before it."
+      : "A key comes from VENICE_API_KEY or .env.local.";
+  renderSetup();
+}
+
+/** Until there is a key and a folder, the empty window says how to get them. */
+function renderSetup(): void {
+  // Looked up inside `empty`: while there is a transcript it is not in the page.
+  const part = (id: string): HTMLElement => empty.querySelector<HTMLElement>(`#${id}`)!;
+  const ready = config.hasApiKey && config.cwd !== "";
+  part("setup").hidden = ready;
+  part("ready").hidden = !ready;
+  empty.classList.toggle("setting-up", !ready);
+  part("step-demo").classList.toggle("done", demoSeen);
+  part("step-key").classList.toggle("done", config.hasApiKey);
+  part("step-folder").classList.toggle("done", config.cwd !== "");
+}
+
+/** Check a key with Venice and store it. Says what came of it in `result`. */
+async function saveKey(field: HTMLInputElement, result: HTMLElement): Promise<void> {
+  const key = field.value.trim();
+  if (!key) return;
+  result.classList.remove("good", "bad");
+  result.textContent = "Checking with Venice…";
+  const saved = await window.venicode.setApiKey(key);
+  if (saved.ok) {
+    field.value = "";
+    config = await window.venicode.getConfig();
+    renderConfig();
+    void refreshModels();
+  }
+  if (!saved.ok || saved.checked) result.classList.add(saved.ok ? "good" : "bad");
+  result.textContent = saved.text ?? saved.error ?? "The key could not be stored.";
+}
+
+async function pickFolder(): Promise<void> {
+  if (running) return;
+  const picked = await window.venicode.pickFolder();
+  if (!picked) return;
+  config = { ...config, cwd: picked };
+  // A project can bring its own key in .env.local.
+  config = await window.venicode.getConfig();
+  newSession();
+  renderConfig();
+  if (config.hasApiKey) input.focus();
+}
+
+/** An empty window, ready for a new session. */
+function newSession(): void {
+  activeSessionId = null;
+  setUndoable(0);
+  turn = 0;
+  costUsd = null;
+  renderTurns();
+  clearTranscript();
+  transcript.append(empty);
+  void refreshSessions();
+}
+
+function runDemo(): void {
+  if (running) return;
+  newSession();
+  line("msg system", "Demo: a throwaway project and a recorded model. Everything else is real.");
+  void send("", { demo: true });
 }
 
 function clearTranscript(): void {
@@ -249,7 +320,7 @@ let costUsd: number | null = null;
 
 function renderTurns(): void {
   const cost = costUsd === null ? "" : `$${costUsd.toFixed(costUsd < 1 ? 4 : 2)}`;
-  turnsLabel.textContent = [turn > 0 ? `turn ${turn}` : "", cost].filter(Boolean).join(" · ");
+  turnsLabel.textContent = [turn > 0 ? `turn ${turn}` : "", cost].filter(Boolean).join(" · ") || "idle";
 }
 
 const pendingTools = new Map<string, HTMLElement>();
@@ -382,7 +453,19 @@ async function refreshSessions(): Promise<void> {
     sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}`;
     btn.append(sub);
     btn.onclick = () => void openSession(meta);
-    li.append(btn);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "delete";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Delete session: ${meta.task || meta.id}`);
+    remove.onclick = async () => {
+      const result = await window.venicode.deleteSession(meta.id);
+      if (!result.ok) line("msg error", result.error ?? "The session could not be deleted.");
+      if (!result.deleted) return;
+      if (meta.id === activeSessionId) newSession();
+      else await refreshSessions();
+    };
+    li.append(btn, remove);
     list.append(li);
   }
 }
@@ -457,20 +540,19 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
   if (!demoRunning && result.model) modelLabel.textContent = result.model;
 }
 
-/** After a plan: one click carries it out. */
-function offerToGoAhead(): void {
-  const row = line("msg next", "Nothing was changed. Say what to change in the plan, or");
-  const go = document.createElement("button");
-  go.type = "button";
-  go.className = "primary";
-  go.textContent = "Go ahead";
-  go.onclick = () => {
+/** A line with one button: the obvious next step. */
+function offer(text: string, label: string, next: () => void): void {
+  const row = line("msg next", text);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary";
+  button.textContent = label;
+  button.onclick = () => {
     if (running) return;
     row.remove();
-    setPlan(false);
-    void send("Go ahead with the plan.");
+    next();
   };
-  row.append(go);
+  row.append(button);
   transcript.scrollTop = transcript.scrollHeight;
 }
 
@@ -479,8 +561,10 @@ function endRun(): void {
   closeApproval();
   if (demoRunning) {
     demoRunning = false;
+    demoSeen = true;
     activeSessionId = null;
     renderConfig();
+    if (!config.hasApiKey || !config.cwd) offer("That was the demo. Next, set it up for your own project.", "Continue", newSession);
   }
 }
 
@@ -504,7 +588,12 @@ function wire(): void {
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
-    if (planned && result.reason === "stop") offerToGoAhead();
+    if (planned && result.reason === "stop") {
+      offer("Nothing was changed. Say what to change in the plan, or", "Go ahead", () => {
+        setPlan(false);
+        void send("Go ahead with the plan.");
+      });
+    }
     endRun();
     setUndoable(result.undoable);
     void refreshSessions();
@@ -562,49 +651,47 @@ function wire(): void {
 
   stopBtn.onclick = () => void window.venicode.abort();
 
-  $("demo-btn").onclick = () => {
-    if (running) return;
-    clearTranscript();
-    activeSessionId = null;
-    setUndoable(0);
-    line("msg system", "Demo: a throwaway project and a scripted model. Everything else is real.");
-    void send("", { demo: true });
-  };
-
+  $("demo-btn").onclick = runDemo;
+  $("setup-demo").onclick = runDemo;
   $("new-btn").onclick = () => {
-    if (running) return;
-    activeSessionId = null;
-    setUndoable(0);
-    turn = 0;
-    costUsd = null;
-    renderTurns();
-    clearTranscript();
-    transcript.append(empty);
-    void refreshSessions();
+    if (!running) newSession();
+  };
+  $("folder-btn").onclick = () => void pickFolder();
+  $("setup-folder").onclick = () => void pickFolder();
+  $("get-key").onclick = () => void window.open("https://venice.ai/settings/api", "_blank");
+  $("setup-key-form").onsubmit = (e) => {
+    e.preventDefault();
+    void saveKey($<HTMLInputElement>("setup-key"), $("setup-key-result"));
   };
 
-  $("folder-btn").onclick = async () => {
-    const picked = await window.venicode.pickFolder();
-    if (!picked) return;
-    config = { ...config, cwd: picked };
-    activeSessionId = null;
-    setUndoable(0);
-    renderConfig();
-    await refreshSessions();
+  $("settings-btn").onclick = () => {
+    $("settings").hidden = false;
+    if (config.hasApiKey && !modelsLoaded) void refreshModels();
   };
-
-  $("settings-btn").onclick = () => { $("settings").hidden = false; };
-  $("settings-close").onclick = async () => {
-    $("settings").hidden = true;
-    const key = $<HTMLInputElement>("api-key").value.trim();
-    if (key) {
-      const stored = await window.venicode.setApiKey(key);
-      $<HTMLInputElement>("api-key").value = "";
-      if (!stored.ok) line("msg error", stored.error ?? "Could not store the key.");
-    }
+  $("key-form").onsubmit = (e) => {
+    e.preventDefault();
+    void saveKey($<HTMLInputElement>("api-key"), $("key-state"));
+  };
+  $("forget-key").onclick = async () => {
+    await window.venicode.forgetApiKey();
     config = await window.venicode.getConfig();
     renderConfig();
   };
+  const closeSettings = async () => {
+    // A key pasted but not saved is still meant to be used.
+    const field = $<HTMLInputElement>("api-key");
+    if (field.value.trim()) {
+      await saveKey(field, $("key-state"));
+      if (field.value) return; // refused: stay, so the reason can be read
+    }
+    $("settings").hidden = true;
+  };
+  $("settings-close").onclick = () => void closeSettings();
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || $("settings").hidden) return;
+    $<HTMLInputElement>("api-key").value = "";
+    $("settings").hidden = true;
+  });
 
   $<HTMLSelectElement>("tier").onchange = async (e) => {
     const tier = (e.target as HTMLSelectElement).value;
@@ -625,6 +712,9 @@ function wire(): void {
   $("refresh-models").onclick = () => void refreshModels();
 }
 
+/** The catalogue has been fetched since the app opened. */
+let modelsLoaded = false;
+
 async function refreshModels(): Promise<void> {
   const result = await window.venicode.listModels();
   const select = $<HTMLSelectElement>("model-select");
@@ -632,6 +722,7 @@ async function refreshModels(): Promise<void> {
     $("key-state").textContent = result.error ?? "Could not reach Venice.";
     return;
   }
+  modelsLoaded = true;
   select.replaceChildren();
   const auto = document.createElement("option");
   auto.value = "";

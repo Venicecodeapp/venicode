@@ -71,12 +71,13 @@
 <p>There are no installers yet. <a href="/docs/install#start-the-desktop-app">Install</a> shows how to start it from source.</p>
 
 <h2 id="first-run">First run <a class="anchor" href="#first-run" aria-label="Link to this section">#</a></h2>
+<p>Until it is set up, the app shows three steps:</p>
 <ol>
-  <li>Press <b>Run the demo</b>. It needs no key and works in a throwaway folder, so you can see an approval before anything of yours is involved.</li>
-  <li>Open <b>Settings</b>. Paste your Venice API key, press <b>Done</b>, then open it again, press <b>Refresh catalogue</b> and <a href="/docs/models">choose a model</a>.</li>
-  <li>Press <b>Choose a folder…</b> and pick your project.</li>
-  <li>Describe the change and press <b>Send</b>, or <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac).</li>
+  <li><b>See it work.</b> Press <b>Run the demo</b>. It needs no key and works in a throwaway folder, so you can see an approval before anything of yours is involved.</li>
+  <li><b>Add your Venice API key.</b> Paste it and press <b>Check and save</b>. The app asks Venice whether the key works before it stores it.</li>
+  <li><b>Choose your project.</b> Pick the folder the agent should work in.</li>
 </ol>
+<p>Then describe the change and press <b>Send</b>, or <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac). The app uses Venice’s own pick for code. To use another model or privacy tier, open <b>Settings</b>. See <a href="/docs/models">Choose a model</a>.</p>
 
 <h2 id="approvals">Approvals <a class="anchor" href="#approvals" aria-label="Link to this section">#</a></h2>
 <p>When the agent wants to change a file or run a command, the app shows the diff or the command and waits. There is no time limit and no default answer.</p>
@@ -95,11 +96,11 @@
 </ul>
 
 <h2 id="sessions">Sessions <a class="anchor" href="#sessions" aria-label="Link to this section">#</a></h2>
-<p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one.</p>
+<p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one. To delete one for good, point at it and press <b>×</b>. Your project’s files stay as they are.</p>
 <p>Continuing sends the earlier conversation again, with the model and tier in Settings now. If that tier is weaker than the one the session was recorded at, the app says so and sends nothing.</p>
 
 <h2 id="your-key">Your key <a class="anchor" href="#your-key" aria-label="Link to this section">#</a></h2>
-<p>The key is encrypted by your operating system before it is saved. If your system can’t encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead.</p>
+<p><b>Forget stored key</b> in <b>Settings</b> removes it again. The key is encrypted by your operating system before it is saved. If your system can’t encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead.</p>
 
 <h2 id="what-only-the-terminal-has">What only the terminal has <a class="anchor" href="#what-only-the-terminal-has" aria-label="Link to this section">#</a></h2>
 <ul>
