@@ -142,7 +142,7 @@ function wrap(server: string, client: Client, descriptor: McpToolDescriptor): To
     // The server owns the schema. We pass arguments through unchanged rather
     // than re-deriving a zod type from JSON Schema: a lossy translation here
     // would reject valid calls the server would have accepted.
-    schema: z.record(z.unknown()).default({}),
+    schema: z.record(z.string(), z.unknown()).default({}),
     jsonSchema: isSchemaObject(descriptor.inputSchema)
       ? descriptor.inputSchema
       : { type: "object", properties: {} },

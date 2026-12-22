@@ -1,4 +1,4 @@
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 import type { ToolDef } from "@venicode/venice";
 import type { Tool } from "./types.js";
 import { readTool } from "./read.js";
@@ -35,12 +35,22 @@ export class ToolRegistry {
       function: {
         name: t.name,
         description: t.description,
-        parameters:
-          t.jsonSchema ??
-          (zodToJsonSchema(t.schema, { target: "openApi3" }) as Record<string, unknown>),
+        parameters: t.jsonSchema ?? toJsonSchema(t.schema),
       },
     }));
   }
+}
+
+/** `input`: the model fills in arguments, so a field with a default is optional. */
+function toJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const { $schema: _dialect, ...rest } = z.toJSONSchema(schema, {
+    io: "input",
+    // zod states the largest safe integer as a limit; to a model it is noise.
+    override: ({ jsonSchema }) => {
+      if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
+    },
+  });
+  return { ...rest, additionalProperties: false };
 }
 
 export { readTool, writeTool, editTool, bashTool, globTool, grepTool };
