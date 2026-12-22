@@ -2,7 +2,7 @@ import type { Message, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
-import { Charter, type Decision, type DecideContext } from "./charter.js";
+import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, type LedgerOptions } from "./ledger.js";
@@ -355,6 +355,9 @@ export class Agent {
   private targetOf(toolName: string, input: unknown): { target: string; context: DecideContext } {
     const data = input as Record<string, unknown>;
     if (toolName === "bash") return { target: String(data.command ?? ""), context: {} };
+    // Somebody else's tool: all we know is what it was asked, so that is what
+    // a rule matches and what "always" covers.
+    if (!PATH_TOOLS.has(toolName)) return { target: JSON.stringify(data ?? {}), context: {} };
     const p = data.path;
     if (typeof p !== "string" || p === "") return { target: "", context: {} };
     const abs = resolvePath(this.opts.cwd, p);

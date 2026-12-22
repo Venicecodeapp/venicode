@@ -7,7 +7,8 @@ import {
   PrivacyUnavailableError,
   isTier,
   parseTier,
-  tierRank,
+  pickCodingModel,
+  weakensTier,
   VeniceHttpError,
 } from "@venicode/venice";
 import {
@@ -51,7 +52,7 @@ ${bold("venicode")} — masked coding agent
   venicode --demo                run the agent on a throwaway project, no API key needed
 
 Options
-  --model <id>       model to use (default: picked from the catalogue)
+  --model <id>       model to use (default: the catalogue's pick for code at your tier)
   --privacy <tier>   open | private | tee | sealed   (default: private)
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
@@ -138,7 +139,7 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   const recordedTier = reopened && isTier(reopened.info.tier) ? reopened.info.tier : null;
-  if (recordedTier && requestedTier && tierRank(requestedTier) < tierRank(recordedTier)) {
+  if (requestedTier && weakensTier(recordedTier, requestedTier)) {
     process.stderr.write(
       `${red("Refusing to run.")} This ridotto was recorded at "${recordedTier}"; resuming at "${requestedTier}" would resend its transcript at a weaker tier.
 ` +
@@ -172,9 +173,9 @@ export async function main(argv: string[]): Promise<number> {
       chosenModel = uncensored.id;
     }
     if (!chosenModel) {
-      const candidate = [...models.values()].find((m) => m.supportsFunctionCalling);
+      const candidate = pickCodingModel(models, tier);
       if (!candidate) {
-        process.stderr.write(`${red("No model in the catalogue supports tool calling.")}\n`);
+        process.stderr.write(`${red(`No model in the catalogue meets "${tier}" and can call tools.`)}\n`);
         return 1;
       }
       chosenModel = candidate.id;
@@ -209,9 +210,20 @@ export async function main(argv: string[]): Promise<number> {
   }
   let model: string = chosenModel;
 
+  // Before anything is recorded or started: a charter that cannot be read
+  // stops the run, and should not leave an empty session behind.
+  const charter = await Charter.load(cwd);
+  if (charter.ignoredRules.length > 0) {
+    process.stderr.write(
+      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .venicode/charter.json.`)} ` +
+        `${dim("A project can only tighten the charter; put rules you trust in ~/.venicode/charter.json.")}\n`,
+    );
+  }
+
   let daybook: Daybook;
   if (reopened) {
     daybook = reopened;
+    await daybook.raiseTier(tier);
     process.stdout.write(
       `${dim(`resumed ridotto ${daybook.id} — ${daybook.messages.length} messages, ${daybook.info.turns} turns`)}\n`,
     );
@@ -229,13 +241,6 @@ export async function main(argv: string[]): Promise<number> {
     process.stdout.write(`${dim(`${mcp.tools().length} MCP tools available`)}\n`);
   }
 
-  const charter = await Charter.load(cwd);
-  if (charter.ignoredRules.length > 0) {
-    process.stderr.write(
-      `${yellow(`Ignored ${charter.ignoredRules.length} allow rule(s) in .venicode/charter.json.`)} ` +
-        `${dim("A project can only tighten the charter; put rules you trust in ~/.venicode/charter.json.")}\n`,
-    );
-  }
   const registry = new ToolRegistry([...DEFAULT_TOOLS, ...mcp.tools()]);
 
   // The full-screen interface needs a real terminal. In a pipe, a CI job or
@@ -392,6 +397,7 @@ export async function main(argv: string[]): Promise<number> {
             continue;
           }
           tier = result.setTier;
+          await daybook.raiseTier(tier);
           client = new VeniceClient({ apiKey, tier });
           tui!.setTier(tier);
           agent = makeAgent();

@@ -3,6 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import picomatch from "picomatch";
 import { projectFile, userDir } from "./appdir.js";
+import { isPlainCommand, staysInProject } from "./command.js";
+
+export { isPlainCommand };
 
 export type Decision = "allow" | "ask" | "deny";
 
@@ -10,7 +13,11 @@ export interface CharterRule {
   tool: string;
   match: string;
   decision: Decision;
+  /** Whose rule it is. Rules without one count as built in. */
+  source?: RuleSource;
 }
+
+export type RuleSource = "built-in" | "user" | "project";
 
 export interface CharterConfig {
   version: number;
@@ -32,10 +39,16 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "read", match: "**", decision: "allow" },
     { tool: "glob", match: "**", decision: "allow" },
     { tool: "grep", match: "**", decision: "allow" },
-    { tool: "bash", match: "git status*", decision: "allow" },
-    { tool: "bash", match: "git diff*", decision: "allow" },
-    { tool: "bash", match: "git log*", decision: "allow" },
-    { tool: "bash", match: "ls*", decision: "allow" },
+    // Two rules each, because "git diff*" would also be "git difftool", which
+    // runs any program it is given.
+    { tool: "bash", match: "git status", decision: "allow" },
+    { tool: "bash", match: "git status *", decision: "allow" },
+    { tool: "bash", match: "git diff", decision: "allow" },
+    { tool: "bash", match: "git diff *", decision: "allow" },
+    { tool: "bash", match: "git log", decision: "allow" },
+    { tool: "bash", match: "git log *", decision: "allow" },
+    { tool: "bash", match: "ls", decision: "allow" },
+    { tool: "bash", match: "ls *", decision: "allow" },
     { tool: "bash", match: "**", decision: "ask" },
     { tool: "write", match: "**", decision: "ask" },
     { tool: "edit", match: "**", decision: "ask" },
@@ -57,7 +70,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
 };
 
 /** Tools whose target is a path, and so are subject to path rules. */
-const PATH_TOOLS = new Set(["read", "write", "edit", "glob", "grep"]);
+export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "glob", "grep"]);
 
 /**
  * Shell text that names a secret. Best effort, and documented as such: a
@@ -84,21 +97,9 @@ const SECRET_IN_COMMAND = [
 ];
 
 export function mentionsSecret(command: string): boolean {
-  return SECRET_IN_COMMAND.some((re) => re.test(command));
-}
-
-/**
- * Anything that makes one command line do more than one thing, or reach
- * beyond its own arguments. Allow rules are prefix patterns ("git status*"),
- * so without this `git status; rm -rf src` would ride on the first word.
- */
-const SHELL_META = /[;&|`<>\n\r]|\$[({A-Za-z_]/;
-
-/** Options that turn an otherwise read-only git or ls into a writer or a reader of files outside the repo. */
-const RISKY_OPTIONS = /(?:^|\s)--(?:output|no-index|ext-diff|textconv|exec)\b|(?:^|\s)-c\s/;
-
-export function isPlainCommand(command: string): boolean {
-  return !SHELL_META.test(command) && !RISKY_OPTIONS.test(command);
+  // Also with the quoting taken out: `cat .e"n"v` names .env too.
+  const bare = command.replace(/["'\\]/g, "");
+  return SECRET_IN_COMMAND.some((re) => re.test(command) || re.test(bare));
 }
 
 export interface DecideContext {
@@ -129,19 +130,24 @@ export class Charter {
    * may allow), then the project's .venicode/charter.json (may only ask or
    * deny; a project still on the old .bauta/ folder is read from there).
    * Hard denials from all three add up; none can remove a built-in one.
+   *
+   * A file that cannot be understood stops the run. Skipping it would drop
+   * whatever it forbids without anyone noticing.
    */
   static async load(cwd: string, opts: CharterLoadOptions = {}): Promise<Charter> {
     const user = await readCharterFile(join(userDir(opts.home ?? homedir()), "charter.json"));
     const project = await readCharterFile(await projectFile(cwd, "charter.json"));
 
-    const projectRules = project?.rules ?? [];
+    const from = (rules: CharterRule[] | undefined, source: RuleSource): CharterRule[] =>
+      (rules ?? []).map(({ tool, match, decision }) => ({ tool, match, decision, source }));
+    const projectRules = from(project?.rules, "project");
     const ignored = projectRules.filter((r) => r.decision === "allow");
 
     const charter = new Charter({
       version: 1,
       rules: [
-        ...DEFAULT_CHARTER.rules,
-        ...(user?.rules ?? []),
+        ...from(DEFAULT_CHARTER.rules, "built-in"),
+        ...from(user?.rules, "user"),
         ...projectRules.filter((r) => r.decision !== "allow"),
       ],
       denyAlways: [
@@ -162,23 +168,43 @@ export class Charter {
     if (context.realTarget && this.isDeniedAlways(tool, context.realTarget)) return "deny";
     if (this.sessionAllows.has(`${tool}:${target}`)) return "allow";
 
-    let best: { score: number; decision: Decision } | null = null;
-    for (const rule of this.config.rules) {
-      if (rule.tool !== tool) continue;
-      if (!matches(tool, rule.match, target)) continue;
-      const score = specificity(rule.match);
-      if (!best || score > best.score || (score === best.score && stricter(rule.decision, best.decision))) {
-        best = { score, decision: rule.decision };
-      }
-    }
-    // Unknown tools are not implicitly trusted.
-    let decision = best?.decision ?? "ask";
+    // The user's own rules replace the built-in ones; within each, the most
+    // specific rule wins. Unknown tools are not implicitly trusted.
+    const rule = this.best("user", tool, target) ?? this.best("built-in", tool, target);
+    let decision = rule?.decision ?? "ask";
 
-    // Allow rules for the shell are prefixes; they only cover a plain command.
-    if (decision === "allow" && tool === "bash" && !isPlainCommand(target)) decision = "ask";
+    if (decision === "allow" && tool === "bash") {
+      // An allow rule for the shell covers one plain command, never a chain.
+      // The built-in ones also stop at the edge of the project.
+      const builtIn = (rule?.source ?? "built-in") === "built-in";
+      if (!isPlainCommand(target) || (builtIn && !staysInProject(target))) decision = "ask";
+    }
     // "read: **" means the project. Anything outside it is the user's to hand over.
     if (decision === "allow" && PATH_TOOLS.has(tool) && context.outsideProject) decision = "ask";
+
+    // The project speaks last and can only be stricter: neither a built-in
+    // rule nor one of the user's may be weakened by a file in the repository.
+    const project = this.best("project", tool, target);
+    if (project && stricter(project.decision, decision)) decision = project.decision;
     return decision;
+  }
+
+  /** One side's rules in the order they are tried, for showing them. */
+  rulesFrom(source: RuleSource): CharterRule[] {
+    return this.config.rules
+      .filter((rule) => (rule.source ?? "built-in") === source)
+      .sort((a, b) => specificity(b.match) - specificity(a.match));
+  }
+
+  private best(source: RuleSource, tool: string, target: string): CharterRule | null {
+    let best: CharterRule | null = null;
+    for (const rule of this.config.rules) {
+      if ((rule.source ?? "built-in") !== source || rule.tool !== tool) continue;
+      if (!matches(tool, rule.match, target)) continue;
+      const lead = best ? specificity(rule.match) - specificity(best.match) : 1;
+      if (!best || lead > 0 || (lead === 0 && stricter(rule.decision, best.decision))) best = rule;
+    }
+    return best;
   }
 
   /** Hard denials exist so that "yes to everything" still cannot leak secrets. */
@@ -203,21 +229,63 @@ export class Charter {
 }
 
 function matches(tool: string, pattern: string, target: string): boolean {
-  // Shell commands are not paths: `/` carries no structure, so picomatch's
-  // segment rules would make patterns like "*rm -rf /*" behave surprisingly.
-  if (tool === "bash") return commandRegex(pattern).test(target);
+  // Commands and the arguments of an MCP tool are not paths: `/` carries no
+  // structure there, so picomatch's segment rules would surprise.
+  if (!PATH_TOOLS.has(tool)) return commandRegex(pattern).test(target);
+  // A search with no folder named has an empty target: the project itself.
+  if (pattern === "**") return true;
   // Case-insensitive: macOS and Windows filesystems are, so ".ENV.LOCAL" opens
   // .env.local. Absolute paths lose their leading slash so "**/.ssh/**" also
   // covers /Users/me/.ssh/id_ed25519.
   return picomatch(pattern, { dot: true, nocase: true })(target.replace(/\\/g, "/").replace(/^\/+/, ""));
 }
 
-async function readCharterFile(path: string): Promise<Partial<CharterConfig> | null> {
-  try {
-    return JSON.parse(await readFile(path, "utf8")) as Partial<CharterConfig>;
-  } catch {
-    return null;
+/** A charter file that exists but cannot be used. */
+export class CharterError extends Error {
+  override readonly name = "CharterError";
+  constructor(readonly path: string, problem: string) {
+    super(`${path}: ${problem} Nothing runs until this is fixed, because the rules in it would be ignored.`);
   }
+}
+
+async function readCharterFile(path: string): Promise<Partial<CharterConfig> | null> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new CharterError(path, `could not be read (${(err as Error).message}).`);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.replace(/^\uFEFF/, "")); // Notepad may add a byte order mark
+  } catch (err) {
+    throw new CharterError(path, `is not valid JSON (${(err as Error).message.replace(/\s+/g, " ")}).`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new CharterError(path, 'must be an object with "rules" and "denyAlways".');
+  }
+
+  const { rules = [], denyAlways = [] } = parsed as { rules?: unknown; denyAlways?: unknown };
+  if (!Array.isArray(rules)) throw new CharterError(path, '"rules" must be a list.');
+  rules.forEach((rule: unknown, i) => {
+    const r = (rule ?? {}) as Partial<CharterRule>;
+    if (typeof r.tool !== "string" || typeof r.match !== "string" || !isDecision(r.decision)) {
+      throw new CharterError(path, `rule ${i + 1} needs "tool", "match" and a "decision" of allow, ask or deny.`);
+    }
+  });
+  if (!Array.isArray(denyAlways)) throw new CharterError(path, '"denyAlways" must be a list.');
+  denyAlways.forEach((entry: unknown, i) => {
+    if (typeof entry !== "string" || !/^[^:]+:./.test(entry)) {
+      throw new CharterError(path, `"denyAlways" entry ${i + 1} must look like "read:secrets/**".`);
+    }
+  });
+  return { rules: rules as CharterRule[], denyAlways: denyAlways as string[] };
+}
+
+function isDecision(value: unknown): value is Decision {
+  return value === "allow" || value === "ask" || value === "deny";
 }
 
 function commandRegex(pattern: string): RegExp {

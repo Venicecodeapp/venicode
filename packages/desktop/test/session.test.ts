@@ -1,0 +1,112 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Daybook } from "@venicode/core";
+import { replayText, replayToolCalls } from "@venicode/venice";
+import type { BrowserWindow } from "electron";
+import { DesktopSession } from "../src/main/session.js";
+
+vi.mock("electron", () => ({ dialog: {} }));
+
+/** The window, reduced to what the main process sends it. */
+function fakeWindow() {
+  const sent: { channel: string; payload: any }[] = [];
+  const waiting: { channel: string; resolve: (payload: any) => void }[] = [];
+  const window = {
+    isDestroyed: () => false,
+    webContents: {
+      send(channel: string, payload: unknown) {
+        sent.push({ channel, payload });
+        const i = waiting.findIndex((w) => w.channel === channel);
+        if (i !== -1) waiting.splice(i, 1)[0]!.resolve(payload);
+      },
+    },
+  };
+  return {
+    window: window as unknown as BrowserWindow,
+    sent,
+    next: (channel: string) => new Promise<any>((resolve) => waiting.push({ channel, resolve })),
+  };
+}
+
+let replies: string[];
+let requests: string[];
+
+beforeEach(() => {
+  replies = [];
+  requests = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requests.push(String(url));
+    if (String(url).includes("/models")) {
+      return Response.json({
+        data: [{ id: "m", model_spec: { privacy: "private", capabilities: { supportsFunctionCalling: true, supportsTeeAttestation: true } } }],
+      });
+    }
+    return new Response(replies.shift(), { headers: { "content-type": "text/event-stream" } });
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const project = () => mkdtemp(join(tmpdir(), "venicode-desktop-"));
+const start = { task: "go", model: "m", apiKey: "k", demo: false } as const;
+
+describe("continuing a session on the desktop", () => {
+  it("is refused at a weaker tier than it was recorded at, before anything is sent", async () => {
+    const cwd = await project();
+    const { id } = await Daybook.create(cwd, { cwd, model: "m", tier: "tee", task: "t" });
+    const session = new DesktopSession(fakeWindow().window);
+
+    const result = await session.start({ ...start, cwd, tier: "private", resumeId: id });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("weaker tier");
+    expect(requests).toEqual([]);
+    expect(session.isRunning).toBe(false);
+  });
+
+  it("at a stronger tier is allowed, and is remembered", async () => {
+    const cwd = await project();
+    const { id } = await Daybook.create(cwd, { cwd, model: "m", tier: "private", task: "t" });
+    const { window, next } = fakeWindow();
+    replies = [replayText("done")];
+    const finished = next("agent:finished");
+    expect((await new DesktopSession(window).start({ ...start, cwd, tier: "tee", resumeId: id })).ok).toBe(true);
+    await finished;
+    expect((await Daybook.open(cwd, id)).info.tier).toBe("tee");
+  });
+
+  it('"always this session" still holds for the next message, not for another session', async () => {
+    const cwd = await project();
+    const { window, sent, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    const run = async (resumeId: string | null) => {
+      replies.push(replayToolCalls([{ name: "bash", args: { command: "echo hi" } }]), replayText("done"));
+      const finished = next("agent:finished");
+      const { sessionId } = await session.start({ ...start, cwd, tier: "private", resumeId });
+      await finished;
+      return sessionId!;
+    };
+    const asked = () => sent.filter((s) => s.channel === "approval:request").length;
+
+    void next("approval:request").then((req) => session.respond(req.id, "always"));
+    const id = await run(null);
+    expect(asked()).toBe(1);
+    await run(id);
+    expect(asked()).toBe(1);
+
+    void next("approval:request").then((req) => session.respond(req.id, "no"));
+    await run(null);
+    expect(asked()).toBe(2);
+  });
+
+  it("a broken charter is an answer, not a stuck window", async () => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const cwd = await project();
+    await mkdir(join(cwd, ".venicode"));
+    await writeFile(join(cwd, ".venicode", "charter.json"), "{ nope");
+    const session = new DesktopSession(fakeWindow().window);
+    await expect(session.start({ ...start, cwd, tier: "private" })).rejects.toThrow(/charter\.json/);
+    expect(session.isRunning).toBe(false);
+    expect(await Daybook.list(cwd)).toEqual([]);
+  });
+});

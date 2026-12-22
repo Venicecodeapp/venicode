@@ -74,7 +74,7 @@
 <div class="code output"><pre tabindex="0"><code>.venicode/ridotto/20261222-101500-3fa1/
   daybook.jsonl   every message, in order
   meta.json       the first task, the model, the tier, the dates</code></pre></div>
-<div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode doesn’t add it to your <code>.gitignore</code>, so do that yourself:</p>
+<div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode puts a <code>.gitignore</code> inside the folder that covers everything in it, so Git leaves it out by itself. If you committed sessions before, or use another version control system, exclude the folder yourself:</p>
 <div class="code"><p class="code-label">.gitignore</p><pre tabindex="0"><code>.venicode/ridotto/</code></pre></div></div>
 
 <h2 id="resume-one">Resume one <a class="anchor" href="#resume-one" aria-label="Link to this section">#</a></h2>
@@ -84,7 +84,7 @@ venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"</cod
 <p>The first line lists the sessions in this folder. The second reopens the latest and carries on with it. The third reopens a particular one with a new task.</p>
 <p>A few things to know:</p>
 <ul>
-  <li><b>The tier comes back with it.</b> Resuming sends the earlier conversation again, so the terminal refuses to resume at a weaker tier than the session was recorded at. The <a href="/docs/desktop#sessions">desktop app doesn’t check this yet</a>.</li>
+  <li><b>The tier comes back with it.</b> Resuming sends the earlier conversation again, so venicode refuses to resume at a weaker tier than the strongest one the session has used.</li>
   <li><b>The model comes back with it</b>, unless you name another with <code>--model</code>.</li>
   <li><b>Permissions don’t.</b> Anything you allowed “for this session” has to be allowed again, and the agent must read a file again before it may edit it.</li>
 </ul>

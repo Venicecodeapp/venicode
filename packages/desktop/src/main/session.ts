@@ -16,7 +16,7 @@ import {
   type ApprovalRequest,
   type McpConfig,
 } from "@venicode/core";
-import { VeniceClient, type PrivacyTier } from "@venicode/venice";
+import { VeniceClient, weakensTier, type PrivacyTier } from "@venicode/venice";
 import { createDemoClient } from "./demo.js";
 
 export type ApprovalDecision = "yes" | "no" | "always";
@@ -45,6 +45,11 @@ export class DesktopSession {
   private daybook: Daybook | null = null;
   private mcp: McpHub | null = null;
   private running = false;
+  /**
+   * What "always this session" was said to. Every message starts a new run
+   * with a freshly loaded charter, so the answers are kept here and handed on.
+   */
+  private allowed: { session: string; tool: string; target: string }[] = [];
 
   constructor(private readonly window: BrowserWindow) {}
 
@@ -62,6 +67,30 @@ export class DesktopSession {
 
   async start(options: StartOptions): Promise<{ ok: boolean; error?: string; sessionId?: string }> {
     if (this.running) return { ok: false, error: "A task is already running." };
+    // Taken before the first await, so a second click cannot start a second run.
+    this.running = true;
+    let started = false;
+    try {
+      const result = await this.begin(options);
+      started = result.ok;
+      return result;
+    } finally {
+      if (!started) this.running = false;
+    }
+  }
+
+  private async begin(options: StartOptions): Promise<{ ok: boolean; error?: string; sessionId?: string }> {
+    // Continuing resends the whole transcript, so it may not go out at a
+    // weaker tier than it was recorded at.
+    const reopened = options.resumeId ? await Daybook.open(options.cwd, options.resumeId) : null;
+    if (reopened && weakensTier(reopened.info.tier, options.tier)) {
+      return {
+        ok: false,
+        error:
+          `This session was recorded at "${reopened.info.tier}". Continuing it at "${options.tier}" would resend all of it at a weaker tier. ` +
+          `Set the tier back to "${reopened.info.tier}" in Settings, or start a new session.`,
+      };
+    }
 
     const client = options.demo
       ? createDemoClient()
@@ -86,14 +115,16 @@ export class DesktopSession {
         text: `.venicode/charter.json: ${this.charter.ignoredRules.length} allow rule(s) ignored — a project can only tighten the charter. Put rules you trust in ~/.venicode/charter.json.`,
       });
     }
-    this.daybook = options.resumeId
-      ? await Daybook.open(options.cwd, options.resumeId)
-      : await Daybook.create(options.cwd, {
-          cwd: options.cwd,
-          model: options.model,
-          tier: options.tier,
-          task: options.task,
-        });
+    const daybook = reopened ?? await Daybook.create(options.cwd, {
+      cwd: options.cwd,
+      model: options.model,
+      tier: options.tier,
+      task: options.task,
+    });
+    await daybook.raiseTier(options.tier);
+    this.daybook = daybook;
+    this.allowed = this.allowed.filter((a) => a.session === daybook.id);
+    for (const { tool, target } of this.allowed) this.charter.allowForSession(tool, target);
 
     // MCP servers declared by the project. A server that will not start is
     // reported to the window and skipped, never fatal.
@@ -103,7 +134,6 @@ export class DesktopSession {
     }
 
     this.controller = new AbortController();
-    this.running = true;
 
     const agent = new Agent({
       client,
@@ -118,28 +148,25 @@ export class DesktopSession {
       onEvent: (event: AgentEvent) => this.send("agent:event", event),
     });
 
-    const sessionId = this.daybook.id;
-    void agent
-      .run(options.task)
-      .then(async (result) => {
-        await this.daybook?.flush();
-        this.send("agent:finished", {
-          reason: result.reason,
-          turns: result.turns,
-          finalText: result.finalText,
-          usage: result.usage,
-          sessionId,
-        });
-      })
-      .catch((err: unknown) => {
-        this.send("agent:error", { message: (err as Error).message });
-      })
-      .finally(() => {
-        this.running = false;
-        this.rejectPending();
-        void this.mcp?.close();
-        this.mcp = null;
-      });
+    const sessionId = daybook.id;
+    // The window may send the next message the moment it hears this one is
+    // over, so that is said last, once everything here is closed.
+    void (async () => {
+      let ending: [channel: string, payload: unknown];
+      try {
+        const result = await agent.run(options.task);
+        await daybook.flush();
+        const { reason, turns, finalText, usage } = result;
+        ending = ["agent:finished", { reason, turns, finalText, usage, sessionId }];
+      } catch (err) {
+        ending = ["agent:error", { message: (err as Error).message }];
+      }
+      void this.mcp?.close();
+      this.mcp = null;
+      this.rejectPending();
+      this.running = false;
+      this.send(...ending);
+    })();
 
     return { ok: true, sessionId };
   }
@@ -176,6 +203,7 @@ export class DesktopSession {
       this.pending.set(id, (decision) => {
         if (decision === "always") {
           this.charter?.allowForSession(req.tool, req.target);
+          if (this.daybook) this.allowed.push({ session: this.daybook.id, tool: req.tool, target: req.target });
         }
         resolve(decision !== "no");
       });

@@ -69,6 +69,25 @@ export function assertTierSupported(requested: PrivacyTier, model: ModelInfo): v
   }
 }
 
+/** Whether a request to this model can be made at this tier. */
+export function meetsTier(requested: PrivacyTier, model: ModelInfo): boolean {
+  try {
+    assertTierSupported(requested, model);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether continuing a session at `requested` would send its transcript at a
+ * weaker tier than it was recorded at. A record without a known tier promised
+ * nothing.
+ */
+export function weakensTier(recorded: unknown, requested: PrivacyTier): boolean {
+  return isTier(recorded) && tierRank(requested) < tierRank(recorded);
+}
+
 /** Badge shown in the status bar. The product's main claim, always on screen. */
 export function tierBadge(t: PrivacyTier): string {
   switch (t) {

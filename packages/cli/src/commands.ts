@@ -1,4 +1,4 @@
-import type { Charter, Daybook } from "@venicode/core";
+import type { Charter, Daybook, RuleSource } from "@venicode/core";
 import { estimateTokens } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
 import { TIERS } from "@venicode/venice";
@@ -100,14 +100,18 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
 }
 
 function describeCharter(charter: Charter): string {
-  const lines = ["Rules, most specific first:"];
-  for (const rule of charter.config.rules) {
-    lines.push(`  ${rule.decision.padEnd(6)}${rule.tool.padEnd(7)}${rule.match}`);
-  }
+  const lines: string[] = [];
+  const section = (title: string, source: RuleSource): void => {
+    const rules = charter.rulesFrom(source);
+    if (rules.length === 0) return;
+    lines.push(title, ...rules.map((r) => `  ${r.decision.padEnd(6)}${r.tool.padEnd(7)}${r.match}`), "");
+  };
+  section("Your rules, tried first:", "user");
+  section("Built-in rules, for what yours do not cover:", "built-in");
+  section("This project's rules, which can only make the answer stricter:", "project");
   lines.push(
-    "",
     `${charter.config.denyAlways.length} hard denials that no approval can override.`,
-    "Edit .venicode/charter.json to change the rules. Hard denials cannot be removed.",
+    "Change your rules in ~/.venicode/charter.json. Built-in hard denials cannot be removed.",
   );
   return lines.join("\n");
 }

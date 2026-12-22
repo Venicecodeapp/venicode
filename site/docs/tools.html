@@ -84,7 +84,7 @@
   <li><code>read</code> returns up to 2,000 lines at a time, and long lines are cut at 2,000 characters. Files over 5 MB are read in parts. Binary files are refused.</li>
   <li><code>glob</code> returns up to 500 paths, the most recently changed first.</li>
   <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines. It skips binary files, files over 2 MB, and files that hold secrets.</li>
-  <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They don’t read your <code>.gitignore</code>.</li>
+  <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They also skip your recorded sessions. They don’t read your <code>.gitignore</code>.</li>
 </ul>
 
 <h2 id="changing-files">Changing files <a class="anchor" href="#changing-files" aria-label="Link to this section">#</a></h2>
@@ -95,7 +95,7 @@
 <ul>
   <li>Commands run in <code>bash</code> on macOS and Linux. On Windows they run in Git Bash if you have Git for Windows, and otherwise in PowerShell.</li>
   <li>A command is stopped after 2 minutes. The agent can ask for up to 10. Stopping it also stops what it started.</li>
-  <li>The agent sees the first 30,000 characters of output. The rest is dropped, so the summary at the end of a very long test run can go missing. Ask it to run fewer tests, or to pipe the output through <code>tail</code>.</li>
+  <li>Output longer than 30,000 characters loses its middle. The agent sees the start and, more of it, the end, where a test run says what failed.</li>
   <li>Your Venice key is removed from the command’s environment, along with every variable whose name looks like a secret: names with <code>KEY</code>, <code>TOKEN</code>, <code>SECRET</code>, <code>PASSWORD</code> and similar in them.</li>
   <li>Commands can’t ask questions. A program that waits for input waits until it is stopped.</li>
 </ul>

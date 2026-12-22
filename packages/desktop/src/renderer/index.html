@@ -83,17 +83,17 @@
         <label class="field">
           <span>Privacy tier</span>
           <select id="tier">
-            <option value="open">open — identity hidden only</option>
-            <option value="private">private — zero retention</option>
-            <option value="tee">tee — hardware isolated</option>
-            <option value="sealed" disabled>sealed — end-to-end encrypted (not built yet)</option>
+            <option value="open">open: any Venice model</option>
+            <option value="private">private: models Venice lists as private</option>
+            <option value="tee">tee: models Venice lists as running in a secure enclave</option>
+            <option value="sealed" disabled>sealed: end-to-end encrypted (not built yet)</option>
           </select>
         </label>
         <p class="note">A request that cannot meet the chosen tier is refused, never downgraded.</p>
 
         <label class="field">
           <span>Model</span>
-          <select id="model-select"><option value="">auto — first that can call tools</option></select>
+          <select id="model-select"><option value="">auto: Venice's pick for code at your tier</option></select>
         </label>
         <button id="refresh-models" class="ghost small" type="button">Refresh catalogue</button>
 

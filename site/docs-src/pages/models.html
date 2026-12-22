@@ -1,11 +1,17 @@
 <!-- title: Choose a model -->
 <!-- description: Which Venice models venicode can use, how to list them, how to switch, and what is known about cost. -->
-<p class="lead">Name the model you want with <code>--model</code>, or pick one in the desktop app's settings. venicode works with any Venice text model that can call tools.</p>
+<p class="lead">venicode works with any Venice text model that can call tools. If you don't name one, it picks one that meets your privacy tier.</p>
 <pre>
 venicode --model deepseek-v4-pro-0813 "add a --json flag to the export command"
 </pre>
 
-<div class="note"><p><b>Always name one for now.</b> Without a choice, venicode takes the first model in Venice's list that can call tools. At the moment that is a model Venice passes on to another company, which doesn't meet the default <span class="tier private">private</span> tier. venicode then refuses to run instead of sending your code there.</p></div>
+<p>Without <code>--model</code>, venicode looks at Venice's list and takes the first of these that meets your tier, is online and isn't about to be removed:</p>
+<ol>
+  <li>the model Venice names as its default for code;</li>
+  <li>a model Venice marks as good for code;</li>
+  <li>any model that can call tools.</li>
+</ol>
+<p>On 22 December 2026 that was <code>deepseek-v4-pro-0813</code> for <span class="tier private">private</span> and <code>e2ee-glm-5-3-p</code> for <span class="tier tee">tee</span>. The status line always shows which one is in use.</p>
 
 <h2>Models to start with</h2>
 <p>All of these can call tools. The descriptions come from Venice's own list on 22 December 2026. We haven't compared how well they code, so treat this as a place to start and not as a ranking.</p>
@@ -23,7 +29,7 @@ venicode --model deepseek-v4-pro-0813 "add a --json flag to the export command"
 node -e 'fetch("https://api.venice.ai/api/v1/models?type=text").then(r=>r.json()).then(({data})=>{for(const m of data){const s=m.model_spec;if(s.privacy==="private"&&s.capabilities.supportsFunctionCalling)console.log(m.id)}})'
 </pre>
 <p>For models that meet the <span class="tier tee">tee</span> tier, replace <code>s.privacy==="private"</code> with <code>s.capabilities.supportsTeeAttestation</code>.</p>
-<p>In the desktop app, open <b>Settings</b> and press <b>Refresh catalogue</b>. That list shows every model that can call tools, whether or not it meets your tier. If one doesn't, venicode says so when you send a task, and nothing is sent.</p>
+<p>In the desktop app, open <b>Settings</b> and press <b>Refresh catalogue</b>. The list shows every model that can call tools. The ones that don't meet your tier are there too, but you can't choose them.</p>
 
 <h2>Switch during a session</h2>
 <p>In the terminal, type <code>/model</code> to see the current model or <code>/model &lt;id&gt;</code> to change it. The new model is checked against your privacy tier first. If it falls short, you keep the one you had.</p>

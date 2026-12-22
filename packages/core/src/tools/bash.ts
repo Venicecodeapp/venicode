@@ -3,10 +3,10 @@ import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { scrubEnv } from "./env.js";
 import { currentShell, killTree } from "./shell.js";
+import { OutputWindow } from "./output.js";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
-const MAX_OUTPUT = 30_000;
 
 export const bashTool = defineTool({
   name: "bash",
@@ -41,18 +41,11 @@ export const bashTool = defineTool({
         },
       });
 
-      let out = "";
-      let truncated = false;
-      const append = (buf: Buffer) => {
-        if (truncated) return;
-        out += buf.toString("utf8");
-        if (out.length > MAX_OUTPUT) {
-          out = `${out.slice(0, MAX_OUTPUT)}\n… [output truncated at ${MAX_OUTPUT} characters]`;
-          truncated = true;
-        }
-      };
-      child.stdout.on("data", append);
-      child.stderr.on("data", append);
+      const out = new OutputWindow();
+      for (const stream of [child.stdout, child.stderr]) {
+        // Decoded by the stream, so a character split across two chunks survives.
+        stream.setEncoding("utf8").on("data", (text: string) => out.push(text));
+      }
 
       const limit = Math.min(timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
       const timer = setTimeout(() => {
@@ -76,7 +69,7 @@ export const bashTool = defineTool({
       child.on("close", (code) => {
         clearTimeout(timer);
         ctx.signal?.removeEventListener("abort", onAbort);
-        const body = out.trim() === "" ? "(no output)" : out.trim();
+        const body = out.toString().trim() || "(no output)";
         // Non-zero exit is information for the model, not a failure of the tool.
         resolve(code === 0 ? body : `${body}\n\n[exit code ${code}]`);
       });

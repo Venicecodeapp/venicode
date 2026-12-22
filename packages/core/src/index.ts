@@ -1,7 +1,7 @@
 export { Agent } from "./agent.js";
 export type { AgentEvent, AgentOptions, AgentResult, ApprovalRequest } from "./agent.js";
-export { Charter, DEFAULT_CHARTER, isPlainCommand, mentionsSecret } from "./charter.js";
-export type { CharterConfig, CharterRule, Decision, DecideContext, CharterLoadOptions } from "./charter.js";
+export { Charter, CharterError, DEFAULT_CHARTER, isPlainCommand, mentionsSecret } from "./charter.js";
+export type { CharterConfig, CharterRule, RuleSource, Decision, DecideContext, CharterLoadOptions } from "./charter.js";
 export { buildSystemPrompt, readPromissione, readGitContext } from "./prompt.js";
 export type { PromptContext, GitContext } from "./prompt.js";
 export { ToolRegistry, DEFAULT_TOOLS, readTool, writeTool, editTool, bashTool, globTool, grepTool } from "./tools/registry.js";

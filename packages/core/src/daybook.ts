@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { Message } from "@venicode/venice";
+import { weakensTier, type Message, type PrivacyTier } from "@venicode/venice";
 import { APP_DIR, migrateProjectSessions } from "./appdir.js";
 
 export interface RidottoMeta {
@@ -44,6 +44,7 @@ export class Daybook {
     const id = Daybook.newId();
     const dir = join(cwd, ROOT, id);
     await mkdir(dir, { recursive: true });
+    await keepOutOfGit(cwd);
     const now = new Date().toISOString();
     const meta: RidottoMeta = { ...init, id, createdAt: now, updatedAt: now, turns: 0 };
     await writeFile(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
@@ -56,6 +57,7 @@ export class Daybook {
     const dir = join(cwd, ROOT, id);
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
     const messages = await readMessages(join(dir, "daybook.jsonl"));
+    await keepOutOfGit(cwd);
     return new Daybook(id, dir, meta, messages);
   }
 
@@ -93,6 +95,21 @@ export class Daybook {
 
   async setTurns(turns: number): Promise<void> {
     this.meta = { ...this.meta, turns, updatedAt: new Date().toISOString() };
+    await this.saveMeta();
+  }
+
+  /**
+   * Remember the strongest tier this session has run at. Without it, work done
+   * at `tee` in a session that began at `private` could be resumed, and so
+   * resent, at `private`.
+   */
+  async raiseTier(tier: PrivacyTier): Promise<void> {
+    if (!weakensTier(tier, this.meta.tier as PrivacyTier)) return;
+    this.meta = { ...this.meta, tier };
+    await this.saveMeta();
+  }
+
+  private async saveMeta(): Promise<void> {
     await writeFile(join(this.dir, "meta.json"), JSON.stringify(this.meta, null, 2), "utf8");
   }
 
@@ -103,6 +120,19 @@ export class Daybook {
 
   get info(): RidottoMeta {
     return this.meta;
+  }
+}
+
+/**
+ * Transcripts hold file contents and command output, so they should not end
+ * up in a commit. The folder ignores itself; the project's own .gitignore is
+ * left alone.
+ */
+async function keepOutOfGit(cwd: string): Promise<void> {
+  try {
+    await writeFile(join(cwd, ROOT, ".gitignore"), "*\n", { encoding: "utf8", flag: "wx" });
+  } catch {
+    // Already there, or the folder is read-only: neither should stop a session.
   }
 }
 

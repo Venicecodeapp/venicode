@@ -20,7 +20,7 @@ interface ConfigPayload {
 }
 
 interface StartResult { ok: boolean; error?: string; sessionId?: string }
-interface ModelRow { id: string; supportsFunctionCalling: boolean; supportsE2EE: boolean; traits: string[] }
+interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[] }
 
 declare global {
   interface Window {
@@ -421,6 +421,8 @@ function wire(): void {
     config = { ...config, tier };
     await window.venicode.setConfig({ tier });
     renderConfig();
+    // Which models may be chosen depends on the tier.
+    if (config.hasApiKey) await refreshModels();
   };
 
   $<HTMLSelectElement>("model-select").onchange = async (e) => {
@@ -430,27 +432,31 @@ function wire(): void {
     renderConfig();
   };
 
-  $("refresh-models").onclick = async () => {
-    const result = await window.venicode.listModels();
-    const select = $<HTMLSelectElement>("model-select");
-    if (!result.ok) {
-      $("key-state").textContent = result.error ?? "Could not reach Venice.";
-      return;
-    }
-    select.replaceChildren();
-    const auto = document.createElement("option");
-    auto.value = "";
-    auto.textContent = "auto — first that can call tools";
-    select.append(auto);
-    for (const model of result.models ?? []) {
-      if (!model.supportsFunctionCalling) continue;
-      const option = document.createElement("option");
-      option.value = model.id;
-      option.textContent = model.supportsE2EE ? `${model.id} — E2EE` : model.id;
-      select.append(option);
-    }
-    select.value = config.model ?? "";
-  };
+  $("refresh-models").onclick = () => void refreshModels();
+}
+
+async function refreshModels(): Promise<void> {
+  const result = await window.venicode.listModels();
+  const select = $<HTMLSelectElement>("model-select");
+  if (!result.ok) {
+    $("key-state").textContent = result.error ?? "Could not reach Venice.";
+    return;
+  }
+  select.replaceChildren();
+  const auto = document.createElement("option");
+  auto.value = "";
+  auto.textContent = "auto: Venice's pick for code at your tier";
+  select.append(auto);
+  for (const model of result.models ?? []) {
+    if (!model.supportsFunctionCalling) continue;
+    const option = document.createElement("option");
+    option.value = model.id;
+    // Listed but not selectable: starting with it would only be refused.
+    option.disabled = !model.meetsTier;
+    option.textContent = model.meetsTier ? model.id : `${model.id} (does not meet ${config.tier})`;
+    select.append(option);
+  }
+  select.value = config.model ?? "";
 }
 
 void boot();

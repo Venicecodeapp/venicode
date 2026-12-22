@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { parseModels, pickUncensored, pickCodingModel } from "../src/models.js";
+import type { PrivacyTier } from "../src/types.js";
 
 const catalogue = {
   data: [
@@ -62,7 +63,38 @@ describe("model selection", () => {
   });
 
   it("never picks a model that cannot call tools", () => {
-    const m = pickCodingModel(parseModels(catalogue), ["venice-uncensored-1-2"]);
-    expect(m?.id).toBe("z-ai-glm-5-3-flash");
+    expect(pickCodingModel(parseModels(catalogue), "private")?.id).toBe("z-ai-glm-5-3-flash");
+  });
+});
+
+describe("the model used when none is named", () => {
+  const model = (id: string, privacy: string, spec: object = {}, caps: object = {}) => ({
+    id,
+    model_spec: { privacy, traits: [], ...spec, capabilities: { supportsFunctionCalling: true, ...caps } },
+  });
+  const pick = (tier: PrivacyTier, ...data: object[]) => pickCodingModel(parseModels({ data }), tier)?.id ?? null;
+
+  it("meets the tier, even when the catalogue starts with one that does not", () => {
+    const rows = [model("gemini", "anonymized"), model("glm", "private"), model("e2ee-glm", "private", {}, { supportsTeeAttestation: true })];
+    expect(pick("private", ...rows)).toBe("glm");
+    expect(pick("tee", ...rows)).toBe("e2ee-glm");
+    expect(pick("open", ...rows)).toBe("gemini");
+    expect(pick("private", rows[0]!)).toBeNull();
+  });
+
+  it("is Venice's pick for code, then one tuned for code, then any", () => {
+    const plain = model("plain", "private");
+    const tuned = model("tuned", "private", {}, { optimizedForCode: true });
+    const chosen = model("chosen", "private", { traits: ["default_code"] });
+    expect(pick("private", plain, tuned, chosen)).toBe("chosen");
+    expect(pick("private", plain, tuned)).toBe("tuned");
+    expect(pick("private", plain)).toBe("plain");
+  });
+
+  it("is not offline, nor about to be removed unless nothing else is left", () => {
+    const going = model("going", "private", { traits: ["default_code"], deprecation: { date: "2026-12-28" } });
+    expect(pick("private", going, model("stays", "private"))).toBe("stays");
+    expect(pick("private", going)).toBe("going");
+    expect(pick("private", model("down", "private", { offline: true }))).toBeNull();
   });
 });

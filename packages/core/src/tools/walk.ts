@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { APP_DIR, LEGACY_APP_DIR } from "../appdir.js";
 
 /** Directories never worth walking into, and never worth sending to a model. */
 export const SKIP_DIRS = new Set([
@@ -31,6 +32,9 @@ export async function walk(root: string, cap = 20_000): Promise<WalkEntry[]> {
     for (const e of entries) {
       if (e.name.startsWith(".") && SKIP_DIRS.has(e.name)) continue;
       if (SKIP_DIRS.has(e.name)) continue;
+      // venicode's own transcripts: a search would find the conversation about
+      // the code instead of the code, and send old sessions to the model.
+      if (e.name === "ridotto" && [APP_DIR, LEGACY_APP_DIR].includes(basename(dir))) continue;
       const abs = join(dir, e.name);
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) {

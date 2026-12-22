@@ -1,5 +1,6 @@
 import type { ModelInfo, PrivacyTier } from "./types.js";
 import { TIERS } from "./types.js";
+import { meetsTier } from "./privacy.js";
 
 /**
  * Venice reports capabilities under `model_spec`. The exact field names are
@@ -31,6 +32,9 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
       // supports it; the agent surfaces a clear error if a call is refused.
       supportsFunctionCalling: caps.supportsFunctionCalling !== false,
       traits: Array.isArray(spec.traits) ? spec.traits.filter((t: unknown) => typeof t === "string") : [],
+      optimizedForCode: caps.optimizedForCode === true,
+      offline: spec.offline === true,
+      retiring: spec.deprecation != null,
     });
   }
   return out;
@@ -56,15 +60,21 @@ export function pickUncensored(models: Map<string, ModelInfo>): ModelInfo | null
   return null;
 }
 
-/** Highest-privacy model that can still run tools, preferring the caller's order. */
-export function pickCodingModel(
-  models: Map<string, ModelInfo>,
-  preferred: string[],
-): ModelInfo | null {
-  for (const id of preferred) {
-    const m = models.get(id);
-    if (m?.supportsFunctionCalling) return m;
-  }
-  for (const m of models.values()) if (m.supportsFunctionCalling) return m;
-  return null;
+/**
+ * The model used when the user named none.
+ *
+ * It has to meet the tier: the first model in the catalogue is as likely as
+ * not one that venicode would then refuse to talk to. Among those that do,
+ * Venice's own pick for code comes first, then models tuned for code.
+ */
+export function pickCodingModel(models: Map<string, ModelInfo>, tier: PrivacyTier): ModelInfo | null {
+  const usable = [...models.values()].filter((m) => m.supportsFunctionCalling && !m.offline && meetsTier(tier, m));
+  const lasting = usable.filter((m) => !m.retiring);
+  const from = lasting.length > 0 ? lasting : usable;
+  return (
+    from.find((m) => m.traits.includes("default_code")) ??
+    from.find((m) => m.optimizedForCode) ??
+    from[0] ??
+    null
+  );
 }

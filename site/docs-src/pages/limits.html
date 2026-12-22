@@ -6,16 +6,6 @@
 <p>The agent, the tools, the permission rules, sessions, summaries, MCP servers, the terminal interface and the desktop app work, and an automated test suite covers them on Linux and Windows. All of those tests use recorded model replies.</p>
 <p><b>It hasn't been run against a live Venice account yet.</b> The connection is written to Venice's published API, but how it behaves with a real model, and how well each model does the job, is not known.</p>
 
-<h2>Known problems</h2>
-<ul>
-  <li><b>The automatic model choice doesn't suit the default tier.</b> Name a <a href="/docs/models">model</a> yourself.</li>
-  <li><b>The desktop app doesn't check the tier when you continue an old session.</b> Look at the tier on screen first. See <a href="/docs/desktop#sessions">Desktop app</a>.</li>
-  <li><b>Long command output loses its end.</b> The agent sees the first 30,000 characters, and test summaries usually come last.</li>
-  <li><b>A charter file with a mistake in it is skipped silently.</b> Check it with <code>/charter</code>.</li>
-  <li><b>You can't allow an MCP tool for good.</b> A charter rule for one has no effect on most tools, so each session asks again.</li>
-  <li><b>Searches can find your old sessions,</b> because those are files in the project too.</li>
-</ul>
-
 <h2>Not built yet</h2>
 <h3>Privacy</h3>
 <ul>

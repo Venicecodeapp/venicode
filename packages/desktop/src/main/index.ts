@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { Daybook, migrateUserDir } from "@venicode/core";
-import { VeniceClient, isTier, type PrivacyTier } from "@venicode/venice";
+import { VeniceClient, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
@@ -117,6 +117,7 @@ function registerHandlers(): void {
           supportsE2EE: m.supportsE2EE,
           supportsTeeAttestation: m.supportsTeeAttestation,
           supportsFunctionCalling: m.supportsFunctionCalling,
+          meetsTier: meetsTier(config.tier, m),
           traits: m.traits,
         })),
       };
@@ -165,6 +166,8 @@ function registerHandlers(): void {
     if (!cwd) return { ok: false, error: "Choose a project folder first." };
 
     const apiKey = demo ? null : await resolveApiKey(config);
+    // Only a tier that exists; the renderer is not trusted to send one.
+    const tier = isTier(options.tier) ? options.tier : config.tier;
     let model = options.model ?? config.model;
 
     if (!demo) {
@@ -174,20 +177,19 @@ function registerHandlers(): void {
       if (!model) {
         try {
           const models = await new VeniceClient({ apiKey }).models();
-          model = [...models.values()].find((m) => m.supportsFunctionCalling)?.id ?? null;
+          model = pickCodingModel(models, tier)?.id ?? null;
         } catch (err) {
           return { ok: false, error: (err as Error).message };
         }
       }
-      if (!model) return { ok: false, error: "No model in the catalogue supports tool calling." };
+      if (!model) return { ok: false, error: `No model in the catalogue meets "${tier}" and can call tools.` };
     }
 
     return session.start({
       task: demo ? DEMO_TASK : options.task,
       cwd,
       model: model ?? "demo-model",
-      // Only a tier that exists; the renderer is not trusted to send one.
-      tier: isTier(options.tier) ? options.tier : config.tier,
+      tier,
       apiKey,
       demo,
       // The demo always starts clean in its own throwaway folder.

@@ -44,6 +44,12 @@ export interface ModelInfo {
   supportsTeeAttestation: boolean;
   supportsFunctionCalling: boolean;
   traits: string[];
+  /** Venice marks the model as tuned for code. */
+  optimizedForCode?: boolean;
+  /** Listed, but not answering right now. */
+  offline?: boolean;
+  /** Has a removal date, so not one to start new work on. */
+  retiring?: boolean;
 }
 
 export interface Usage {

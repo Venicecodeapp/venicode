@@ -28,9 +28,20 @@
 
 <h2>Using it</h2>
 <p>The agent sees each tool as <code>mcp__&lt;server&gt;__&lt;tool&gt;</code>, for example <code>mcp__sqlite__read_query</code>. Every use asks for approval and shows you the arguments.</p>
-<p><b>Always this session</b> works differently here than for files and commands: it covers every later use of that tool in the session, whatever the arguments. For a tool that can change something, approve one use at a time.</p>
-<p>A charter rule that allows an MCP tool for good doesn't work for most tools yet, so expect to be asked again in each session.</p>
+<p><b>Always this session</b> covers the same tool with the same arguments. With different arguments, it asks again.</p>
 <p>What a tool returns is sent to the model like any other text, so think about what a server can read before you allow it.</p>
+
+<h2>Allow one for good</h2>
+<p>If you trust a tool, add a rule to <a href="/docs/permissions#change-the-rules">your own charter</a>. The pattern is matched against the arguments, written as JSON:</p>
+<pre title="~/.venicode/charter.json">
+{
+  "version": 1,
+  "rules": [
+    { "tool": "mcp__sqlite__list_tables", "match": "**", "decision": "allow" }
+  ]
+}
+</pre>
+<p>The list of files that hold secrets covers venicode's own tools, not a server's. Don't allow a tool that can read any file it is asked for.</p>
 
 <h2>What isn't supported</h2>
 <ul>

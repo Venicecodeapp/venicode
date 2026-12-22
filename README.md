@@ -171,7 +171,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 338 tests, no network, no API key
+pnpm test          # 362 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```

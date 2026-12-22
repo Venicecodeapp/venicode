@@ -75,7 +75,9 @@
 <h3 id="venice-rejected-the-api-key">“Venice rejected the API key.” <a class="anchor" href="#venice-rejected-the-api-key" aria-label="Link to this section">#</a></h3>
 <p>The key is wrong, expired or deleted. Create a new one at <a href="https://venice.ai/settings/api" rel="noopener noreferrer">venice.ai/settings/api</a>. If you replaced it and still see this, look for an old <code>VENICE_API_KEY</code> in your environment, because it wins over the file and the desktop app’s settings.</p>
 <h3 id="refusing-to-run-cannot-run-at-private">“Refusing to run. Cannot run … at "private"” <a class="anchor" href="#refusing-to-run-cannot-run-at-private" aria-label="Link to this section">#</a></h3>
-<p>The model doesn’t meet your privacy tier, and nothing was sent. If you didn’t name a model, this is the <a href="/docs/models">automatic choice</a> going wrong: pass <code>--model</code> with one that meets the tier.</p>
+<p>The model you named doesn’t meet your privacy tier, and nothing was sent. Leave out <code>--model</code> to let venicode <a href="/docs/models">pick one that does</a>.</p>
+<h3 id="charter-json-is-not-valid-json">“charter.json: is not valid JSON” <a class="anchor" href="#charter-json-is-not-valid-json" aria-label="Link to this section">#</a></h3>
+<p>The message says where the mistake is. Fix it, or move the file away. venicode doesn’t run with a charter it can’t read, because the rules in it would be ignored.</p>
 <h3 id="this-ridotto-was-recorded-at-tee-resuming-at-private-would-resend-its-transcript-at-a-weaker-tier">“This ridotto was recorded at "tee"; resuming at "private" would resend its transcript at a weaker tier.” <a class="anchor" href="#this-ridotto-was-recorded-at-tee-resuming-at-private-would-resend-its-transcript-at-a-weaker-tier" aria-label="Link to this section">#</a></h3>
 <p>Leave out <code>--privacy</code> to resume at the tier it had, or start a new session.</p>
 

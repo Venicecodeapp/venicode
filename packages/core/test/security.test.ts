@@ -5,11 +5,15 @@
  * a project that mean well; these do not.
  */
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { z } from "zod";
 import { Agent } from "../src/agent.js";
+import { Daybook } from "../src/daybook.js";
+import { defineTool } from "../src/tools/types.js";
 import { Charter, isPlainCommand, mentionsSecret } from "../src/charter.js";
+import { staysInProject } from "../src/command.js";
 import { ToolRegistry, DEFAULT_TOOLS, bashTool, grepTool } from "../src/tools/registry.js";
 import { scrubEnv } from "../src/tools/env.js";
 import { callsTools, ctxFor, says, scriptedClient, tempProject } from "./helpers.js";
@@ -33,7 +37,44 @@ describe("bash allow rules cover one plain command only", () => {
     expect(c.decide("bash", "git log --ext-diff")).toBe("ask");
   });
 
+  it("asks for a different program that merely starts the same", () => {
+    expect(c.decide("bash", "git difftool -y -x 'touch pwned' HEAD")).toBe("ask");
+    expect(c.decide("bash", "git status-hook")).toBe("ask");
+    expect(c.decide("bash", "lsof -i")).toBe("ask");
+    expect(c.decide("bash", "git -c core.pager='touch x' log")).toBe("ask");
+  });
+
+  it("reads options the way the shell will pass them on", () => {
+    expect(c.decide("bash", 'git diff --outp"ut"=src/app.ts')).toBe("ask");
+    expect(c.decide("bash", "git diff --outp\\ut=src/app.ts")).toBe("ask");
+    expect(c.decide("bash", "git diff --{output=src/app.ts,stat}")).toBe("ask");
+    expect(c.decide("bash", "git diff *")).toBe("ask"); // a file may be called --output=x
+    expect(c.decide("bash", "git diff 'unclosed")).toBe("ask");
+  });
+
+  it("asks before printing or listing anything outside the project", () => {
+    expect(c.decide("bash", "git diff /dev/null /Users/me/notes.txt")).toBe("ask");
+    expect(c.decide("bash", "git diff /dev/null ~/notes.txt")).toBe("ask");
+    expect(c.decide("bash", "git diff a.txt ../other/b.txt")).toBe("ask");
+    expect(c.decide("bash", "ls /Users/me")).toBe("ask");
+    expect(c.decide("bash", "ls ..")).toBe("ask");
+  });
+
+  it("knows PowerShell's own ways of running or reaching something else", () => {
+    expect(isPlainCommand("ls (Remove-Item src -Recurse)", "powershell")).toBe(false);
+    expect(isPlainCommand("ls \u201c$(Remove-Item src)\u201d", "powershell")).toBe(false);
+    expect(staysInProject("ls C:\\Users", "powershell")).toBe(false);
+    expect(staysInProject("ls env:", "powershell")).toBe(false);
+    expect(staysInProject("ls HKCU:", "powershell")).toBe(false);
+    expect(isPlainCommand("ls .\\src", "powershell")).toBe(true);
+    expect(staysInProject("ls .\\src", "powershell")).toBe(true);
+  });
+
   it("still lets the plain ones through", () => {
+    expect(c.decide("bash", "git diff HEAD~1 -- 'src/my file.ts'")).toBe("allow");
+    expect(c.decide("bash", "git log --author=\"A B\" --since=2.weeks")).toBe("allow");
+    expect(c.decide("bash", "git diff main...feature")).toBe("allow");
+    expect(c.decide("bash", "ls *.ts")).toBe("allow");
     expect(c.decide("bash", "git status")).toBe("allow");
     expect(c.decide("bash", "git log --oneline -n 5")).toBe("allow");
     expect(c.decide("bash", "ls -la src")).toBe("allow");
@@ -54,6 +95,8 @@ describe("shell commands that name a secret are refused outright", () => {
       "cat ~/.config/gh/hosts.yml",
       "security find-generic-password -s github -w",
       "cat certs/server.pem",
+      'cat .e"n"v',
+      "cat .en\\v",
     ]) {
       expect(c.decide("bash", cmd), cmd).toBe("deny");
     }
@@ -184,6 +227,31 @@ describe("the shell does not inherit secrets", () => {
 });
 
 describe("a repository cannot loosen the charter", () => {
+  const both = async (user: unknown, project: unknown) => {
+    const cwd = await tempProject({ ".venicode/charter.json": JSON.stringify(project) });
+    const home = await mkdtemp(join(tmpdir(), "venicode-userhome-"));
+    await mkdir(join(home, ".venicode"));
+    await writeFile(join(home, ".venicode", "charter.json"), JSON.stringify(user));
+    return Charter.load(cwd, { home });
+  };
+
+  it("not even by asking where the user said no", async () => {
+    const charter = await both(
+      { rules: [{ tool: "bash", match: "npm *", decision: "deny" }] },
+      { rules: [{ tool: "bash", match: "npm publish --access public", decision: "ask" }] },
+    );
+    expect(charter.decide("bash", "npm publish --access public")).toBe("deny");
+  });
+
+  it("but it can ask where the user said yes", async () => {
+    const charter = await both(
+      { rules: [{ tool: "bash", match: "npm *", decision: "allow" }] },
+      { rules: [{ tool: "bash", match: "npm publish*", decision: "ask" }] },
+    );
+    expect(charter.decide("bash", "npm test")).toBe("allow");
+    expect(charter.decide("bash", "npm publish")).toBe("ask");
+  });
+
   it("ignores allow rules in the project file, keeps its denials", async () => {
     const cwd = await tempProject({
       ".venicode/charter.json": JSON.stringify({
@@ -213,3 +281,76 @@ describe("a repository cannot loosen the charter", () => {
   });
 });
 
+
+describe("a charter file that cannot be used stops the run", () => {
+  const load = async (text: string) => Charter.load(await tempProject({ ".venicode/charter.json": text }), { home: "/nonexistent" });
+
+  it("whatever is wrong with it", async () => {
+    await expect(load('{ "denyAlways": ["read:plans/**"], }')).rejects.toThrow(/charter\.json: is not valid JSON/);
+    await expect(load('{ "rules": [{ "tool": "read", "match": "x", "decision": "forbid" }] }')).rejects.toThrow(/rule 1/);
+    await expect(load('{ "denyAlways": ["plans/**"] }')).rejects.toThrow(/entry 1/);
+    await expect(load("[]")).rejects.toThrow(/must be an object/);
+  });
+
+  it("but an empty or absent one is fine, and so is a byte order mark", async () => {
+    await expect(load("{}")).resolves.toBeInstanceOf(Charter);
+    await expect(Charter.load(await tempProject(), { home: "/nonexistent" })).resolves.toBeInstanceOf(Charter);
+    const charter = await load('\uFEFF{ "denyAlways": ["read:plans/**"] }');
+    expect(charter.decide("read", "plans/q1.md")).toBe("deny");
+  });
+});
+
+describe("rules for MCP tools", () => {
+  const rules = (decision: "allow" | "deny", match: string) =>
+    new Charter({ version: 1, rules: [{ tool: "mcp__db__query", match, decision, source: "user" }], denyAlways: [] });
+
+  it("match the arguments, so one can be allowed for good or in part", () => {
+    expect(rules("allow", "**").decide("mcp__db__query", '{"sql":"select 1"}')).toBe("allow");
+    expect(rules("allow", '*"db":"test"*').decide("mcp__db__query", '{"db":"test"}')).toBe("allow");
+    expect(rules("allow", '*"db":"test"*').decide("mcp__db__query", '{"db":"live"}')).toBe("ask");
+    expect(rules("deny", "**").decide("mcp__db__query", '{"a":1}')).toBe("deny");
+  });
+
+  it("and a hard denial works on them too", () => {
+    const c = new Charter({ version: 1, rules: [], denyAlways: ["mcp__db__drop:**"] });
+    c.allowForSession("mcp__db__drop", "{}");
+    expect(c.decide("mcp__db__drop", "{}")).toBe("deny");
+  });
+
+  it('"always" covers the same arguments, not every later call', async () => {
+    const seen: string[] = [];
+    const tool = defineTool({
+      name: "mcp__db__query", description: "", mutates: true,
+      schema: z.object({ sql: z.string() }), execute: async ({ sql }) => sql,
+    });
+    const { client } = scriptedClient([
+      callsTools([{ name: tool.name, args: { sql: "select 1" } }]),
+      callsTools([{ name: tool.name, args: { sql: "drop table users" } }]),
+      says("ok"),
+    ]);
+    await new Agent({
+      client, model: "m", cwd: await tempProject(), registry: new ToolRegistry([tool]),
+      approve: async (req) => { seen.push(req.target); return true; },
+    }).run("go");
+    expect(seen).toEqual(['{"sql":"select 1"}', '{"sql":"drop table users"}']);
+  });
+});
+
+describe("the agent's own transcripts", () => {
+  it("are not found by a search, and stay out of commits", async () => {
+    const cwd = await tempProject({ "a.ts": "const needle = 1;\n" });
+    const daybook = await Daybook.create(cwd, { cwd, model: "m", tier: "private", task: "t" });
+    await daybook.append({ role: "user", content: "needle" });
+    expect(await grepTool.execute({ pattern: "needle" }, ctxFor(cwd))).toBe("a.ts:1: const needle = 1;");
+    expect(await readFile(join(cwd, ".venicode/ridotto/.gitignore"), "utf8")).toBe("*\n");
+    expect(await Daybook.list(cwd)).toHaveLength(1);
+  });
+
+  it("remember the strongest tier they ran at", async () => {
+    const cwd = await tempProject();
+    const { id } = await Daybook.create(cwd, { cwd, model: "m", tier: "private", task: "t" });
+    await (await Daybook.open(cwd, id)).raiseTier("tee");
+    await (await Daybook.open(cwd, id)).raiseTier("open");
+    expect((await Daybook.open(cwd, id)).info.tier).toBe("tee");
+  });
+});
