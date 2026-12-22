@@ -1,0 +1,39 @@
+<!-- title: Files and variables -->
+<!-- description: Every file venicode reads or writes and every environment variable it looks at. -->
+<p class="lead">Everything venicode keeps is a plain file you can open, copy or delete.</p>
+
+<h2>In your home folder</h2>
+<table>
+  <tr><th>File</th><th>What it holds</th></tr>
+  <tr><td><code>~/.venicode/charter.json</code></td><td>Your own <a href="/docs/permissions#change-the-rules">permission rules</a>. You create it.</td></tr>
+  <tr><td><code>~/.venicode/trust.json</code></td><td>The projects whose MCP servers you agreed to start. Delete it to be asked again.</td></tr>
+  <tr><td><code>~/.venicode/update-cache.json</code></td><td>The latest version number, and when it was last checked.</td></tr>
+</table>
+
+<h2>In a project</h2>
+<table>
+  <tr><th>File</th><th>What it holds</th><th>Commit it?</th></tr>
+  <tr><td><code>AGENTS.md</code></td><td><a href="/docs/instructions">Instructions</a> for the agent</td><td>Yes</td></tr>
+  <tr><td><code>.venicode/charter.json</code></td><td>Extra restrictions for this project</td><td>Yes</td></tr>
+  <tr><td><code>.venicode/mcp.json</code></td><td>The project's <a href="/docs/mcp">MCP servers</a></td><td>Yes, without secrets</td></tr>
+  <tr><td><code>.venicode/ridotto/</code></td><td>Your <a href="/docs/sessions">sessions</a>, as plain text</td><td><b>No</b></td></tr>
+  <tr><td><code>.env.local</code></td><td>Your API key, if you keep it here</td><td><b>No</b></td></tr>
+</table>
+
+<h2>The desktop app's settings</h2>
+<p>The chosen folder, model and tier, and your API key in encrypted form:</p>
+<table>
+  <tr><th>System</th><th>File</th></tr>
+  <tr><td>macOS</td><td><code>~/Library/Application Support/venicode/config.json</code></td></tr>
+  <tr><td>Windows</td><td><code>%APPDATA%\venicode\config.json</code></td></tr>
+  <tr><td>Linux</td><td><code>~/.config/venicode/config.json</code></td></tr>
+</table>
+
+<h2>Environment variables</h2>
+<table>
+  <tr><th>Variable</th><th>What it does</th></tr>
+  <tr><td><code>VENICE_API_KEY</code></td><td>Your Venice API key. Wins over <code>.env.local</code> and over the key in the desktop app.</td></tr>
+  <tr><td><code>VENICODE_NO_UPDATE_CHECK</code></td><td>Set to <code>1</code> to turn off the update check. <code>NO_UPDATE_NOTIFIER</code> and <code>CI</code> do the same.</td></tr>
+  <tr><td><code>NO_COLOR</code></td><td>Turns off colours in plain output.</td></tr>
+</table>
+<p>The terminal looks for the key in <code>VENICE_API_KEY</code>, then in <code>.env.local</code> in the project folder, then in <code>.env.local</code> in the folder you started from.</p>

@@ -1,0 +1,35 @@
+<!-- title: Desktop app -->
+<!-- description: Using the venicode desktop app: the demo, choosing a project, settings, approvals, and how it differs from the terminal. -->
+<p class="lead">The desktop app is the same agent in a window. It follows the same rules and shows the same diffs, with a list of past sessions at the side.</p>
+<p>There are no installers yet. <a href="/docs/install#start-the-desktop-app">Install</a> shows how to start it from source.</p>
+
+<h2>First run</h2>
+<ol>
+  <li>Press <b>Run the demo</b>. It needs no key and works in a throwaway folder, so you can see an approval before anything of yours is involved.</li>
+  <li>Open <b>Settings</b>. Paste your Venice API key, press <b>Done</b>, then open it again, press <b>Refresh catalogue</b> and <a href="/docs/models">choose a model</a>.</li>
+  <li>Press <b>Choose a folder…</b> and pick your project.</li>
+  <li>Describe the change and press <b>Send</b>, or <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac).</li>
+</ol>
+
+<h2>Approvals</h2>
+<p>When the agent wants to change a file or run a command, the app shows the diff or the command and waits. There is no time limit and no default answer.</p>
+<ul>
+  <li><b>Allow</b> lets it happen once.</li>
+  <li><b>Always this session</b> also allows the same tool on the same file, or the same command, until the task ends.</li>
+  <li><b>Deny</b> refuses. The agent is told, and should ask you what to do instead.</li>
+</ul>
+<p><b>Stop</b> ends the task. Changes it already made stay in your files.</p>
+
+<h2>Sessions</h2>
+<p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one.</p>
+<div class="note"><p><b>Check the tier before you continue an old session.</b> The desktop app uses the tier and model in Settings now, not the ones the session was recorded with, and continuing sends the earlier conversation again. The terminal refuses to do that at a weaker tier. The desktop app doesn't check yet.</p></div>
+
+<h2>Your key</h2>
+<p>The key is encrypted by your operating system before it is saved. If your system can't encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead.</p>
+
+<h2>What only the terminal has</h2>
+<ul>
+  <li>The slash commands, such as <code>/charter</code> and <code>/ledger</code>.</li>
+  <li>The <code>--yes</code>, <code>--unbound</code> and <code>--max-turns</code> options. A task in the app stops after 50 turns.</li>
+  <li>The update check. The app doesn't look for new versions.</li>
+</ul>

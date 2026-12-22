@@ -20,6 +20,8 @@ compaction, the interactive terminal interface and the desktop app. The Venice t
 against the live API but has not been run against a real key yet — that is the one
 remaining unknown.
 
+**Documentation: [venicode.com/docs](https://venicode.com/docs)**
+
 ## Try it without an API key
 
 ```bash
@@ -169,7 +171,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 333 tests, no network, no API key
+pnpm test          # 338 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```

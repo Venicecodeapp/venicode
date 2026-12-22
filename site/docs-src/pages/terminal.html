@@ -1,0 +1,72 @@
+<!-- title: Terminal -->
+<!-- description: Every venicode command, option, slash command and key, plus how it behaves in scripts and CI. -->
+<p class="lead">Run <code>venicode</code> in your project folder and describe what you want, or give it the task on the command line.</p>
+
+<h2>Start it</h2>
+<table>
+  <tr><th>Command</th><th>What happens</th></tr>
+  <tr><td><code>venicode</code></td><td>Opens a session and waits for your first task.</td></tr>
+  <tr><td><code>venicode "&lt;task&gt;"</code></td><td>Does one task and exits.</td></tr>
+  <tr><td><code>venicode -i "&lt;task&gt;"</code></td><td>Does the task, then stays open for the next one.</td></tr>
+  <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
+  <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task.</td></tr>
+  <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
+  <tr><td><code>venicode --demo</code></td><td>Runs the demo: no key, no network, a throwaway project. Add <code>-i</code> to stay and look around.</td></tr>
+</table>
+
+<h2>Options</h2>
+<table>
+  <tr><th>Option</th><th>What it does</th></tr>
+  <tr><td><code>--model &lt;id&gt;</code></td><td>The model to use. See <a href="/docs/models">Choose a model</a>.</td></tr>
+  <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
+  <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one.</td></tr>
+  <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns. The default is 50.</td></tr>
+  <tr><td><code>--yes</code></td><td>Approve everything without asking. The hard denials still apply. See <a href="/docs/permissions#approve-everything">Permissions</a> before you use it.</td></tr>
+  <tr><td><code>--unbound</code></td><td>Use the model Venice marks as most uncensored.</td></tr>
+  <tr><td><code>--interactive</code>, <code>-i</code></td><td>Stay open after the task.</td></tr>
+  <tr><td><code>--plain</code></td><td>Print plain text instead of drawing the full-screen interface.</td></tr>
+  <tr><td><code>--no-update-check</code></td><td>Don't look for a newer version.</td></tr>
+  <tr><td><code>--version</code>, <code>--help</code></td><td>Print the version, or a short summary of this page.</td></tr>
+</table>
+
+<h2>Commands in a session</h2>
+<p>These are answered on your machine and never sent to the model.</p>
+<table>
+  <tr><th>Command</th><th>What it does</th></tr>
+  <tr><td><code>/help</code></td><td>Lists the commands.</td></tr>
+  <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
+  <tr><td><code>/ledger</code></td><td>Shows how full the model's context window is, and whether older turns were summarised.</td></tr>
+  <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
+  <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
+  <tr><td><code>/resume</code></td><td>Tells you how to reopen this session later.</td></tr>
+  <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk.</td></tr>
+  <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
+</table>
+
+<h2>Keys</h2>
+<table>
+  <tr><th>Key</th><th>What it does</th></tr>
+  <tr><td><kbd>Enter</kbd></td><td>Sends the message.</td></tr>
+  <tr><td><kbd>\</kbd> then <kbd>Enter</kbd>, or <kbd>Alt</kbd> <kbd>Enter</kbd></td><td>Starts a new line.</td></tr>
+  <tr><td><kbd>↑</kbd></td><td>Brings back what you typed before.</td></tr>
+  <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>Interrupts the task. Press it twice to quit.</td></tr>
+</table>
+<p>Pasted text never sends itself, however many lines it has.</p>
+<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session.</p>
+
+<h2>The status line</h2>
+<pre data-output>
+◐ private deepseek-v4-pro-0813 · turn 4 · ledger 12% · 31.2k tok · ridotto 20261222-101500-3fa1
+</pre>
+<p>From left to right: the privacy tier, the model, how many turns this task has taken, how full the model's window is, about how many tokens each request carries, and the session's ID.</p>
+
+<h2>Scripts and CI</h2>
+<p>When its output isn't a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>
+<table>
+  <tr><th>Exit code</th><th>Meaning</th></tr>
+  <tr><td><code>0</code></td><td>The agent finished.</td></tr>
+  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption or the turn limit.</td></tr>
+  <tr><td><code>2</code></td><td>The privacy tier you asked for doesn't exist.</td></tr>
+  <tr><td><code>130</code></td><td>You pressed <kbd>Ctrl</kbd> <kbd>C</kbd> twice.</td></tr>
+</table>
+<p>Code <code>0</code> means the agent considers itself done, not that your tests pass. Run them yourself afterwards.</p>

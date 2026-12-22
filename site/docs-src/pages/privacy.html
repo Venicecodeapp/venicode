@@ -1,0 +1,38 @@
+<!-- title: Privacy tiers -->
+<!-- description: What venicode's open, private, tee and sealed tiers mean today, what leaves your computer, and what is still unverified. -->
+<p class="lead">You choose how private a request has to be. venicode checks that the model can meet it before sending anything, and refuses if it can't.</p>
+
+<h2>The four tiers</h2>
+<table>
+  <tr><th>Tier</th><th>What it means today</th></tr>
+  <tr><td><span class="tier">○ open</span></td><td>Any Venice model. This includes models that Venice passes on to other companies and lists as “anonymized”.</td></tr>
+  <tr><td><span class="tier private">◐ private</span></td><td>Only models Venice lists as private, which it says keep nothing you send. This is the default.</td></tr>
+  <tr><td><span class="tier tee">◑ tee</span></td><td>Only models Venice lists as running in a secure enclave, a sealed-off part of the processor that the machine's owner is not supposed to be able to look into.</td></tr>
+  <tr><td><span class="tier sealed">● sealed</span></td><td>Encrypted from your computer to the enclave. Not built yet, so it is always refused.</td></tr>
+</table>
+<pre>
+venicode --privacy tee --model e2ee-glm-5-3-p
+</pre>
+<p>In a session, <code>/privacy tee</code> changes it. In the desktop app it is in Settings. The tier in use is always on screen.</p>
+
+<h2>What is checked, and what isn't</h2>
+<p>venicode reads Venice's public list of models and compares the model you chose with the tier you asked for. If the list doesn't say the model qualifies, the request isn't sent.</p>
+<p>So a tier is Venice's promise, held to Venice's own list. venicode can't see what happens on Venice's servers. For <span class="tier tee">tee</span> there is a way to prove it, a signed report from the enclave, and checking that report is planned but not built. Some model names begin with <code>e2ee-</code>. venicode uses them over a normal encrypted connection, without the extra end-to-end layer.</p>
+
+<h2>What leaves your computer</h2>
+<p><b>To Venice</b>, when you give it a task:</p>
+<ul>
+  <li>what you type, and your project's <a href="/docs/instructions">instruction files</a></li>
+  <li>the contents of files the agent reads, its search results, and the output of commands it runs</li>
+  <li>the path of the project folder, your operating system and shell, the Git branch, and whether there are uncommitted changes</li>
+</ul>
+<p>venicode turns off Venice's web search for these requests, so your prompt isn't used to search the web.</p>
+<p><b>To venicode.com</b>, from the terminal version only: a request for one small file that holds the latest version number, at most once a day. It carries no ID and doesn't say which version you have. To turn it off, use <code>--no-update-check</code> or set <code>VENICODE_NO_UPDATE_CHECK=1</code>. It is also off in CI.</p>
+<p><b>To anyone else:</b> nothing from venicode itself. Commands you approve and MCP servers you start can use the network like any other program.</p>
+<p>There is no telemetry, no crash reporting and no account.</p>
+
+<h2>What stays on your computer</h2>
+<p>Your sessions, in the project folder, as plain text. See <a href="/docs/sessions">Sessions</a> for keeping them out of Git.</p>
+
+<h2>Report a problem</h2>
+<p>If you find a way to make venicode send something it shouldn't, please write to <a href="mailto:security@venicode.com">security@venicode.com</a> instead of opening a public issue. The <a href="https://github.com/Venicecodeapp/venicode/blob/main/SECURITY.md" rel="noopener noreferrer">security policy</a> says what counts.</p>

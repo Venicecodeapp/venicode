@@ -3,7 +3,8 @@ import { parseArgs } from "node:util";
 /** A ridotto id as Daybook.newId writes it: 20261220-025634-ab12. */
 const RIDOTTO_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
 
-const OPTIONS = {
+/** Exported so a test can check that the documentation names every one. */
+export const OPTIONS = {
   model: { type: "string" },
   privacy: { type: "string" },
   cwd: { type: "string" },

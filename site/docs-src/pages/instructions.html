@@ -1,0 +1,27 @@
+<!-- title: Project instructions -->
+<!-- description: Tell venicode how your project works with an AGENTS.md, CLAUDE.md or VENICODE.md file. -->
+<p class="lead">Put a file named <code>AGENTS.md</code> in your project and venicode reads it at the start of every new session. Use it for what you would tell a new colleague on the first day.</p>
+<pre title="AGENTS.md">
+# Working on this project
+
+- Run the tests with `pnpm test`. Run one file with `pnpm test path/to/file`.
+- Run `pnpm lint` before you say you are done.
+- The API code is in `server/`, the web app in `web/`. They share types from `shared/`.
+- Don't edit `shared/generated/`. Change the schema and run `pnpm generate`.
+- Write error messages in plain English, with what the user can do next.
+</pre>
+<p>Short and specific works best. All of it is sent with every request.</p>
+
+<h2>Which files are read</h2>
+<p>If you already have a <code>CLAUDE.md</code>, that works too. In each folder venicode looks for these names and uses the first one it finds:</p>
+<ol>
+  <li><code>AGENTS.md</code></li>
+  <li><code>CLAUDE.md</code></li>
+  <li><code>VENICODE.md</code></li>
+</ol>
+<p>It starts at the top of the Git repository and works down to the folder you are in, so in a large repository each part can add its own. The nearest file comes last, and the model is told these instructions come before its own defaults. Files in folders <i>below</i> the one you are in aren't loaded.</p>
+<p>Outside a Git repository it starts at your home folder. If the project isn't in your home folder either, only the project folder itself is read.</p>
+
+<h2>What instructions can't do</h2>
+<p>They are advice to the model, and a model can forget or misread advice. If something must not happen, write a <a href="/docs/permissions#change-the-rules">permission rule</a> as well. Instructions can't loosen those rules.</p>
+<p>In a repository you don't know, read this file before you start, as you would read an install script.</p>

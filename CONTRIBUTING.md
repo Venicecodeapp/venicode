@@ -53,7 +53,7 @@ because tests import source, and only broke once the built binary ran.
 | `packages/cli` | The `venicode` command and the terminal interface. |
 | `packages/desktop` | The Electron app. |
 | `harness` | End-to-end scenarios that drive the assembled agent through whole tasks. |
-| `site` | The website at venicode.com (static, deployed separately). |
+| `site` | The website at venicode.com (static, deployed separately). The documentation is written in `site/docs-src/pages`; `pnpm run docs` builds it. |
 
 ## Rules for code
 

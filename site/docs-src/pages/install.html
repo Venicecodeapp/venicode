@@ -1,0 +1,66 @@
+<!-- title: Install -->
+<!-- description: Build venicode from source on macOS, Windows or Linux, add your Venice API key, and start the terminal or the desktop app. -->
+<p class="lead">For now venicode is built from source. It takes a few minutes and three tools.</p>
+
+<h2>What you need</h2>
+<ul>
+  <li><a href="https://nodejs.org" rel="noopener noreferrer">Node.js</a> 22 or newer</li>
+  <li><a href="https://git-scm.com" rel="noopener noreferrer">Git</a>. On Windows it also gives the agent a proper shell: commands run in Git Bash when it is installed, and in PowerShell when it isn't.</li>
+  <li><a href="https://pnpm.io" rel="noopener noreferrer">pnpm</a>, which you can install with <code>npm install -g pnpm</code></li>
+</ul>
+
+<h2>Build it</h2>
+<pre>
+git clone https://github.com/Venicecodeapp/venicode.git
+cd venicode
+pnpm install
+pnpm -r build
+</pre>
+<p>Check that it works. The demo needs no API key:</p>
+<pre>
+node packages/cli/dist/main.js --demo
+</pre>
+
+<h2>Make it a command</h2>
+<h3>macOS and Linux</h3>
+<p>From the <code>venicode</code> folder, link the program into a folder on your <code>PATH</code>:</p>
+<pre>
+mkdir -p ~/.local/bin
+ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/venicode
+venicode --version
+</pre>
+<p>If the last line says <i>command not found</i>, add <code>~/.local/bin</code> to your <code>PATH</code> and open a new terminal.</p>
+<h3>Windows</h3>
+<p>Create a file named <code>venicode.cmd</code> in a folder that is on your <code>PATH</code>. If you installed Node.js with its installer, <code>%APPDATA%\npm</code> is one. Put this line in it, with the path to your own copy:</p>
+<pre title="venicode.cmd">
+@node "C:\path\to\venicode\packages\cli\dist\main.js" %*
+</pre>
+
+<h2>Add your API key</h2>
+<p>Create a key at <a href="https://venice.ai/settings/api" rel="noopener noreferrer">venice.ai/settings/api</a>. Venice bills that account for what the agent uses. Then pick one way to hand it over.</p>
+<p><b>A file in your project.</b> Create <code>.env.local</code> in the project folder. The agent isn't allowed to read this file. Make sure Git ignores it too.</p>
+<pre title=".env.local">
+VENICE_API_KEY=your-key
+</pre>
+<p><b>An environment variable</b>, if you want one key for every project. Set <code>VENICE_API_KEY</code> the way you set any other variable. It wins over the file.</p>
+<p><b>The desktop app's settings.</b> Paste the key there and it is stored encrypted by your operating system. The variable and the project file still win over it.</p>
+
+<h2>Start the desktop app</h2>
+<p>From the <code>venicode</code> folder:</p>
+<pre>
+pnpm --filter @venicode/desktop start
+</pre>
+<p>To build an installer for the system you are on, run the next line. The result lands in <code>packages/desktop/release</code>. It is not signed, so macOS and Windows may warn about it.</p>
+<pre>
+pnpm --filter @venicode/desktop package
+</pre>
+
+<h2>Update</h2>
+<pre>
+git pull
+pnpm install
+pnpm -r build
+</pre>
+
+<h2>Remove it</h2>
+<p>Delete the link or <code>venicode.cmd</code>, the <code>venicode</code> folder, and the <code>.venicode</code> folder in your home folder. Each project you used it in has its own <code>.venicode</code> folder with your past sessions. <a href="/docs/files">Files and variables</a> lists everything, including where the desktop app keeps its settings.</p>

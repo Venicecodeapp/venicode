@@ -1,0 +1,44 @@
+<!-- title: Troubleshooting -->
+<!-- description: What venicode's error messages mean and what to do about each one. -->
+<p class="lead">Find the message you see, or the thing that isn't working.</p>
+
+<h2>It won't start</h2>
+<h3>“No Venice API key.”</h3>
+<p>Set <code>VENICE_API_KEY</code>, or put it in <code>.env.local</code> in the project folder. See <a href="/docs/install#add-your-api-key">Add your API key</a>. To try venicode without one, run <code>venicode --demo</code>.</p>
+<h3>“Venice rejected the API key.”</h3>
+<p>The key is wrong, expired or deleted. Create a new one at <a href="https://venice.ai/settings/api" rel="noopener noreferrer">venice.ai/settings/api</a>. If you replaced it and still see this, look for an old <code>VENICE_API_KEY</code> in your environment, because it wins over the file and the desktop app's settings.</p>
+<h3>“Refusing to run. Cannot run … at "private"”</h3>
+<p>The model doesn't meet your privacy tier, and nothing was sent. If you didn't name a model, this is the <a href="/docs/models">automatic choice</a> going wrong: pass <code>--model</code> with one that meets the tier.</p>
+<h3>“This ridotto was recorded at "tee"; resuming at "private" would resend its transcript at a weaker tier.”</h3>
+<p>Leave out <code>--privacy</code> to resume at the tier it had, or start a new session.</p>
+
+<h2>It stops in the middle</h2>
+<h3>“Venice returned 429” or “Venice returned 5…”</h3>
+<p>You reached a rate limit, or Venice had a problem. venicode doesn't try again by itself yet. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
+<h3>It stopped after 50 turns</h3>
+<p>That is the limit for one task. Type <code>continue</code>, or start with a higher <code>--max-turns</code>. If it was going in circles, a smaller task usually helps more.</p>
+<h3>It says it is done, but it isn't</h3>
+<p>Say what is still wrong and paste the error. If it keeps happening, try another <a href="/docs/models">model</a>, and put the command that proves the work is done in your <a href="/docs/instructions">project instructions</a>.</p>
+
+<h2>Something is refused</h2>
+<h3>“refused — no terminal to ask at”</h3>
+<p>venicode is running in a script or a pipe, where nobody can approve anything. See <a href="/docs/terminal#scripts-and-ci">Scripts and CI</a>.</p>
+<h3>It can't read <code>.env.example</code></h3>
+<p>Every file that starts with <code>.env.</code> is off limits, examples included. Name the variables it needs in your message or in <code>AGENTS.md</code>.</p>
+<h3>A command can't find its own API key or password</h3>
+<p>Variables that look like secrets are removed before a command runs. If your tests need one, let them read it from a file. Your tests can open <code>.env.test</code>, for example, while the agent isn't allowed to.</p>
+<h3>“Ignored 1 allow rule(s) in .venicode/charter.json.”</h3>
+<p>A project can't give itself permission. Move the rule to <code>~/.venicode/charter.json</code>.</p>
+<h3>My charter rule does nothing</h3>
+<p>Type <code>/charter</code>. If your rule isn't listed, the file has a mistake in it or is in the wrong place. If it is listed, a more specific rule may be winning. See <a href="/docs/permissions#change-the-rules">how rules are chosen</a>.</p>
+
+<h2>Other problems</h2>
+<h3>“MCP server "…" did not start.”</h3>
+<p>Run its command yourself in a terminal to see the real error. Often the program isn't installed, or isn't on your <code>PATH</code>.</p>
+<h3>The screen flickers or looks broken</h3>
+<p>Use <code>--plain</code>, which only prints text.</p>
+<h3>Commands behave oddly on Windows</h3>
+<p>Without Git for Windows, commands run in PowerShell, which many projects' scripts don't expect. Install <a href="https://git-scm.com" rel="noopener noreferrer">Git for Windows</a> and start venicode again.</p>
+
+<h2>Still stuck</h2>
+<p>Open an <a href="https://github.com/Venicecodeapp/venicode/issues" rel="noopener noreferrer">issue on GitHub</a> with what you ran, what you saw, your system, and the output of <code>venicode --version</code>. Take out anything private first. For anything that exposes private data, write to <a href="mailto:security@venicode.com">security@venicode.com</a> instead.</p>

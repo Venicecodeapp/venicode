@@ -61,7 +61,7 @@ code { font-family: var(--mono); font-size: 0.92em; padding: 1px 5px; border-rad
 .nav nav a { text-decoration: none; color: var(--paper-dim); }
 .nav nav a:hover { color: var(--paper); }
 .nav .nav-cta { color: var(--paper); border: 1px solid var(--ink-line); padding: 6px 14px; border-radius: 999px; }
-@media (max-width: 640px) { .nav nav a:not(.nav-cta) { display: none; } }
+@media (max-width: 640px) { .nav nav a:not(.nav-cta, .nav-docs) { display: none; } }
 
 /* ---------------------------------------------------------------- panels */
 main { position: relative; z-index: 2; }
@@ -195,7 +195,11 @@ h1 em, h2 em { font-style: italic; color: var(--venetian); }
 .dl[aria-disabled="true"] { opacity: 0.72; cursor: default; }
 .dl.mine { border-color: var(--paper-dim); opacity: 1; }
 .dl.mine::after { content: "your system"; position: absolute; top: 12px; right: 14px; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-dim); }
-.status-note { color: var(--paper-dim); font-size: 12.5px; margin: 20px 0 0; }
+.status-note {
+  margin: 12px 0 0; padding: 12px 18px; border-radius: 12px;
+  background: rgba(28, 24, 21, 0.92); border: 1px solid var(--ink-line);
+  color: #D8D0C2; font-size: 13px;
+}
 
 .foot {
   position: relative; z-index: 2;
@@ -207,6 +211,8 @@ h1 em, h2 em { font-style: italic; color: var(--venetian); }
   background: var(--ink);
 }
 .foot .wordmark { font-size: 18px; color: var(--paper); }
+.foot a { color: var(--paper); text-decoration: none; }
+.foot a:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------------------------------------------------------------- reveal */
 .panel .copy, .shot, .tier-list, .diff-card, .downloads { transition: opacity 0.9s ease, transform 0.9s ease; }

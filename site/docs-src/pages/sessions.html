@@ -1,0 +1,41 @@
+<!-- title: Sessions -->
+<!-- description: How venicode records sessions, how to resume or delete them, and what happens when a conversation outgrows the model's window. -->
+<p class="lead">Every conversation is saved in your project as you go. You can close the window, lose power or run out of time, and pick it up later.</p>
+
+<h2>Where they are kept</h2>
+<p>Each session, or <i>ridotto</i>, has its own folder inside the project:</p>
+<pre data-output>
+.venicode/ridotto/20261222-101500-3fa1/
+  daybook.jsonl   every message, in order
+  meta.json       the first task, the model, the tier, the dates
+</pre>
+<div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode doesn't add it to your <code>.gitignore</code>, so do that yourself:</p>
+<pre title=".gitignore">
+.venicode/ridotto/
+</pre></div>
+
+<h2>Resume one</h2>
+<pre>
+venicode --sessions
+venicode --resume
+venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"
+</pre>
+<p>The first line lists the sessions in this folder. The second reopens the latest and carries on with it. The third reopens a particular one with a new task.</p>
+<p>A few things to know:</p>
+<ul>
+  <li><b>The tier comes back with it.</b> Resuming sends the earlier conversation again, so the terminal refuses to resume at a weaker tier than the session was recorded at. The <a href="/docs/desktop#sessions">desktop app doesn't check this yet</a>.</li>
+  <li><b>The model comes back with it</b>, unless you name another with <code>--model</code>.</li>
+  <li><b>Permissions don't.</b> Anything you allowed “for this session” has to be allowed again, and the agent must read a file again before it may edit it.</li>
+</ul>
+
+<h2>Delete one</h2>
+<p>There is no command for it yet. Delete the session's folder.</p>
+
+<h2>When a conversation gets long</h2>
+<p>A model can only hold so much text at once. At about 75% of its window, venicode asks the model to summarise the older turns and sends that summary from then on. This is the <i>ledger</i>.</p>
+<ul>
+  <li>Your first task and your latest request are kept word for word.</li>
+  <li>The most recent turns are kept as they were.</li>
+  <li>The daybook on disk keeps everything. Only what is sent gets shorter.</li>
+</ul>
+<p>A summary loses detail, so when you move on to something unrelated, start fresh with <code>/clear</code>. To see how full the window is, type <code>/ledger</code>.</p>

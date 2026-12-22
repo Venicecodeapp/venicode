@@ -1,0 +1,40 @@
+<!-- title: Documentation -->
+<!-- description: How to install venicode, give it a task, and decide what it may do. An open-source coding agent that runs on Venice AI, in a terminal or a desktop window. -->
+<p class="lead">venicode is a coding agent for your own computer. You describe a change; it reads the code, edits the files and runs your tests, and asks before anything changes.</p>
+<p>It runs on <a href="https://venice.ai" rel="noopener noreferrer">Venice</a> models with your own API key. There is a terminal version and a desktop app, and both use the same agent with the same rules.</p>
+
+<div class="note"><p><b>Early software.</b> This is version 0.1.0. You install it from source: it is not on npm yet and there are no ready-made installers. It has been tested against recorded model replies, not yet against a live Venice account. <a href="/docs/limits">Known limits</a> lists what works and what doesn't.</p></div>
+
+<h2>Try it in five minutes</h2>
+<p>You need Git, Node.js 22 or newer, and pnpm. The demo needs no API key and makes no network requests: a scripted model fixes a small bug in a throwaway project, using the real tools and the real approval prompts.</p>
+<pre>
+git clone https://github.com/Venicecodeapp/venicode.git
+cd venicode
+pnpm install
+pnpm -r build
+node packages/cli/dist/main.js --demo
+</pre>
+
+<h2>Then use it on your own project</h2>
+<ol>
+  <li><a href="/docs/install">Install it</a> so that <code>venicode</code> works from any folder.</li>
+  <li><a href="/docs/install#add-your-api-key">Add your Venice API key</a>.</li>
+  <li><a href="/docs/models">Choose a model</a>. For now you have to name one yourself.</li>
+  <li>Open your project folder and describe the change.</li>
+</ol>
+<pre>
+cd my-project
+venicode --model deepseek-v4-pro-0813 "fix the failing test in src/auth.ts"
+</pre>
+<p>Commit your work first. venicode has no undo of its own, so Git is how you go back.</p>
+
+<h2>Words you will meet</h2>
+<p>venicode is named after Venice and wears its mask, the <i>bauta</i>. A few names on screen come from there too.</p>
+<table>
+  <tr><th>Word</th><th>What it means</th></tr>
+  <tr><td><b>unmask</b></td><td>The approval prompt. The agent shows exactly what it is about to do, and waits for you.</td></tr>
+  <tr><td><b>charter</b></td><td>The permission rules: what runs, what asks first, what is never allowed.</td></tr>
+  <tr><td><b>ridotto</b></td><td>One session. Plural: <i>ridotti</i>.</td></tr>
+  <tr><td><b>daybook</b></td><td>The full record of a session, kept on your disk.</td></tr>
+  <tr><td><b>ledger</b></td><td>The shortened version of a long session that is sent to the model.</td></tr>
+</table>
