@@ -82,8 +82,12 @@
 <p>Leave out <code>--privacy</code> to resume at the tier it had, or start a new session.</p>
 
 <h2 id="it-stops-in-the-middle">It stops in the middle <a class="anchor" href="#it-stops-in-the-middle" aria-label="Link to this section">#</a></h2>
-<h3 id="venice-returned-429-or-venice-returned-5">“Venice returned 429” or “Venice returned 5…” <a class="anchor" href="#venice-returned-429-or-venice-returned-5" aria-label="Link to this section">#</a></h3>
-<p>You reached a rate limit, or Venice had a problem. venicode doesn’t try again by itself yet. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
+<h3 id="not-enough-venice-credit-or-the-key-s-spending-limit-is-reached">“Not enough Venice credit, or the key’s spending limit is reached” <a class="anchor" href="#not-enough-venice-credit-or-the-key-s-spending-limit-is-reached" aria-label="Link to this section">#</a></h3>
+<p>Venice didn’t run the request. Add credit to your account, or raise the limit you set on the key, then type <code>continue</code>.</p>
+<h3 id="could-not-reach-venice">“Could not reach Venice” <a class="anchor" href="#could-not-reach-venice" aria-label="Link to this section">#</a></h3>
+<p>The request never arrived. Check your internet connection, and any VPN, proxy or firewall in between.</p>
+<h3 id="venice-is-limiting-requests-on-your-account-or-venice-returned-5">“Venice is limiting requests on your account” or “Venice returned 5…” <a class="anchor" href="#venice-is-limiting-requests-on-your-account-or-venice-returned-5" aria-label="Link to this section">#</a></h3>
+<p>You reached a rate limit, or Venice had a problem. venicode tries up to four more times, waiting longer each time, and tells you so on screen. If you see this message, it gave up. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
 <h3 id="it-stopped-after-50-turns">It stopped after 50 turns <a class="anchor" href="#it-stopped-after-50-turns" aria-label="Link to this section">#</a></h3>
 <p>That is the limit for one task. Type <code>continue</code>, or start with a higher <code>--max-turns</code>. If it was going in circles, a smaller task usually helps more.</p>
 <h3 id="it-says-it-is-done-but-it-isn-t">It says it is done, but it isn’t <a class="anchor" href="#it-says-it-is-done-but-it-isn-t" aria-label="Link to this section">#</a></h3>

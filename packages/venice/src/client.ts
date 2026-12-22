@@ -1,7 +1,8 @@
-import type { AssistantTurn, ChatRequest, ModelInfo, PrivacyTier } from "./types.js";
+import type { AssistantTurn, ChatRequest, Message, ModelInfo, PrivacyTier } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
 import { collectStream } from "./stream.js";
-import { parseModels } from "./models.js";
+import { withRetry, type RetryOptions } from "./retry.js";
+import { parseModels, priceOf } from "./models.js";
 import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
 import { PrivacyUnavailableError } from "./errors.js";
 
@@ -14,6 +15,8 @@ export interface VeniceClientOptions {
   fetchImpl?: typeof fetch;
   /** Privacy tier every request must meet. Requests fail rather than downgrade. */
   tier?: PrivacyTier;
+  /** For tests: how to wait between attempts, and how many to make. */
+  retry?: Pick<RetryOptions, "retries" | "sleep" | "random">;
 }
 
 export class VeniceClient {
@@ -42,14 +45,27 @@ export class VeniceClient {
     };
   }
 
+  /**
+   * Ask Venice whether the key works. The model list answers anyone, so it
+   * proves nothing about a key.
+   */
+  async checkKey(): Promise<{ balanceUsd: number | null }> {
+    const json = await withRetry(async () => {
+      const res = await this.doFetch(`${this.baseUrl}/api_keys/rate_limits`, { headers: this.headers() });
+      if (!res.ok) throw await VeniceHttpError.from(res);
+      return (await res.json()) as { data?: { balances?: { USD?: unknown } } } | null;
+    }, this.opts.retry);
+    return { balanceUsd: amount(json?.data?.balances?.USD) };
+  }
+
   /** Model catalogue with privacy capabilities, cached for the process. */
   async models(): Promise<Map<string, ModelInfo>> {
     if (this.modelCache) return this.modelCache;
-    const res = await this.doFetch(`${this.baseUrl}/models?type=text`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new VeniceHttpError(res.status, await res.text());
-    const json = (await res.json()) as unknown;
+    const json = await withRetry(async () => {
+      const res = await this.doFetch(`${this.baseUrl}/models?type=text`, { headers: this.headers() });
+      if (!res.ok) throw await VeniceHttpError.from(res);
+      return (await res.json()) as unknown;
+    }, this.opts.retry);
     this.modelCache = parseModels(json);
     return this.modelCache;
   }
@@ -76,7 +92,7 @@ export class VeniceClient {
     }
     const body: Record<string, unknown> = {
       model: req.model,
-      messages: req.messages,
+      messages: req.messages.map(toWire),
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -91,16 +107,44 @@ export class VeniceClient {
     // against the user's prompt unless it is explicitly asked for.
     body.venice_parameters = { enable_web_search: "off" };
 
-    const res = await this.doFetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(body),
-      signal: req.signal ?? null,
-    });
-
-    if (!res.ok) throw new VeniceHttpError(res.status, await res.text());
-    if (!res.body) throw new VeniceHttpError(res.status, "empty response body");
-
-    return collectStream(res.body, req.onText, req.onToolCallStart);
+    const payload = JSON.stringify(body);
+    // The whole turn is one attempt: half an answer cannot be continued, so a
+    // stream that drops starts again. Nothing has been acted on by then; tools
+    // run only once a turn is complete.
+    return withRetry(async () => {
+      const res = await this.doFetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: this.headers(),
+        body: payload,
+        signal: req.signal ?? null,
+      });
+      if (!res.ok) throw await VeniceHttpError.from(res);
+      if (!res.body) throw new VeniceHttpError(res.status, "empty response body");
+      const turn = await collectStream(res.body, req.onText, req.onToolCallStart, req.onThinking);
+      const price = this.modelCache?.get(req.model)?.price;
+      return {
+        ...turn,
+        costUsd: turn.costUsd ?? (turn.usage && price ? priceOf(turn.usage, price) : null),
+        balanceUsd: amount(res.headers.get("x-venice-balance-usd")),
+      };
+    }, { ...this.opts.retry, signal: req.signal, onRetry: req.onRetry });
   }
+}
+
+/** A message as the API takes it: pictures become parts of the content. */
+function toWire(message: Message): Record<string, unknown> {
+  const { images, ...rest } = message;
+  if (!images?.length) return rest;
+  return {
+    ...rest,
+    content: [
+      ...(message.content ? [{ type: "text", text: message.content }] : []),
+      ...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
+    ],
+  };
+}
+
+function amount(value: unknown): number | null {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
 }

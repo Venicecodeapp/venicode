@@ -1,17 +1,23 @@
-import type { Message, ToolCall, VeniceClient, Usage } from "@venicode/venice";
+import type { AssistantTurn, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
-import { compact, shouldCompact, estimateTokens, type LedgerOptions } from "./ledger.js";
+import { compact, shouldCompact, estimateTokens, SUMMARY_MARK, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
 
 export type AgentEvent =
   | { type: "turn"; n: number }
   | { type: "text"; text: string }
+  /** The model is reasoning and has nothing to show yet. Once per turn. */
+  | { type: "thinking" }
+  /** About to try the request again. Text streamed this turn will be sent anew. */
+  | ({ type: "retry" } & RetryNotice)
+  /** After each request: what the session has cost so far, when that is known. */
+  | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null }
   | { type: "tool-start"; name: string; target: string; input: unknown }
   | { type: "tool-end"; name: string; target: string; ok: boolean; result: string }
   | { type: "permission"; name: string; target: string; decision: Decision }
@@ -72,6 +78,12 @@ export class Agent {
   private wire: Message[];
   /** Wire size just after the last compaction, to stop it repeating pointlessly. */
   private compactedAt: number | null = null;
+  /** Tokens the tool definitions add to every request. */
+  private readonly toolTokens: number;
+  /** Real tokens per estimated one, learnt from what Venice counted. */
+  private tokenRatio = 1;
+  /** Null until a request has had a known price. */
+  private spentUsd: number | null;
   /** The project folder with symlinks resolved; "inside the project" is judged against this. */
   private readonly realCwd: string;
 
@@ -84,6 +96,8 @@ export class Agent {
     // no replies; the provider would refuse every request after them.
     this.wire = repairExchanges(this.messages);
     this.realCwd = realPath(opts.cwd);
+    this.toolTokens = Math.ceil(JSON.stringify(this.registry.definitions()).length / 4);
+    this.spentUsd = opts.daybook?.info.costUsd ?? null;
     this.ctx = {
       cwd: opts.cwd,
       readFiles: new Set<string>(),
@@ -166,18 +180,32 @@ export class Agent {
       await this.opts.daybook?.setTurns(turns);
       await this.maybeCompact();
 
+      const sent = withCurrentReasoning(this.wire);
+      let thinking = false;
       const turn = await this.opts.client.chat({
         model: this.opts.model,
-        messages: this.wire,
+        messages: sent,
         tools,
         signal,
         onText: (fragment) => this.emit({ type: "text", text: fragment }),
+        onThinking: () => {
+          if (!thinking) this.emit({ type: "thinking" });
+          thinking = true;
+        },
+        onRetry: (notice) => {
+          thinking = false;
+          this.emit({ type: "retry", ...notice });
+        },
       });
       if (turn.usage) usage = turn.usage;
+      this.learnRatio(turn.usage, estimateTokens(sent) + this.toolTokens);
+      await this.account(turn);
 
       await this.record({
         role: "assistant",
         content: turn.content || null,
+        ...(turn.reasoning ? { reasoning_content: turn.reasoning } : {}),
+        ...(turn.reasoningDetails ? { reasoning_details: turn.reasoningDetails } : {}),
         ...(turn.toolCalls.length > 0 ? { tool_calls: turn.toolCalls } : {}),
       });
 
@@ -190,12 +218,52 @@ export class Agent {
     return this.finish(turns, "max-turns", usage);
   }
 
+  /**
+   * Four characters to a token is a guess that is well off for some languages
+   * and some code. Guessing low would let a session grow past the window, and
+   * from then on every request would be refused, so the guess is corrected by
+   * what Venice counted. Small requests say too little to learn from.
+   */
+  private learnRatio(usage: Usage | null, estimated: number): void {
+    if (!usage || estimated < 2_000 || usage.prompt_tokens <= 0) return;
+    this.tokenRatio = Math.min(4, Math.max(0.5, usage.prompt_tokens / estimated));
+  }
+
+  private async account(turn: AssistantTurn): Promise<void> {
+    if (typeof turn.costUsd === "number") {
+      this.spentUsd = (this.spentUsd ?? 0) + turn.costUsd;
+      await this.opts.daybook?.setCost(this.spentUsd);
+    }
+    if (turn.usage) {
+      this.emit({
+        type: "usage",
+        tokens: turn.usage.prompt_tokens,
+        costUsd: this.spentUsd,
+        balanceUsd: turn.balanceUsd ?? null,
+      });
+    }
+  }
+
+  /** What this session has cost so far in US dollars; null when no price is known. */
+  get costUsd(): number | null {
+    return this.spentUsd;
+  }
+
   /** Fold older turns into a summary once the window is nearly full. */
   private async maybeCompact(): Promise<void> {
-    const contextLimit = this.opts.contextLimit;
-    if (!contextLimit) return;
+    const window = this.opts.contextLimit;
+    if (!window) return;
+    // The ledger counts in estimated tokens, so it is given the room there is
+    // for those: the window at the learnt ratio, less the tool definitions.
+    const contextLimit = Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens);
 
-    const options = { ...this.opts.ledger, contextLimit, ...(this.ctx.signal ? { signal: this.ctx.signal } : {}) };
+    const options: LedgerOptions = {
+      ...this.opts.ledger,
+      contextLimit,
+      ...(this.ctx.signal ? { signal: this.ctx.signal } : {}),
+      onTurn: (turn) => this.account(turn),
+      onRetry: (notice) => this.emit({ type: "retry", ...notice }),
+    };
     if (!shouldCompact(this.wire, options)) return;
 
     const tokens = estimateTokens(this.wire);
@@ -223,9 +291,15 @@ export class Agent {
     });
   }
 
-  /** Tokens currently being sent to the model, estimated. */
+  /** Tokens each request carries, estimated. */
   get wireTokens(): number {
-    return estimateTokens(this.wire);
+    if (this.wire.length === 0) return 0;
+    return Math.round((estimateTokens(withCurrentReasoning(this.wire)) + this.toolTokens) * this.tokenRatio);
+  }
+
+  /** Whether older turns are being sent as a summary. */
+  get compacted(): boolean {
+    return this.wire.some((m) => m.role === "user" && m.content?.startsWith(SUMMARY_MARK));
   }
 
   /**
@@ -384,4 +458,18 @@ export class Agent {
       usage,
     };
   }
+}
+
+/**
+ * A reasoning model may need its own thinking back while it works through the
+ * tool calls of one request. Once that request is answered it is dead weight
+ * that would be paid for on every later turn, so it is left out from then on.
+ */
+function withCurrentReasoning(messages: Message[]): Message[] {
+  const current = messages.map((m) => m.role).lastIndexOf("user");
+  return messages.map((message, i) => {
+    if (i > current || (!message.reasoning_content && !message.reasoning_details)) return message;
+    const { reasoning_content: _text, reasoning_details: _details, ...rest } = message;
+    return rest;
+  });
 }

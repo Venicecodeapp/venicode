@@ -9,6 +9,9 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     daybook: null,
     messages: [],
     wireTokens: 0,
+    compacted: false,
+    costUsd: null,
+    balanceUsd: null,
     contextLimit: null,
     model: "glm-5-3-flash",
     tier: "private",
@@ -64,10 +67,23 @@ describe("/ledger", () => {
     expect(text).toContain("unknown");
   });
 
-  it("mentions the summary once the record is bigger than what is sent", () => {
+  it("mentions the summary once older turns are in one", () => {
     const text =
-      runCommand("/ledger", context({ messages, wireTokens: 10, contextLimit: 8000 })).text ?? "";
+      runCommand("/ledger", context({ messages, wireTokens: 10, contextLimit: 8000, compacted: true })).text ?? "";
     expect(text).toContain("folded into a summary");
+  });
+});
+
+describe("/cost", () => {
+  it("shows cents and fractions of them, and the balance when it is known", () => {
+    expect(runCommand("/cost", context({ costUsd: 0.0123 })).text).toBe("This session: $0.0123");
+    expect(runCommand("/cost", context({ costUsd: 1.5, balanceUsd: 8 })).text).toBe(
+      "This session: $1.50\nVenice balance before the last request: $8.00",
+    );
+  });
+
+  it("does not call an unknown cost zero", () => {
+    expect(runCommand("/cost", context()).text).not.toContain("$");
   });
 });
 

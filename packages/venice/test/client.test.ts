@@ -44,7 +44,7 @@ describe("VeniceClient", () => {
   });
 
   it("classifies rate limits and auth failures", async () => {
-    const client = new VeniceClient({ apiKey: "bad", fetchImpl: fakeFetch("slow down", { status: 429 }) });
+    const client = new VeniceClient({ apiKey: "bad", fetchImpl: fakeFetch("slow down", { status: 429 }), retry: { sleep: async () => {} } });
     await expect(client.chat({ model: "m", messages: [] })).rejects.toSatisfy(
       (e: unknown) => e instanceof VeniceHttpError && e.isRateLimit,
     );

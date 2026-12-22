@@ -1,9 +1,11 @@
 import React from "react";
+import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { render } from "ink-testing-library";
 import type { AgentEvent } from "@venicode/core";
 import { App, Markdown } from "../src/tui/App.js";
-import { append, initialState, reduce, statusIcon, type TuiState } from "../src/tui/render.js";
+import { append, initialState, lastRows, reduce, settle, showChange, statusIcon, type TuiState } from "../src/tui/render.js";
+import { startTui } from "../src/tui/run.js";
 import { inline, segment } from "../src/tui/markdown.js";
 import { emptyInput } from "../src/tui/input.js";
 
@@ -135,34 +137,26 @@ describe("tui rendering", () => {
     expect(frame).toContain("Reading it now");
   });
 
-  it("shows the unmask prompt with the diff when approval is pending", () => {
+  const preview = {
+    title: "edit src/a.ts",
+    body: "",
+    diff: [
+      { kind: "del" as const, text: "const x = 1;" },
+      { kind: "add" as const, text: "const x = 2;" },
+    ],
+    stats: { added: 1, removed: 1 },
+  };
+
+  it("shows the unmask prompt under the diff when approval is pending", () => {
     const { lastFrame } = render(
-      <App
-        {...base}
-        state={initialState}
-        pending={{
-          tool: "edit",
-          target: "src/a.ts",
-          input: {},
-          preview: {
-            title: "edit src/a.ts",
-            body: "",
-            diff: [
-              { kind: "del", text: "const x = 1;" },
-              { kind: "add", text: "const x = 2;" },
-            ],
-            added: 1,
-            removed: 1,
-          },
-        }}
-      />,
+      <App {...base} state={showChange(initialState, preview)} pending={{ tool: "edit", target: "src/a.ts", input: {}, preview }} />,
     );
     const frame = lastFrame() ?? "";
 
     expect(frame).toContain("unmask");
     expect(frame).toContain("-const x = 1;");
     expect(frame).toContain("+const x = 2;");
-    expect(frame).toContain("[y]es");
+    expect(frame.indexOf("+const x = 2;")).toBeLessThan(frame.indexOf("[y]es"));
   });
 
   it("answers the prompt from the keyboard", async () => {
@@ -172,7 +166,7 @@ describe("tui rendering", () => {
         {...base}
         state={initialState}
         onAnswer={(a) => answers.push(a)}
-        pending={{ tool: "write", target: "a.ts", input: {} }}
+        pending={{ tool: "write", target: "a.ts", input: {}, preview }}
       />,
     );
 
@@ -328,5 +322,84 @@ describe("parallel tool calls", () => {
     const tools = state.done.filter((l) => l.kind === "tool") as Array<{ target: string; status: string }>;
     expect(tools.find((t) => t.target === "a.ts")?.status).toBe("failed");
     expect(tools.find((t) => t.target === "b.ts")?.status).toBe("running");
+  });
+});
+
+/** What really reaches the terminal, not what the last frame looks like. */
+describe("the scrollback", () => {
+  function terminal() {
+    let written = "";
+    const stdout = Object.assign(new EventEmitter(), {
+      columns: 100, rows: 30, isTTY: true,
+      write: (chunk: string, ...rest: unknown[]) => {
+        written += chunk;
+        const flushed = rest.at(-1);
+        if (typeof flushed === "function") flushed();
+        return true;
+      },
+    });
+    const stdin = Object.assign(new EventEmitter(), {
+      isTTY: true, setRawMode() {}, setEncoding() {}, resume() {}, pause() {}, ref() {}, unref() {}, read: () => null,
+    });
+    const tui = startTui({ tier: "private", model: "m", render: { stdout, stdin, patchConsole: false } as never });
+    const count = (text: string) => written.split(text).length - 1;
+    return { tui, count };
+  }
+
+  it("gets every line once, however many events follow it", async () => {
+    const { tui, count } = terminal();
+    tui.say({ kind: "user", text: "FIRST-LINE" });
+    tui.onEvent({ type: "tool-start", name: "read", target: "TARGET.ts", input: {} });
+    tui.onEvent({ type: "tool-end", name: "read", target: "TARGET.ts", ok: true, result: "" });
+    for (let i = 0; i < 40; i++) {
+      tui.onEvent({ type: "text", text: `word${i} ` });
+      if (i % 10 === 0) await new Promise((r) => setTimeout(r, 20));
+    }
+    tui.onEvent({ type: "done", reason: "stop" });
+    await tui.stop();
+    expect(count("FIRST-LINE")).toBe(1);
+    expect(count("✓ ")).toBe(1);
+  });
+
+  it("holds a running tool back until its result is known", () => {
+    const running = fold([
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+      { type: "tool-start", name: "read", target: "b.ts", input: {} },
+      { type: "tool-end", name: "read", target: "b.ts", ok: true, result: "" },
+    ]);
+    expect(settle(running.done).settled).toEqual([]);
+    const after = reduce(running, { type: "tool-end", name: "read", target: "a.ts", ok: true, result: "" });
+    expect(settle(after.done)).toMatchObject({ settled: [{ target: "a.ts" }, { target: "b.ts" }], live: [] });
+  });
+
+  it("never leaves a tool running after the run is over", () => {
+    const state = fold([
+      { type: "tool-start", name: "bash", target: "sleep 9", input: {} },
+      { type: "done", reason: "aborted" },
+    ]);
+    expect(state.done[0]).toMatchObject({ status: "failed" });
+  });
+
+  it("shows only as much of a long answer as fits while it is arriving", () => {
+    const text = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
+    expect(lastRows(text, 3, 80)).toBe("line 47\nline 48\nline 49");
+    expect(lastRows("short", 3, 80)).toBe("short");
+    expect(lastRows(`${"x".repeat(300)}\nend`, 3, 80)).toBe("end");
+    expect(lastRows("x".repeat(900), 3, 80)).toHaveLength(900); // one line is never cut in half
+  });
+});
+
+describe("trouble on the line", () => {
+  it("takes back the half that arrived, and says so", () => {
+    const state = fold([
+      { type: "text", text: "The answ" },
+      { type: "retry", attempt: 1, of: 4, delayMs: 2000, reason: "the answer was cut off" },
+      { type: "text", text: "The answer is 4." },
+      { type: "done", reason: "stop" },
+    ]);
+    expect(state.done).toEqual([
+      { kind: "note", text: "the answer was cut off; trying again in 2 s (1 of 4)" },
+      { kind: "text", text: "The answer is 4." },
+    ]);
   });
 });

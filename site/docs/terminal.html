@@ -103,6 +103,7 @@
   <tr><td><code>/help</code></td><td>Lists the commands.</td></tr>
   <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
   <tr><td><code>/ledger</code></td><td>Shows how full the model’s context window is, and whether older turns were summarised.</td></tr>
+  <tr><td><code>/cost</code></td><td>Shows what this session has cost, and your Venice balance when Venice sent it.</td></tr>
   <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
   <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
   <tr><td><code>/resume</code></td><td>Tells you how to reopen this session later.</td></tr>
@@ -122,8 +123,8 @@
 <p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session.</p>
 
 <h2 id="the-status-line">The status line <a class="anchor" href="#the-status-line" aria-label="Link to this section">#</a></h2>
-<div class="code output"><pre tabindex="0"><code>◐ private deepseek-v4-pro-0813 · turn 4 · ledger 12% · 31.2k tok · ridotto 20261222-101500-3fa1</code></pre></div>
-<p>From left to right: the privacy tier, the model, how many turns this task has taken, how full the model’s window is, about how many tokens each request carries, and the session’s ID.</p>
+<div class="code output"><pre tabindex="0"><code>◐ private deepseek-v4-pro-0813 · turn 4 · ledger 12% · 31.2k tok · $0.1840 · ridotto 20261222-101500-3fa1</code></pre></div>
+<p>From left to right: the privacy tier, the model, how many turns this task has taken, how full the model’s window is, about how many tokens each request carries, what the session has cost, and the session’s ID.</p>
 
 <h2 id="scripts-and-ci">Scripts and CI <a class="anchor" href="#scripts-and-ci" aria-label="Link to this section">#</a></h2>
 <p>When its output isn’t a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>

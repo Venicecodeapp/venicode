@@ -36,6 +36,7 @@ import { makeApprover } from "./approve.js";
 import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
 import { checkForUpdate, formatNotice } from "./update.js";
 import { startTui, type TuiHandle } from "./tui/run.js";
+import { dollars } from "./tui/render.js";
 import { isCommand, runCommand } from "./commands.js";
 import { parseCli } from "./args.js";
 
@@ -64,7 +65,7 @@ Options
   --version
   --help
 
-In an interactive session: /help /charter /ledger /model /privacy /resume /clear /exit
+In an interactive session: /help /charter /ledger /cost /model /privacy /resume /clear /exit
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
 `;
 
@@ -272,6 +273,7 @@ export async function main(argv: string[]): Promise<number> {
         version: VERSION,
         contextLimit: contextLimit ?? null,
         ridotto: daybook.id,
+        costUsd: daybook.info.costUsd ?? null,
         interactive,
         onInterrupt,
       })
@@ -349,6 +351,9 @@ export async function main(argv: string[]): Promise<number> {
           daybook,
           messages: agent.messages,
           wireTokens: agent.wireTokens,
+          compacted: agent.compacted,
+          costUsd: agent.costUsd,
+          balanceUsd: tui!.balanceUsd,
           contextLimit: contextLimit ?? null,
           model,
           tier,
@@ -409,6 +414,7 @@ export async function main(argv: string[]): Promise<number> {
           daybook = await Daybook.create(cwd, { cwd, model, tier, task: "(cleared)" });
           agent = makeAgent();
           tui!.setUsage(0, contextLimit ?? null);
+          tui!.resetCost();
         }
         continue;
       }
@@ -422,7 +428,8 @@ export async function main(argv: string[]): Promise<number> {
   await mcp.close();
   if (tui) await tui.stop();
   else {
-    process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`· ridotto ${daybook.id}`)}\n`);
+    const cost = agent.costUsd === null ? "" : `· ${dollars(agent.costUsd)} `;
+    process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`${cost}· ridotto ${daybook.id}`)}\n`);
   }
 
   const notice = await update;

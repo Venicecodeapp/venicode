@@ -1,9 +1,9 @@
 import React from "react";
-import { Box, Static, Text, useInput } from "ink";
+import { Box, Static, Text, useInput, useStdout } from "ink";
 import type { PrivacyTier } from "@venicode/venice";
 import { tierBadge } from "@venicode/venice";
-import type { ApprovalRequest } from "@venicode/core";
-import { statusIcon, type Line, type TuiState } from "./render.js";
+import type { ApprovalRequest, Preview } from "@venicode/core";
+import { dollars, lastRows, settle, statusIcon, type Line, type TuiState } from "./render.js";
 import { inline, segment } from "./markdown.js";
 import { Prompt } from "./Prompt.js";
 import type { InputState, Key } from "./input.js";
@@ -28,15 +28,22 @@ export interface AppProps {
   onInterrupt?: () => void;
 }
 
+/** Room kept for the input box, the status line and the gaps around them. */
+const ROWS_BELOW = 8;
+
 /**
  * Two regions, on purpose.
  *
- * `Static` prints finished lines once and never touches them again — that is
- * what makes the scrollback copyable and the redraws cheap. Everything that
- * still changes lives in the Box below it.
+ * `Static` prints a line once and never touches it again — that is what makes
+ * the scrollback copyable and the redraws cheap. So only lines that are final
+ * go there; everything that still changes lives in the Box below it, which has
+ * to stay shorter than the screen.
  */
 export function App(props: AppProps): React.ReactElement {
   const { state, pending } = props;
+  // ink types this as any writable stream; a terminal knows its size.
+  const { rows = 24, columns = 80 } = useStdout().stdout as Partial<Pick<NodeJS.WriteStream, "rows" | "columns">>;
+  const { settled, live } = settle(state.done);
 
   // Ctrl-C has to be caught here. With ink in raw mode the terminal no longer
   // turns it into SIGINT, so a process-level handler never fires and the first
@@ -50,9 +57,13 @@ export function App(props: AppProps): React.ReactElement {
 
   return (
     <Box flexDirection="column">
-      <Static items={state.done}>{(line, i) => <LineView key={i} line={line} />}</Static>
+      <Static items={settled}>{(line, i) => <LineView key={i} line={line} />}</Static>
+      {live.map((line, i) => <LineView key={i} line={line} />)}
 
-      {state.streaming ? <Markdown text={state.streaming} /> : null}
+      {state.streaming ? (
+        <Markdown text={lastRows(state.streaming, rows - ROWS_BELOW, columns)} />
+      ) : null}
+      {state.thinking && !state.streaming ? <Text dimColor>thinking…</Text> : null}
 
       {pending ? <Approval request={pending} onAnswer={props.onAnswer} /> : null}
 
@@ -78,6 +89,7 @@ function LineView({ line }: { line: Line }): React.ReactElement {
   if (line.kind === "text") return <Markdown text={line.text} />;
   if (line.kind === "note") return <Text dimColor>{`⎯ ${line.text}`}</Text>;
   if (line.kind === "warning") return <Text color="yellow">{`⚠ ${line.text}`}</Text>;
+  if (line.kind === "change") return <Change preview={line.preview} />;
   if (line.kind === "user") {
     return (
       <Box marginTop={1}>
@@ -149,6 +161,7 @@ function Approval({
     else if (char === "n" || key.escape) onAnswer("no");
   });
 
+  const { added, removed } = request.preview.stats;
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
       <Text>
@@ -156,21 +169,18 @@ function Approval({
           unmask
         </Text>{" "}
         <Text bold>{request.tool}</Text> <Text dimColor>{truncate(request.target, 60)}</Text>
+        {added || removed ? <Text dimColor>{`  +${added} -${removed}`}</Text> : null}
       </Text>
-      <Diff request={request} />
       <Text dimColor>[y]es · [n]o · [a]lways this session</Text>
     </Box>
   );
 }
 
-function Diff({ request }: { request: ApprovalRequest }): React.ReactElement | null {
-  const preview = request.preview;
-  if (!preview) return null;
-  if (preview.diff.length === 0) {
-    return <Text dimColor>{preview.body}</Text>;
-  }
+function Change({ preview }: { preview: Preview }): React.ReactElement {
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" marginTop={1} paddingLeft={2}>
+      <Text bold>{preview.title}</Text>
+      {preview.diff.length === 0 && !preview.title.endsWith(preview.body) ? <Text dimColor>{preview.body}</Text> : null}
       {preview.diff.map((line, i) => (
         <Text
           key={i}
@@ -201,6 +211,7 @@ function Status(props: AppProps): React.ReactElement {
     parts.push(`ledger ${Math.round((props.wireTokens / props.contextLimit) * 100)}%`);
   }
   if (props.wireTokens !== undefined) parts.push(`${thousands(props.wireTokens)} tok`);
+  if (state.costUsd !== null) parts.push(dollars(state.costUsd));
   if (props.ridotto) parts.push(`ridotto ${props.ridotto}`);
 
   return (

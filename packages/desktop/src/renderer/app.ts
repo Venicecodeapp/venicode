@@ -167,6 +167,15 @@ function toolLine(name: string, target: string): HTMLElement {
   return row;
 }
 
+let turn = 0;
+/** What the open session has cost so far, when Venice's prices are known. */
+let costUsd: number | null = null;
+
+function renderTurns(): void {
+  const cost = costUsd === null ? "" : `$${costUsd.toFixed(costUsd < 1 ? 4 : 2)}`;
+  turnsLabel.textContent = [turn > 0 ? `turn ${turn}` : "", cost].filter(Boolean).join(" · ");
+}
+
 const pendingTools = new Map<string, HTMLElement>();
 
 function onAgentEvent(event: AgentEvent): void {
@@ -174,8 +183,25 @@ function onAgentEvent(event: AgentEvent): void {
 
   switch (event.type) {
     case "turn":
-      turnsLabel.textContent = `turn ${event.n}`;
+      turn = event.n;
+      renderTurns();
       streamTarget = null;
+      composerHint.textContent = "working…";
+      break;
+    case "thinking":
+      composerHint.textContent = "thinking…";
+      break;
+    case "retry": {
+      // The answer starts over, so the half that arrived is taken back.
+      streamTarget?.remove();
+      streamTarget = null;
+      const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+      line("msg note", `⎯ ${event.reason}; trying again in ${seconds} s (${event.attempt} of ${event.of})`);
+      break;
+    }
+    case "usage":
+      costUsd = event.costUsd;
+      renderTurns();
       break;
     case "text":
       if (!streamTarget) streamTarget = assistantLine("");
@@ -288,6 +314,9 @@ async function openSession(meta: RidottoMeta): Promise<void> {
   const loaded = await window.venicode.loadSession(config.cwd, meta.id);
   if (!loaded.ok) return;
   activeSessionId = meta.id;
+  turn = 0;
+  costUsd = meta.costUsd ?? null;
+  renderTurns();
   clearTranscript();
   for (const message of loaded.messages ?? []) {
     if (message.role === "user") line("msg user", message.content ?? "");
@@ -356,7 +385,8 @@ function wire(): void {
     endRun();
   });
   window.venicode.onFinished((result) => {
-    turnsLabel.textContent = `${result.turns} turns`;
+    turn = result.turns;
+    renderTurns();
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
@@ -389,6 +419,9 @@ function wire(): void {
 
   $("new-btn").onclick = () => {
     activeSessionId = null;
+    turn = 0;
+    costUsd = null;
+    renderTurns();
     clearTranscript();
     transcript.append(empty);
     void refreshSessions();

@@ -1,4 +1,4 @@
-import type { Message, VeniceClient } from "@venicode/venice";
+import type { AssistantTurn, Message, RetryNotice, VeniceClient } from "@venicode/venice";
 
 export interface LedgerOptions {
   /** The model's context window, in tokens. */
@@ -9,7 +9,13 @@ export interface LedgerOptions {
   keepRecent?: number;
   /** Stops the summarising requests along with the run. */
   signal?: AbortSignal;
+  /** Told about each summarising request, so its cost is counted too. */
+  onTurn?: (turn: AssistantTurn) => Promise<void> | void;
+  onRetry?: (notice: RetryNotice) => void;
 }
+
+/** Roughly what a picture costs; models differ, and none publishes a formula. */
+const TOKENS_PER_IMAGE = 1_500;
 
 const DEFAULTS = { triggerRatio: 0.75, keepRecent: 8 };
 
@@ -28,6 +34,9 @@ export function estimateTokens(messages: Message[]): number {
     for (const call of message.tool_calls ?? []) {
       chars += call.function.name.length + call.function.arguments.length;
     }
+    chars += (message.reasoning_content ?? "").length;
+    if (message.reasoning_details) chars += JSON.stringify(message.reasoning_details).length;
+    chars += (message.images?.length ?? 0) * TOKENS_PER_IMAGE * 4;
     chars += 16; // role, ids and envelope
   }
   return Math.ceil(chars / 4);
@@ -268,7 +277,9 @@ export async function compact(
       model,
       messages: [{ role: "user", content: `${intro}${chunk}\n\n---\n\n${SUMMARY_PROMPT}` }],
       ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.onRetry ? { onRetry: opts.onRetry } : {}),
     });
+    await opts.onTurn?.(turn);
     summaryText = turn.content;
   }
 

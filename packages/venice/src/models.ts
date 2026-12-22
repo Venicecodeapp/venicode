@@ -1,4 +1,4 @@
-import type { ModelInfo, PrivacyTier } from "./types.js";
+import type { ModelInfo, ModelPrice, PriceRow, PrivacyTier, Usage } from "./types.js";
 import { TIERS } from "./types.js";
 import { meetsTier } from "./privacy.js";
 
@@ -33,6 +33,9 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
       supportsFunctionCalling: caps.supportsFunctionCalling !== false,
       traits: Array.isArray(spec.traits) ? spec.traits.filter((t: unknown) => typeof t === "string") : [],
       optimizedForCode: caps.optimizedForCode === true,
+      supportsVision: caps.supportsVision === true,
+      maxImages: num(caps.maxImages),
+      price: asPrice(spec.pricing),
       offline: spec.offline === true,
       retiring: spec.deprecation != null,
     });
@@ -42,6 +45,39 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
 
 function num(v: unknown): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/** Null unless both prices are there: half a price would show as a bargain. */
+function asRow(v: unknown): PriceRow | null {
+  const row = (v ?? {}) as Record<string, { usd?: unknown } | undefined>;
+  const input = num(row.input?.usd);
+  const output = num(row.output?.usd);
+  if (input === null || output === null) return null;
+  return { input, output, cacheRead: num(row.cache_input?.usd), cacheWrite: num(row.cache_write?.usd) };
+}
+
+function asPrice(v: unknown): ModelPrice | null {
+  const base = asRow(v);
+  if (!base) return null;
+  const extended = (v as { extended?: { context_token_threshold?: unknown } }).extended;
+  const above = num(extended?.context_token_threshold);
+  const row = asRow(extended);
+  return { ...base, long: row && above !== null ? { ...row, above } : null };
+}
+
+/** What a request costs at the catalogue's prices, for when Venice does not say. */
+export function priceOf(usage: Usage, price: ModelPrice): number {
+  const row = price.long && usage.prompt_tokens > price.long.above ? price.long : price;
+  const details = usage.prompt_tokens_details ?? {};
+  const read = Math.min(details.cached_tokens ?? 0, usage.prompt_tokens);
+  const written = Math.min(details.cache_creation_input_tokens ?? details.cache_write_tokens ?? 0, usage.prompt_tokens - read);
+  return (
+    ((usage.prompt_tokens - read - written) * row.input +
+      read * (row.cacheRead ?? row.input) +
+      written * (row.cacheWrite ?? row.input) +
+      usage.completion_tokens * row.output) /
+    1_000_000
+  );
 }
 
 function asTier(v: unknown): PrivacyTier {

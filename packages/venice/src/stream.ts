@@ -91,10 +91,14 @@ export class StreamAccumulator {
   private calls = new Map<number, PartialCall>();
   private finish: string | null = null;
   private tokenUsage: Usage | null = null;
+  private costUsd: number | null = null;
+  private thought = "";
+  private details: Record<string, unknown>[] = [];
 
   constructor(
     private readonly onText?: (fragment: string) => void,
     private readonly onToolCallStart?: (name: string, index: number) => void,
+    private readonly onThinking?: (fragment: string) => void,
   ) {}
 
   push(chunk: ChatChunk): void {
@@ -105,6 +109,8 @@ export class StreamAccumulator {
       throw new VeniceStreamError(`Venice reported an error mid-stream: ${message}`);
     }
     if (chunk.usage) this.tokenUsage = chunk.usage;
+    const cost = Number(chunk.cost?.usd ?? NaN);
+    if (Number.isFinite(cost)) this.costUsd = cost;
 
     const choice = chunk.choices?.[0];
     if (!choice) return;
@@ -113,6 +119,12 @@ export class StreamAccumulator {
 
     const delta = choice.delta;
     if (!delta) return;
+
+    if (delta.reasoning_content) {
+      this.thought += delta.reasoning_content;
+      this.onThinking?.(delta.reasoning_content);
+    }
+    for (const piece of delta.reasoning_details ?? []) this.addDetail(piece);
 
     if (delta.content) {
       this.text += delta.content;
@@ -134,6 +146,24 @@ export class StreamAccumulator {
         call.announced = true;
         this.onToolCallStart?.(call.name, index);
       }
+    }
+  }
+
+  /**
+   * Reasoning details come in pieces like tool calls do. Pieces of one entry
+   * share an index; its text grows, anything else is stated once.
+   */
+  private addDetail(piece: unknown): void {
+    if (typeof piece !== "object" || piece === null) return;
+    const part = piece as Record<string, unknown>;
+    const entry = part.index === undefined ? undefined : this.details.find((d) => d.index === part.index && d.type === part.type);
+    if (!entry) {
+      this.details.push({ ...part });
+      return;
+    }
+    for (const [key, value] of Object.entries(part)) {
+      const grows = ["text", "summary", "data"].includes(key) && typeof value === "string" && typeof entry[key] === "string";
+      if (value !== null) entry[key] = grows ? `${entry[key] as string}${value as string}` : value;
     }
   }
 
@@ -165,6 +195,9 @@ export class StreamAccumulator {
       // "the model wants tools" — some providers drop the field.
       finishReason: this.finish ?? (toolCalls.length > 0 ? "tool_calls" : null),
       usage: this.tokenUsage,
+      costUsd: this.costUsd,
+      ...(this.thought ? { reasoning: this.thought } : {}),
+      ...(this.details.length > 0 ? { reasoningDetails: this.details } : {}),
     };
   }
 }
@@ -174,8 +207,9 @@ export async function collectStream(
   body: ReadableStream<Uint8Array>,
   onText?: (fragment: string) => void,
   onToolCallStart?: (name: string, index: number) => void,
+  onThinking?: (fragment: string) => void,
 ): Promise<AssistantTurn> {
-  const acc = new StreamAccumulator(onText, onToolCallStart);
+  const acc = new StreamAccumulator(onText, onToolCallStart, onThinking);
   const events = parseSSE(body);
   let step = await events.next();
   while (!step.done) {

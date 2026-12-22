@@ -1,10 +1,10 @@
 import React from "react";
-import { render } from "ink";
+import { render, type RenderOptions } from "ink";
 import type { PrivacyTier } from "@venicode/venice";
 import { tierRank } from "@venicode/venice";
 import type { AgentEvent, ApprovalRequest } from "@venicode/core";
 import { App } from "./App.js";
-import { append, initialState, readyForNext, reduce, type Line, type TuiState } from "./render.js";
+import { append, initialState, readyForNext, reduce, showChange, type Line, type TuiState } from "./render.js";
 import { applyKey, emptyInput, type InputState, type Key } from "./input.js";
 
 export interface TuiHandle {
@@ -19,6 +19,9 @@ export interface TuiHandle {
   setModel: (model: string) => void;
   setTier: (tier: PrivacyTier) => void;
   setUsage: (wireTokens: number, contextLimit: number | null) => void;
+  /** A new session starts from nothing spent. */
+  resetCost: () => void;
+  readonly balanceUsd: number | null;
   nextTask: () => void;
   stop: () => Promise<void>;
 }
@@ -29,9 +32,13 @@ export interface TuiOptions {
   version?: string;
   contextLimit?: number | null;
   ridotto?: string;
+  /** What a resumed session has cost already. */
+  costUsd?: number | null;
   /** Show an input box and let the user keep going. */
   interactive?: boolean;
   onInterrupt?: () => void;
+  /** Streams to draw on instead of the process's own, for tests. */
+  render?: Pick<RenderOptions, "stdout" | "stdin" | "patchConsole">;
 }
 
 /**
@@ -42,7 +49,7 @@ export interface TuiOptions {
  * result.
  */
 export function startTui(opts: TuiOptions): TuiHandle {
-  let state: TuiState = initialState;
+  let state: TuiState = { ...initialState, costUsd: opts.costUsd ?? null };
   let input: InputState = emptyInput;
   let pending: ApprovalRequest | null = null;
   let answer: ((value: "yes" | "no" | "always") => void) | null = null;
@@ -55,7 +62,10 @@ export function startTui(opts: TuiOptions): TuiHandle {
   let wireTokens: number | undefined;
   const sessionAllowed = new Set<string>();
 
-  const instance = render(React.createElement(() => view()), { exitOnCtrlC: false });
+  // The element handed over is always an App. Wrapping it in a function made
+  // here would be a new component type every time, and React would unmount and
+  // remount the lot: the whole conversation printed again on every event.
+  const instance = render(view(), { exitOnCtrlC: false, ...opts.render });
 
   function view() {
     return React.createElement(App, {
@@ -76,7 +86,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
   }
 
   function paint(): void {
-    instance.rerender(React.createElement(() => view()));
+    instance.rerender(view());
   }
 
   function handleKey(text: string, key: Key): void {
@@ -107,6 +117,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
       if (sessionAllowed.has(key)) return true;
 
       pending = request;
+      state = showChange(state, request.preview);
       paint();
       const choice = await new Promise<"yes" | "no" | "always">((resolve) => {
         answer = resolve;
@@ -158,6 +169,15 @@ export function startTui(opts: TuiOptions): TuiHandle {
       wireTokens = tokens;
       contextLimit = limit;
       paint();
+    },
+
+    resetCost() {
+      state = { ...state, costUsd: null };
+      paint();
+    },
+
+    get balanceUsd() {
+      return state.balanceUsd;
     },
 
     nextTask() {

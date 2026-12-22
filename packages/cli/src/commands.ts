@@ -2,6 +2,7 @@ import type { Charter, Daybook, RuleSource } from "@venicode/core";
 import { estimateTokens } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
 import { TIERS } from "@venicode/venice";
+import { dollars } from "./tui/render.js";
 
 /**
  * Slash commands.
@@ -17,6 +18,11 @@ export interface CommandContext {
   messages: Message[];
   /** What is actually being sent to the model right now. */
   wireTokens: number;
+  /** Older turns are being sent as a summary. */
+  compacted: boolean;
+  costUsd: number | null;
+  /** The account's balance when Venice last mentioned it. */
+  balanceUsd: number | null;
   contextLimit: number | null;
   model: string;
   tier: PrivacyTier;
@@ -41,6 +47,7 @@ export interface CommandResult {
 export const COMMANDS = [
   ["/charter", "show the permission rules in force"],
   ["/ledger", "show context use and what has been compacted"],
+  ["/cost", "show what this session has cost"],
   ["/model [id]", "show or change the model"],
   ["/privacy [tier]", "show or change the privacy tier"],
   ["/resume", "show how to reopen an earlier session"],
@@ -67,6 +74,9 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
 
     case "/ledger":
       return { text: describeLedger(ctx) };
+
+    case "/cost":
+      return { text: describeCost(ctx) };
 
     case "/model":
       if (!argument) return { text: `model: ${ctx.model}` };
@@ -116,6 +126,16 @@ function describeCharter(charter: Charter): string {
   return lines.join("\n");
 }
 
+function describeCost({ costUsd, balanceUsd }: CommandContext): string {
+  const lines = [
+    costUsd === null
+      ? "Nothing has been charged yet, or the model has no listed price."
+      : `This session: ${dollars(costUsd)}`,
+  ];
+  if (balanceUsd !== null) lines.push(`Venice balance before the last request: ${dollars(balanceUsd)}`);
+  return lines.join("\n");
+}
+
 function describeLedger(ctx: CommandContext): string {
   const recorded = estimateTokens(ctx.messages);
   const lines = [
@@ -131,7 +151,7 @@ function describeLedger(ctx: CommandContext): string {
     lines.push("The model's context window is unknown, so nothing is being compacted.");
   }
 
-  if (recorded > ctx.wireTokens + 50) {
+  if (ctx.compacted) {
     lines.push("", "Older turns have been folded into a summary. The daybook still has all of it.");
   }
   return lines.join("\n");

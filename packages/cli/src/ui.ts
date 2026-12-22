@@ -1,5 +1,6 @@
 import type { AgentEvent } from "@venicode/core";
 import { tierBadge, type PrivacyTier } from "@venicode/venice";
+import { retryNote } from "./tui/render.js";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -27,6 +28,9 @@ export function renderEvent(event: AgentEvent): void {
       break;
     case "tool-end":
       process.stdout.write(event.ok ? ` ${green("✓")}\n` : ` ${red("✗")}\n  ${dim(firstLine(event.result))}\n`);
+      break;
+    case "retry":
+      process.stdout.write(`\n${dim(`⎯ ${retryNote(event)}`)}\n`);
       break;
     case "ledger": {
       const what = [

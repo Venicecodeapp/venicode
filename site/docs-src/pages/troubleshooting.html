@@ -15,8 +15,12 @@
 <p>Leave out <code>--privacy</code> to resume at the tier it had, or start a new session.</p>
 
 <h2>It stops in the middle</h2>
-<h3>“Venice returned 429” or “Venice returned 5…”</h3>
-<p>You reached a rate limit, or Venice had a problem. venicode doesn't try again by itself yet. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
+<h3>“Not enough Venice credit, or the key's spending limit is reached”</h3>
+<p>Venice didn't run the request. Add credit to your account, or raise the limit you set on the key, then type <code>continue</code>.</p>
+<h3>“Could not reach Venice”</h3>
+<p>The request never arrived. Check your internet connection, and any VPN, proxy or firewall in between.</p>
+<h3>“Venice is limiting requests on your account” or “Venice returned 5…”</h3>
+<p>You reached a rate limit, or Venice had a problem. venicode tries up to four more times, waiting longer each time, and tells you so on screen. If you see this message, it gave up. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
 <h3>It stopped after 50 turns</h3>
 <p>That is the limit for one task. Type <code>continue</code>, or start with a higher <code>--max-turns</code>. If it was going in circles, a smaller task usually helps more.</p>
 <h3>It says it is done, but it isn't</h3>

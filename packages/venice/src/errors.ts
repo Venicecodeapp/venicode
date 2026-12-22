@@ -8,8 +8,17 @@ export class VeniceError extends Error {
 /** HTTP-level failure with the status we got back. */
 export class VeniceHttpError extends VeniceError {
   override readonly name = "VeniceHttpError";
-  constructor(readonly status: number, readonly body: string) {
-    super(`Venice returned ${status}: ${body.slice(0, 400)}`);
+  constructor(
+    readonly status: number,
+    readonly body: string,
+    /** How long Venice asked us to wait, when it said. */
+    readonly retryAfterMs: number | null = null,
+  ) {
+    super(describe(status, body));
+  }
+
+  static async from(res: Response): Promise<VeniceHttpError> {
+    return new VeniceHttpError(res.status, await res.text().catch(() => ""), waitAsked(res));
   }
   get isRateLimit(): boolean {
     return this.status === 429;
@@ -20,6 +29,38 @@ export class VeniceHttpError extends VeniceError {
   get isContextOverflow(): boolean {
     return this.status === 400 && /context|token|too long/i.test(this.body);
   }
+}
+
+const PLAIN: Record<number, string> = {
+  401: "Venice rejected the API key",
+  402: "Not enough Venice credit, or the key's spending limit is reached",
+  429: "Venice is limiting requests on your account",
+};
+
+/** Venice's own sentence, taken out of the JSON around it. */
+function describe(status: number, body: string): string {
+  let said = body;
+  try {
+    const { error } = JSON.parse(body) as { error?: string | { message?: string } };
+    said = (typeof error === "string" ? error : error?.message) ?? body;
+  } catch {
+    // Not JSON: a proxy's HTML page, or nothing.
+  }
+  said = /^\s*</.test(said) ? "" : said.trim().slice(0, 400);
+  return `${PLAIN[status] ?? `Venice returned ${status}`}${said ? `: ${said}` : ""}`;
+}
+
+/**
+ * `Retry-After` in seconds or as a date; for a rate limit, Venice otherwise
+ * says when the minute's allowance returns, as a Unix time in milliseconds.
+ */
+function waitAsked(res: Response): number | null {
+  const after = res.headers.get("retry-after")?.trim();
+  const reset = res.status === 429 ? res.headers.get("x-ratelimit-reset-requests")?.trim() : undefined;
+  const ms = after
+    ? /^\d+(\.\d+)?$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now()
+    : reset ? Number(reset) - Date.now() : NaN;
+  return Number.isFinite(ms) ? Math.max(0, ms) : null;
 }
 
 /** The stream ended before the model said it was finished. */

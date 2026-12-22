@@ -14,6 +14,8 @@ export interface RidottoMeta {
   /** The first thing the user asked, so a session list is readable. */
   task: string;
   turns: number;
+  /** What Venice charged for it, in US dollars, when that is known. */
+  costUsd?: number;
 }
 
 const ROOT = join(APP_DIR, "ridotto");
@@ -95,6 +97,11 @@ export class Daybook {
 
   async setTurns(turns: number): Promise<void> {
     this.meta = { ...this.meta, turns, updatedAt: new Date().toISOString() };
+    await this.saveMeta();
+  }
+
+  async setCost(costUsd: number): Promise<void> {
+    this.meta = { ...this.meta, costUsd };
     await this.saveMeta();
   }
 

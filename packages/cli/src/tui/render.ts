@@ -1,4 +1,5 @@
-import type { AgentEvent } from "@venicode/core";
+import type { AgentEvent, Preview } from "@venicode/core";
+import type { RetryNotice } from "@venicode/venice";
 
 /**
  * The TUI's model, kept apart from the rendering.
@@ -37,14 +38,24 @@ export interface UserLine {
   text: string;
 }
 
-export type Line = ToolLine | TextLine | NoteLine | WarningLine | UserLine;
+/** What an approval is about: the diff, or the command. Stays on record above the answer. */
+export interface ChangeLine {
+  kind: "change";
+  preview: Preview;
+}
+
+export type Line = ToolLine | TextLine | NoteLine | WarningLine | UserLine | ChangeLine;
 
 export interface TuiState {
-  /** Finished lines. These scroll away and are never re-rendered. */
+  /** Everything said and done, oldest first. See `settle` for what still moves. */
   done: Line[];
   /** The assistant text still arriving. */
   streaming: string;
+  /** The model is reasoning and has shown nothing yet. */
+  thinking: boolean;
   turns: number;
+  costUsd: number | null;
+  balanceUsd: number | null;
   /** Set once the run is over. */
   finished: null | "stop" | "max-turns" | "aborted";
   ledger: null | { before: number; after: number; summarised: number };
@@ -53,7 +64,10 @@ export interface TuiState {
 export const initialState: TuiState = {
   done: [],
   streaming: "",
+  thinking: false,
   turns: 0,
+  costUsd: null,
+  balanceUsd: null,
   finished: null,
   ledger: null,
 };
@@ -64,7 +78,22 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
       return { ...state, turns: event.n };
 
     case "text":
-      return { ...state, streaming: state.streaming + event.text };
+      return { ...state, thinking: false, streaming: state.streaming + event.text };
+
+    case "thinking":
+      return { ...state, thinking: true };
+
+    case "retry":
+      // The answer starts over, so the half that arrived is taken back.
+      return {
+        ...state,
+        thinking: false,
+        streaming: "",
+        done: [...state.done, { kind: "note", text: retryNote(event) }],
+      };
+
+    case "usage":
+      return { ...state, costUsd: event.costUsd, balanceUsd: event.balanceUsd ?? state.balanceUsd };
 
     case "tool-start": {
       // Flush whatever the assistant said before it reached for a tool, so
@@ -74,6 +103,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
         : state.done;
       return {
         ...state,
+        thinking: false,
         streaming: "",
         done: [...done, { kind: "tool", name: event.name, target: event.target, status: "running" }],
       };
@@ -115,15 +145,28 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
       };
 
     case "done": {
+      // Nothing is running any more, whatever became of its last event.
+      const over = state.done.map((line) =>
+        line.kind === "tool" && line.status === "running" ? { ...line, status: "failed" as const, detail: "stopped" } : line,
+      );
       const done = state.streaming.trim()
-        ? [...state.done, { kind: "text" as const, text: state.streaming.trim() }]
-        : state.done;
-      return { ...state, streaming: "", done, finished: event.reason };
+        ? [...over, { kind: "text" as const, text: state.streaming.trim() }]
+        : over;
+      return { ...state, thinking: false, streaming: "", done, finished: event.reason };
     }
 
     default:
       return state;
   }
+}
+
+export function retryNote({ reason, delayMs, attempt, of }: RetryNotice): string {
+  return `${reason}; trying again in ${Math.max(1, Math.round(delayMs / 1000))} s (${attempt} of ${of})`;
+}
+
+/** Fractions of a cent matter when a turn costs less than one. */
+export function dollars(usd: number): string {
+  return `$${usd.toFixed(usd < 1 ? 4 : 2)}`;
 }
 
 function ledgerNote(event: {
@@ -171,6 +214,45 @@ export function statusIcon(status: ToolLine["status"]): string {
     case "denied":
       return "⊘";
   }
+}
+
+/**
+ * Split the lines into those that are final and those that may still change.
+ *
+ * Final ones are printed once into the terminal's own scrollback and cannot be
+ * touched again, so a tool that is still running, and all that follows it, has
+ * to wait below until it is done.
+ */
+export function settle(lines: Line[]): { settled: Line[]; live: Line[] } {
+  const first = lines.findIndex((line) => line.kind === "tool" && line.status === "running");
+  return first === -1 ? { settled: lines, live: [] } : { settled: lines.slice(0, first), live: lines.slice(first) };
+}
+
+/**
+ * Put what is up for approval on record, above the tool line that asks. A
+ * diff can be longer than the screen; in the scrollback it can be read, and it
+ * is still there after the answer.
+ */
+export function showChange(state: TuiState, preview: Preview): TuiState {
+  const { settled, live } = settle(state.done);
+  return { ...state, done: [...settled, { kind: "change", preview }, ...live] };
+}
+
+/**
+ * The end of a text that would not fit on the screen. Anything taller than the
+ * terminal makes ink wipe and redraw everything on each frame; the whole text
+ * goes to the scrollback as soon as it is complete.
+ */
+export function lastRows(text: string, rows: number, columns: number): string {
+  const lines = text.split("\n");
+  let used = 0;
+  let from = lines.length;
+  while (from > 0) {
+    used += Math.max(1, Math.ceil(lines[from - 1]!.length / Math.max(1, columns)));
+    if (used > rows) break;
+    from--;
+  }
+  return from === 0 ? text : lines.slice(Math.min(from, lines.length - 1)).join("\n");
 }
 
 /** Put a line in the scrollback without an agent event behind it. */

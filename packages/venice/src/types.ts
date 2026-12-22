@@ -1,3 +1,5 @@
+import type { RetryNotice } from "./retry.js";
+
 /** Venice is OpenAI-compatible; these are the wire shapes we rely on. */
 
 export type Role = "system" | "user" | "assistant" | "tool";
@@ -16,6 +18,22 @@ export interface Message {
   /** tool only — which call this answers */
   tool_call_id?: string;
   name?: string;
+  /**
+   * assistant only: what a reasoning model thought before answering. Such a
+   * model may need it back while its tool calls are being answered.
+   */
+  reasoning_content?: string;
+  reasoning_details?: unknown[];
+  /** user only: pictures that go with the text. */
+  images?: ImagePart[];
+}
+
+export interface ImagePart {
+  /** For showing which file it was. */
+  name: string;
+  mediaType: string;
+  /** Base64, without the `data:` prefix. */
+  data: string;
 }
 
 export interface ToolDef {
@@ -46,16 +64,34 @@ export interface ModelInfo {
   traits: string[];
   /** Venice marks the model as tuned for code. */
   optimizedForCode?: boolean;
+  supportsVision?: boolean;
+  /** Pictures allowed in one request, when the catalogue says. */
+  maxImages?: number | null;
+  price?: ModelPrice | null;
   /** Listed, but not answering right now. */
   offline?: boolean;
   /** Has a removal date, so not one to start new work on. */
   retiring?: boolean;
 }
 
+/** US dollars per million tokens. */
+export interface PriceRow {
+  input: number;
+  output: number;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+}
+
+export interface ModelPrice extends PriceRow {
+  /** Dearer rates for the whole request once the prompt is longer than `above`. */
+  long: (PriceRow & { above: number }) | null;
+}
+
 export interface Usage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  prompt_tokens_details?: { cached_tokens?: number; cache_creation_input_tokens?: number; cache_write_tokens?: number };
 }
 
 /** What one assistant turn produced, after the stream is fully consumed. */
@@ -64,6 +100,12 @@ export interface AssistantTurn {
   toolCalls: ToolCall[];
   finishReason: string | null;
   usage: Usage | null;
+  reasoning?: string;
+  reasoningDetails?: unknown[];
+  /** What Venice says the request cost, in US dollars. */
+  costUsd?: number | null;
+  /** The account's balance before this request, when Venice sent it. */
+  balanceUsd?: number | null;
 }
 
 /** Raw streaming chunk, as it comes off the wire. */
@@ -71,6 +113,7 @@ export interface ChatChunk {
   id?: string;
   model?: string;
   usage?: Usage | null;
+  cost?: { usd?: number | string } | null;
   /** Some servers report failures inside a 200 stream instead of as a status. */
   error?: { message?: string; code?: string | number } | string;
   choices?: Array<{
@@ -79,6 +122,8 @@ export interface ChatChunk {
     delta?: {
       role?: Role;
       content?: string | null;
+      reasoning_content?: string | null;
+      reasoning_details?: unknown[] | null;
       tool_calls?: Array<{
         index?: number;
         id?: string;
@@ -99,6 +144,10 @@ export interface ChatRequest {
   signal?: AbortSignal;
   /** Called for every text fragment as it arrives. */
   onText?: (fragment: string) => void;
+  /** Called for every piece of a reasoning model's thinking. */
+  onThinking?: (fragment: string) => void;
   /** Called the first time each tool call is named, before its arguments finish. */
   onToolCallStart?: (name: string, index: number) => void;
+  /** Called before waiting to try again. Text streamed so far will be sent anew. */
+  onRetry?: (notice: RetryNotice) => void;
 }
