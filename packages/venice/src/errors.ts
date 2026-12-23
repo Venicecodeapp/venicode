@@ -37,12 +37,37 @@ const PLAIN: Record<number, string> = {
   429: "Venice is limiting requests on your account",
 };
 
+/** `{ field: { _errors: ["is required"] } }`, however deep, as "field: is required". */
+function fieldErrors(value: unknown, path: string[] = []): string[] {
+  if (typeof value !== "object" || value === null || path.length > 6) return [];
+  return Object.entries(value).flatMap(([key, inner]) =>
+    key === "_errors" && Array.isArray(inner)
+      ? inner.map((said) => (path.length > 0 ? `${path.join(".")}: ${String(said)}` : String(said)))
+      : fieldErrors(inner, [...path, key]),
+  );
+}
+
+function listedIssues(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((issue: { path?: unknown; message?: unknown } | null) => {
+    if (typeof issue?.message !== "string") return [];
+    return [Array.isArray(issue.path) && issue.path.length > 0 ? `${issue.path.join(".")}: ${issue.message}` : issue.message];
+  });
+}
+
 /** Venice's own sentence, taken out of the JSON around it. */
 function describe(status: number, body: string): string {
   let said = body;
   try {
-    const { error } = JSON.parse(body) as { error?: string | { message?: string } };
+    const { error, details, issues } = JSON.parse(body) as {
+      error?: string | { message?: string };
+      details?: unknown;
+      issues?: unknown;
+    };
     said = (typeof error === "string" ? error : error?.message) ?? body;
+    // "Invalid request" alone helps nobody; which field was wrong does.
+    const wrong = [...fieldErrors(details), ...listedIssues(issues)];
+    if (wrong.length > 0) said = `${said.replace(/[.:\s]+$/, "")} (${wrong.join("; ")})`;
   } catch {
     // Not JSON: a proxy's HTML page, or nothing.
   }

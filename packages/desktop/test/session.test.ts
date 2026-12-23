@@ -32,15 +32,18 @@ function fakeWindow() {
 
 let replies: string[];
 let requests: string[];
+let bodies: any[];
 
 beforeEach(() => {
   replies = [];
   requests = [];
-  vi.stubGlobal("fetch", async (url: string) => {
+  bodies = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     requests.push(String(url));
+    if (typeof init?.body === "string") bodies.push(JSON.parse(init.body));
     if (String(url).includes("/models")) {
       return Response.json({
-        data: [{ id: "m", model_spec: { privacy: "private", capabilities: { supportsFunctionCalling: true, supportsTeeAttestation: true } } }],
+        data: [{ id: "m", model_spec: { privacy: "private", capabilities: { supportsFunctionCalling: true, supportsTeeAttestation: true, supportsReasoningEffort: true, reasoningEffortOptions: ["low", "high"] } } }],
       });
     }
     return new Response(replies.shift(), { headers: { "content-type": "text/event-stream" } });
@@ -141,5 +144,39 @@ describe("continuing a session on the desktop", () => {
     expect(result).toEqual({ ok: false, error: 'm cannot look at pictures. No model at "private" can.' });
     expect(requests.every((url) => url.includes("/models"))).toBe(true);
     expect(await Daybook.list(cwd)).toEqual([]);
+  });
+});
+
+describe("effort on the desktop", () => {
+  it("is sent when the model has that level, and left out when it does not", async () => {
+    const cwd = await project();
+    for (const effort of ["high", "max", null]) {
+      const { window, next } = fakeWindow();
+      replies = [replayText("ok")];
+      const finished = next("agent:finished");
+      expect((await new DesktopSession(window).start({ ...start, cwd, tier: "private", effort })).ok).toBe(true);
+      await finished;
+    }
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual(["high", undefined, undefined]);
+  });
+});
+
+describe("the cache key on the desktop", () => {
+  it("stays the same while a session goes on, and is another one for the next session", async () => {
+    const cwd = await project();
+    const { window, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    replies = [replayText("one"), replayText("two"), replayText("three")];
+    const say = async (resumeId: string | null) => {
+      const finished = next("agent:finished");
+      const { sessionId } = await session.start({ ...start, cwd, tier: "private", resumeId });
+      await finished;
+      return sessionId!;
+    };
+    await say(await say(null));
+    await say(null);
+    const [first, second, third] = bodies.map((body) => body.prompt_cache_key);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
   });
 });

@@ -28,6 +28,7 @@ export interface StartOptions {
   model: string;
   tier: PrivacyTier;
   apiKey: string | null;
+  effort?: string | null;
   demo: boolean;
   resumeId?: string | null;
   /** Look and think, but change nothing: the answer is a plan. */
@@ -54,6 +55,9 @@ export class DesktopSession {
    * with a freshly loaded charter, so the answers are kept here and handed on.
    */
   private allowed: { session: string; tool: string; target: string }[] = [];
+
+  /** Each message is a new run; Venice should still see one conversation. */
+  private cache = { session: "", key: "" };
 
   constructor(private readonly window: BrowserWindow) {}
 
@@ -103,6 +107,7 @@ export class DesktopSession {
     // Fail closed before a single character of the prompt leaves the machine.
     let contextLimit: number | undefined;
     let maxImages: number | undefined;
+    let effort: string | undefined;
     if (!options.demo) {
       if (!options.apiKey) return { ok: false, error: "No Venice API key." };
       try {
@@ -117,6 +122,8 @@ export class DesktopSession {
         }
         contextLimit = model?.contextLength ?? undefined;
         maxImages = model?.maxImages;
+        // The setting outlives a change of model; one without that level runs at its default.
+        if (options.effort && model?.efforts?.includes(options.effort)) effort = options.effort;
       } catch (err) {
         return { ok: false, error: (err as Error).message };
       }
@@ -136,6 +143,7 @@ export class DesktopSession {
     });
     await daybook.raiseTier(options.tier);
     this.daybook = daybook;
+    if (this.cache.session !== daybook.id) this.cache = { session: daybook.id, key: randomUUID() };
     this.allowed = this.allowed.filter((a) => a.session === daybook.id);
     for (const { tool, target } of this.allowed) this.charter.allowForSession(tool, target);
 
@@ -155,8 +163,12 @@ export class DesktopSession {
       charter: this.charter,
       registry: new ToolRegistry([...DEFAULT_TOOLS, ...this.mcp.tools()]),
       daybook: this.daybook,
+      cacheKey: this.cache.key,
       contextLimit,
       ...(maxImages !== undefined ? { maxImages } : {}),
+      ...(effort !== undefined ? { effort } : {}),
+      // The demo's model is a recording and has no answer to an extra question.
+      checkWork: !options.demo,
       signal: this.controller.signal,
       approve: (req) => this.askWindow(req),
       onEvent: (event: AgentEvent) => this.send("agent:event", event),

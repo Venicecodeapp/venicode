@@ -1,4 +1,5 @@
 import type { AssistantTurn, Message, RetryNotice, VeniceClient } from "@venicode/venice";
+import { isOnlyNote } from "./notes.js";
 
 export interface LedgerOptions {
   /** The model's context window, in tokens. */
@@ -144,7 +145,7 @@ export const SUMMARY_MARK = "[Earlier in this session, summarised]";
 function latestRequest(messages: Message[], from: number, to: number): number {
   for (let i = to - 1; i >= from; i--) {
     const m = messages[i]!;
-    if (m.role === "user" && !(m.content ?? "").startsWith(SUMMARY_MARK)) return i;
+    if (m.role === "user" && !isOnlyNote(m.content) && !(m.content ?? "").startsWith(SUMMARY_MARK)) return i;
   }
   return -1;
 }

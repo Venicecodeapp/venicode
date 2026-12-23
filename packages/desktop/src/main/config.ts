@@ -7,6 +7,8 @@ export interface AppConfig {
   cwd: string;
   model: string | null;
   tier: PrivacyTier;
+  /** How hard the model should think, where it can be told. */
+  effort: string | null;
   /** Base64 of the OS-encrypted key. Never the key itself. */
   apiKeySealed: string | null;
 }
@@ -15,6 +17,7 @@ const DEFAULTS: AppConfig = {
   cwd: "",
   model: null,
   tier: "private",
+  effort: null,
   apiKeySealed: null,
 };
 

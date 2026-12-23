@@ -30,6 +30,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
     charter: scenario.charter ? new Charter(scenario.charter) : new Charter(),
     registry: new ToolRegistry(DEFAULT_TOOLS),
     ...(scenario.contextLimit ? { contextLimit: scenario.contextLimit } : {}),
+    ...(scenario.checkWork ? { checkWork: true } : {}),
     approve: async (req) => scenario.approve?.(req.tool, req.target) ?? true,
     onEvent: (event) => {
       events.push(event);

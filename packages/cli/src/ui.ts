@@ -1,6 +1,6 @@
 import type { AgentEvent } from "@venicode/core";
 import { tierBadge, type PrivacyTier } from "@venicode/venice";
-import { retryNote } from "./tui/render.js";
+import { nudgeNote, retryNote } from "./tui/render.js";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -32,6 +32,9 @@ export function renderEvent(event: AgentEvent): void {
     case "retry":
       process.stdout.write(`\n${dim(`⎯ ${retryNote(event)}`)}\n`);
       break;
+    case "nudge":
+      process.stdout.write(`\n${dim(`⎯ ${nudgeNote(event.why)}`)}\n`);
+      break;
     case "ledger": {
       const what = [
         event.summarised > 0 ? `folded ${event.summarised} older messages` : null,
@@ -43,6 +46,8 @@ export function renderEvent(event: AgentEvent): void {
     case "done":
       if (event.reason === "max-turns") {
         process.stdout.write(`\n${yellow("Stopped: turn limit reached.")}\n`);
+      } else if (event.reason === "cut-off") {
+        process.stdout.write(`\n${yellow("Stopped: the answer kept running into the model's length limit.")}\n`);
       } else if (event.reason === "aborted") {
         process.stdout.write(`\n${yellow("Interrupted.")}\n`);
       } else {

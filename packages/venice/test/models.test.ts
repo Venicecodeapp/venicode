@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseModels, pickUncensored, pickCodingModel } from "../src/models.js";
+import { effortProblem, parseModels, pickUncensored, pickCodingModel } from "../src/models.js";
+import { VeniceHttpError } from "../src/errors.js";
 import type { PrivacyTier } from "../src/types.js";
 
 const catalogue = {
@@ -119,5 +120,39 @@ describe("pictures", () => {
   it("decide which model is picked when there are some", () => {
     const pick = (images?: number) => pickCodingModel(models, "private", { images })?.id;
     expect([pick(), pick(1), pick(3), pick(11)]).toEqual(["blind", "one", "ten", undefined]);
+  });
+});
+
+describe("effort", () => {
+  const spec = (capabilities: object) => ({ model_spec: { capabilities } });
+  const models = parseModels({
+    data: [
+      { id: "thinks", ...spec({ supportsReasoningEffort: true, reasoningEffortOptions: ["low", "high"] }) },
+      { id: "does-not", ...spec({ reasoningEffortOptions: ["low"] }) },
+    ],
+  });
+
+  it("is only what the catalogue says the model takes", () => {
+    expect(models.get("thinks")!.efforts).toEqual(["low", "high"]);
+    expect(models.get("does-not")!.efforts).toEqual([]);
+    expect(effortProblem(models.get("thinks"), "high")).toBeNull();
+    expect(effortProblem(models.get("thinks"), "max")).toContain("It takes: low, high.");
+    expect(effortProblem(models.get("does-not"), "low")).toContain("no effort setting");
+  });
+});
+
+describe("what Venice says was wrong with a request", () => {
+  const said = (body: object) => new VeniceHttpError(400, JSON.stringify(body)).message;
+
+  it("names the field, in both of the shapes it comes in", () => {
+    expect(said({ error: "Invalid request", details: { _errors: [], messages: { "0": { content: { _errors: ["is required"] } } } } }))
+      .toContain("Invalid request (messages.0.content: is required)");
+    expect(said({ error: "Invalid request.", issues: [{ path: ["reasoning_effort"], message: "unknown value" }] }))
+      .toContain("Invalid request (reasoning_effort: unknown value)");
+  });
+
+  it("is left alone when there is nothing to add", () => {
+    expect(said({ error: "Model not found" })).toContain("Model not found");
+    expect(said({ error: "x", details: null, issues: [null, {}] })).not.toContain("(");
   });
 });

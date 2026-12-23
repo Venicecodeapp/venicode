@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { structuredPatch } from "diff";
 import { resolvePath, displayPath } from "./tools/paths.js";
+import { keepLineEndings, replacePassage } from "./tools/text.js";
 
 export type DiffKind = "add" | "del" | "ctx" | "hunk" | "meta";
 
@@ -46,7 +47,7 @@ export async function buildPreview(
     const before = await readIfExists(resolvePath(cwd, data.path));
     return {
       title: before === null ? `create ${rel}` : `replace ${rel}`,
-      ...render(rel, before ?? "", data.content),
+      ...render(rel, before ?? "", before === null ? data.content : keepLineEndings(before, data.content)),
     };
   }
 
@@ -62,10 +63,7 @@ export async function buildPreview(
     if (before === null) {
       return { title: `edit ${rel}`, diff: [], body: "(file not found)", stats: { added: 0, removed: 0 } };
     }
-    const replacement = data.new_string;
-    const after = data.replace_all === true
-      ? before.split(data.old_string).join(replacement)
-      : before.replace(data.old_string, () => replacement); // literal, as edit writes it
+    const after = replacePassage(before, data.old_string, data.new_string, data.replace_all === true).text;
     return { title: `edit ${rel}`, ...render(rel, before, after) };
   }
 
@@ -94,7 +92,7 @@ function render(path: string, before: string, after: string): Omit<Preview, "tit
     });
     for (const raw of hunk.lines) {
       const marker = raw[0];
-      const text = raw.slice(1);
+      const text = raw.slice(1).replace(/\r$/, "");
       if (marker === "+") {
         added++;
         lines.push({ kind: "add", text });

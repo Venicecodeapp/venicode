@@ -64,6 +64,8 @@ export interface ModelInfo {
   traits: string[];
   /** Venice marks the model as tuned for code. */
   optimizedForCode?: boolean;
+  /** Levels of thinking the model can be set to, lightest first. Empty when it takes none. */
+  efforts?: string[];
   /** Pictures allowed in one request; 0 for a model that cannot see. */
   maxImages?: number;
   price?: ModelPrice | null;
@@ -139,6 +141,10 @@ export interface ChatRequest {
   tools?: ToolDef[];
   temperature?: number;
   maxTokens?: number;
+  /** How hard a reasoning model should think; one of its `efforts`. */
+  effort?: string;
+  /** The same for every request of one conversation, so that Venice can reuse what it has already read. */
+  cacheKey?: string;
   /** Abort mid-stream (Ctrl-C). */
   signal?: AbortSignal;
   /** Called for every text fragment as it arrives. */

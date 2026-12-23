@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { resolvePath } from "./paths.js";
+import { fingerprint, numbered } from "./text.js";
 
 const MAX_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
@@ -55,9 +56,10 @@ export const readTool = defineTool({
     ctx.readFiles.add(abs);
 
     const text = buf.toString("utf8");
+    ctx.seen?.set(abs, fingerprint(text));
     if (text === "") return `(${path} is empty)`;
 
-    const all = text.split("\n");
+    const all = text.split(/\r?\n/);
     const start = (offset ?? 1) - 1;
     if (start >= all.length) {
       throw new ToolError(
@@ -67,28 +69,12 @@ export const readTool = defineTool({
     const take = Math.min(limit ?? MAX_LINES, MAX_LINES);
     const slice = all.slice(start, start + take);
 
-    const body = slice
-      .map((line, i) => {
-        const n = String(start + i + 1).padStart(5, " ");
-        const shown = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}… [truncated]` : line;
-        return `${n}\t${shown}`;
-      })
-      .join("\n");
+    const body = numbered(slice, start, MAX_LINE_CHARS);
 
     const rest = all.length - (start + slice.length);
     return rest > 0 ? `${body}\n\n… ${rest} more lines. Use offset to continue.` : body;
   },
 });
-
-function numbered(lines: string[], start: number): string {
-  return lines
-    .map((line, i) => {
-      const n = String(start + i + 1).padStart(5, " ");
-      const shown = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)}… [truncated]` : line;
-      return `${n}\t${shown}`;
-    })
-    .join("\n");
-}
 
 async function readSlice(abs: string, shown: string, offset: number, take: number): Promise<string> {
   const handle = await open(abs, "r");
@@ -121,7 +107,7 @@ async function readSlice(abs: string, shown: string, offset: number, take: numbe
   }
 
   if (lines.length === 0) throw new ToolError(`offset ${offset} is past the end of ${shown} (${n} lines)`);
-  const body = numbered(lines, start);
+  const body = numbered(lines, start, MAX_LINE_CHARS);
   return more ? `${body}\n\n… more lines follow. Use offset ${start + lines.length + 1} to continue.` : body;
 }
 

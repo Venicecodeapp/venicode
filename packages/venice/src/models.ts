@@ -31,8 +31,9 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
       // Absent flag is treated as "yes" only because every current text model
       // supports it; the agent surfaces a clear error if a call is refused.
       supportsFunctionCalling: caps.supportsFunctionCalling !== false,
-      traits: Array.isArray(spec.traits) ? spec.traits.filter((t: unknown) => typeof t === "string") : [],
+      traits: strings(spec.traits),
       optimizedForCode: caps.optimizedForCode === true,
+      efforts: caps.supportsReasoningEffort === true ? strings(caps.reasoningEffortOptions) : [],
       // One, unless the catalogue says it takes more.
       maxImages: caps.supportsVision === true ? (num(caps.maxImages) ?? 1) : 0,
       price: asPrice(spec.pricing),
@@ -41,6 +42,10 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
     });
   }
   return out;
+}
+
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
 }
 
 function num(v: unknown): number | null {
@@ -119,4 +124,26 @@ export function pickCodingModel(
     from[0] ??
     null
   );
+}
+
+/**
+ * The models worth coding with: those that take tools, that Venice marks as
+ * good for code, and that are not about to go. Its own pick for code first,
+ * then the dearest, which is as close to "strongest" as the catalogue gets.
+ */
+export function codingModels(models: Map<string, ModelInfo>): ModelInfo[] {
+  const rank = (m: ModelInfo): number => (m.traits.includes("default_code") ? Infinity : (m.price?.output ?? 0));
+  return [...models.values()]
+    .filter((m) => m.supportsFunctionCalling && m.optimizedForCode && !m.offline && !m.retiring)
+    .sort((a, b) => (rank(a) === rank(b) ? a.id.localeCompare(b.id) : rank(b) - rank(a)));
+}
+
+/** Why this level of thinking cannot be used with this model; null when it can. */
+export function effortProblem(model: ModelInfo | undefined, effort: string): string | null {
+  const efforts = model?.efforts ?? [];
+  if (efforts.includes(effort)) return null;
+  const name = model?.id ?? "This model";
+  return efforts.length > 0
+    ? `${name} does not know the effort "${effort}". It takes: ${efforts.join(", ")}.`
+    : `${name} has no effort setting.`;
 }

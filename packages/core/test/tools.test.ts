@@ -196,10 +196,10 @@ describe("grep", () => {
 });
 
 describe("registry", () => {
-  it("exposes all six tools as JSON Schema definitions", () => {
+  it("exposes every tool as JSON Schema definitions", () => {
     const defs = new ToolRegistry().definitions();
     expect(defs.map((d) => d.function.name).sort()).toEqual(
-      ["bash", "edit", "glob", "grep", "read", "write"],
+      ["bash", "edit", "glob", "grep", "read", "todo", "write"],
     );
     const read = defs.find((d) => d.function.name === "read")!;
     expect(read.function.parameters).toHaveProperty("properties.path");

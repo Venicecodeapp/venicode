@@ -33,6 +33,8 @@ describe("VeniceClient", () => {
     await client.chat({ model: "m", messages: [] });
     const body = JSON.parse((spy.mock.calls[0]![1] as RequestInit).body as string);
     expect(body.venice_parameters.enable_web_search).toBe("off");
+    // Its chat instructions would stand next to ours and contradict them.
+    expect(body.venice_parameters.include_venice_system_prompt).toBe(false);
   });
 
   it("sends no identifying user-agent", async () => {

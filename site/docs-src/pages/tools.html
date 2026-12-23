@@ -1,11 +1,12 @@
 <!-- title: What the agent can do -->
-<!-- description: The six tools venicode gives the model, what each one can and cannot do, and their limits. -->
-<p class="lead">The model can't touch your computer directly. It can only ask for one of six tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
+<!-- description: The seven tools venicode gives the model, what each one can and cannot do, and their limits. -->
+<p class="lead">The model can't touch your computer directly. It can only ask for one of seven tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
 <table>
   <tr><th>Tool</th><th>What it does</th><th>By default</th></tr>
   <tr><td><code>read</code></td><td>Reads a text file</td><td>Runs</td></tr>
   <tr><td><code>glob</code></td><td>Finds files by name</td><td>Runs</td></tr>
   <tr><td><code>grep</code></td><td>Searches inside files</td><td>Runs</td></tr>
+  <tr><td><code>todo</code></td><td>Keeps the list of steps for a longer task</td><td>Runs</td></tr>
   <tr><td><code>edit</code></td><td>Replaces a passage in a file</td><td>Asks</td></tr>
   <tr><td><code>write</code></td><td>Creates a file, or replaces all of it</td><td>Asks</td></tr>
   <tr><td><code>bash</code></td><td>Runs a command</td><td>Asks</td></tr>
@@ -16,12 +17,13 @@
 <ul>
   <li><code>read</code> returns up to 2,000 lines at a time, and long lines are cut at 2,000 characters. Files over 5 MB are read in parts. Binary files are refused.</li>
   <li><code>glob</code> returns up to 500 paths, the most recently changed first.</li>
-  <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines. It skips binary files, files over 2 MB, and files that hold secrets.</li>
+  <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines, with the lines around them if the agent asks. It searches a folder or a single file. It skips binary files, files over 2 MB, and files that hold secrets.</li>
   <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They also skip your recorded sessions. They don't read your <code>.gitignore</code>.</li>
 </ul>
 
 <h2>Changing files</h2>
-<p>The agent has to read a file before it may change it, in this session. That keeps it from overwriting work it hasn't seen. An edit names the exact text to replace, and fails if that text isn't there or appears more than once.</p>
+<p>The agent has to read a file before it may change it, in this session. That keeps it from overwriting work it hasn't seen. An edit names the exact text to replace, and fails if that text isn't there or appears more than once. The agent is then shown the closest lines, so that it can correct itself.</p>
+<p>If you change a file while the agent is working, it can't replace the whole file until it has read your version. Files with Windows line endings keep them.</p>
 <p>You can <a href="/docs/sessions#undo-a-task">undo a task</a>. Still commit before a big one, and look at <code>git diff</code> after it.</p>
 
 <h2>Running commands</h2>
@@ -33,5 +35,9 @@
   <li>Commands can't ask questions. A program that waits for input waits until it is stopped.</li>
 </ul>
 
+<h2>Checking its own work</h2>
+<p>If the agent changed code and wants to stop without having run anything, venicode asks it once to run the project's tests or to say that it hasn't. You see a line about that when it happens, because it costs one more request. It doesn't ask if you refused a command in the same task.</p>
+
 <h2>When something fails</h2>
-<p>A missing file, a refused edit or a failing test isn't the end of the task. The error goes back to the model so that it can try something else. It stops when it says it is done, when you interrupt it, or after 50 turns.</p>
+<p>A missing file, a refused edit or a failing test isn't the end of the task. The error goes back to the model so that it can try something else. If the same call gives the same result three times, the model is told that it is going round in circles. An answer that Venice cuts off at the model's length limit is carried on.</p>
+<p>The agent stops when it says it is done, when you interrupt it, or after 50 turns.</p>

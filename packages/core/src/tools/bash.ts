@@ -12,7 +12,9 @@ export const bashTool = defineTool({
   name: "bash",
   description:
     "Run a shell command in the working directory. Returns combined stdout and stderr. " +
-    "Use for builds, tests, git and file inspection. The system prompt says which shell it is.",
+    "Use for builds, tests and git. Every command starts in the working directory: a cd does not carry over " +
+    "to the next one. Nobody can answer a prompt, so pass flags such as --yes. " +
+    "The system prompt says which shell it is.",
   mutates: true,
   schema: z.object({
     command: z.string().describe("The shell command to run"),

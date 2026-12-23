@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { buildSystemPrompt, readGitContext, readPromissione } from "../src/prompt.js";
+import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "../src/prompt.js";
 import { DEFAULT_TOOLS } from "../src/index.js";
 
 async function repo(files: Record<string, string>): Promise<string> {
@@ -132,5 +132,27 @@ describe("readPromissione outside a repository and the home folder", () => {
     const text = (await readPromissione(inner)) ?? "";
     expect(text).toContain("Own rule.");
     expect(text).not.toContain("Planted");
+  });
+});
+
+describe("readOverview", () => {
+  it("names what is in the folder and the scripts, and nothing hidden", async () => {
+    const root = await repo({
+      "src/a.ts": "", "node_modules/x/index.js": "", ".env.local": "KEY=1", "README.md": "",
+      "package.json": JSON.stringify({ scripts: { test: "secret-command --token abc", build: "tsc" } }),
+    });
+    const overview = await readOverview(root);
+    expect(overview).toEqual({ entries: ["README.md", "package.json", "src/"], scripts: ["test", "build"] });
+
+    const prompt = buildSystemPrompt({ cwd: root, tools: DEFAULT_TOOLS, overview });
+    expect(prompt).toContain("In the folder: README.md package.json src/");
+    expect(prompt).toContain("Scripts in package.json: test, build");
+    expect(prompt).not.toContain("token abc");
+  });
+
+  it("copes with an empty folder and a broken package.json", async () => {
+    const root = await repo({ "package.json": "{ nope" });
+    expect((await readOverview(root)).scripts).toEqual([]);
+    expect(buildSystemPrompt({ cwd: root, tools: DEFAULT_TOOLS, overview: { entries: [], scripts: [] } })).not.toContain("In the folder");
   });
 });

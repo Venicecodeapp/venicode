@@ -6,6 +6,8 @@ const RIDOTTO_ID = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
 /** Exported so a test can check that the documentation names every one. */
 export const OPTIONS = {
   model: { type: "string" },
+  models: { type: "boolean", default: false },
+  effort: { type: "string" },
   privacy: { type: "string" },
   cwd: { type: "string" },
   "max-turns": { type: "string" },

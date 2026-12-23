@@ -2,12 +2,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { resolvePath } from "./paths.js";
+import { around, closest, fingerprint, replacePassage } from "./text.js";
 
 export const editTool = defineTool({
   name: "edit",
   description:
     "Replace an exact string in a file. The old_string must appear exactly once " +
-    "unless replace_all is set. Read the file first.",
+    "unless replace_all is set. Read the file first, and leave out the line numbers read shows.",
   mutates: true,
   schema: z.object({
     path: z.string(),
@@ -35,11 +36,19 @@ export const editTool = defineTool({
       throw new ToolError(`File not found: ${path}`);
     }
 
-    const count = occurrences(text, old_string);
+    const { text: updated, count, at, inserted } = replacePassage(text, old_string, new_string, replace_all === true);
     if (count === 0) {
+      if (old_string === "") {
+        throw new ToolError("old_string is empty", "Name the text to replace, or use write for a whole file.");
+      }
+      const near = closest(text, old_string);
       throw new ToolError(
         `old_string not found in ${path}`,
-        "Read the file again — whitespace and indentation must match exactly.",
+        !near
+          ? "Nothing in the file is close to it. Read the file again."
+          : near.exceptSpaces
+            ? `It differs only in spaces or tabs. The file has:\n${near.shown}`
+            : `The closest lines in the file are:\n${near.shown}`,
       );
     }
     if (count > 1 && !replace_all) {
@@ -49,25 +58,9 @@ export const editTool = defineTool({
       );
     }
 
-    const updated = replace_all
-      ? text.split(old_string).join(new_string)
-      : text.replace(old_string, () => new_string); // a function, so "$&" or "$1" in new code is written as typed
-
     await ctx.changes?.record(abs, updated);
     await writeFile(abs, updated, "utf8");
-    return replace_all
-      ? `Replaced ${count} occurrence(s) in ${path}.`
-      : `Edited ${path}.`;
+    ctx.seen?.set(abs, fingerprint(updated));
+    return replace_all ? `Replaced ${count} occurrence(s) in ${path}.` : `Edited ${path}. It now reads:\n${around(updated, at, inserted)}`;
   },
 });
-
-function occurrences(haystack: string, needle: string): number {
-  if (needle === "") return 0;
-  let n = 0;
-  let i = haystack.indexOf(needle);
-  while (i !== -1) {
-    n++;
-    i = haystack.indexOf(needle, i + needle.length);
-  }
-  return n;
-}

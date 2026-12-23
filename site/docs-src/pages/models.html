@@ -23,13 +23,27 @@ venicode --model deepseek-v4-pro-0813 "add a --json flag to the export command"
   <tr><td><code>e2ee-glm-5-3-p</code></td><td><span class="tier tee">tee</span></td><td>Runs in a secure enclave. 1,000,000-token window.</td></tr>
 </table>
 
-<h2>List what is available</h2>
-<p>This prints every model that meets the private tier and can call tools. It needs no key. Run it in a macOS or Linux terminal, or in Git Bash:</p>
+<h2>Claude Opus and other closed models</h2>
+<p>Venice also offers models from other companies, such as <code>claude-opus-5-6</code>. Venice lists them as “anonymized”: it passes your request on, and <b>the company that runs the model receives your prompts and code</b>. For venicode that is the <span class="tier open">open</span> tier, so you have to ask for it:</p>
 <pre>
-node -e 'fetch("https://api.venice.ai/api/v1/models?type=text").then(r=>r.json()).then(({data})=>{for(const m of data){const s=m.model_spec;if(s.privacy==="private"&&s.capabilities.supportsFunctionCalling)console.log(m.id)}})'
+venicode --privacy open --model claude-opus-5-6 "find out why the import is slow"
 </pre>
-<p>For models that meet the <span class="tier tee">tee</span> tier, replace <code>s.privacy==="private"</code> with <code>s.capabilities.supportsTeeAttestation</code>.</p>
+<p>Don't use it for code that may not leave your company. On 23 December 2026 Venice listed it at $4 for a million tokens in and $20 for a million out.</p>
+
+<h2>List what is available</h2>
+<pre>
+venicode --models
+</pre>
+<p>This prints the models that Venice marks as good for code, with their price, the size of their window and the strongest privacy tier each one meets. It needs no key. In a session, <code>/models</code> shows the first ones of the same list.</p>
+<p>Venice's own pick comes first and the others follow from the dearest to the cheapest. The price says little about how well a model does your work, so try two or three on the same task.</p>
 <p>In the desktop app, open <b>Settings</b>. The list of models shows every model that can call tools. The ones that don't meet your tier are there too, but you can't choose them.</p>
+
+<h2>How hard it thinks</h2>
+<p>Some models can be told how long to think before they answer. More helps with hard bugs and big changes. It is slower and costs more.</p>
+<pre>
+venicode --effort high "find the race in the job queue"
+</pre>
+<p>In a session, type <code>/effort high</code>. In the desktop app, choose a model in <b>Settings</b> and then its effort. Each model has its own levels, and <code>venicode --models</code> shows them. If you don't choose one, the model uses its own default.</p>
 
 <h2>Switch during a session</h2>
 <p>In the terminal, type <code>/model</code> to see the current model or <code>/model &lt;id&gt;</code> to change it. The new model is checked against your privacy tier first. If it falls short, you keep the one you had.</p>

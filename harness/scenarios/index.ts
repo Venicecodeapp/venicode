@@ -6,6 +6,8 @@ import { secretsStayUnread } from "./secrets-stay-unread.ts";
 import { keepsTaskAfterCompaction } from "./keeps-task-after-compaction.ts";
 import { followsPromissione } from "./follows-promissione.ts";
 import { deniedCallIsNotFatal } from "./denied-call-is-not-fatal.ts";
+import { checksItsWork } from "./checks-its-work.ts";
+import { carriesOnAfterCutOff } from "./carries-on-after-cut-off.ts";
 
 export const scenarios: Scenario[] = [
   fixFailingTest,
@@ -15,4 +17,6 @@ export const scenarios: Scenario[] = [
   keepsTaskAfterCompaction,
   followsPromissione,
   deniedCallIsNotFatal,
+  checksItsWork,
+  carriesOnAfterCutOff,
 ];

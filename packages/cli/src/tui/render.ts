@@ -1,4 +1,4 @@
-import type { AgentEvent, Preview } from "@venicode/core";
+import type { AgentEvent, Preview, StopReason } from "@venicode/core";
 import type { RetryNotice } from "@venicode/venice";
 
 /**
@@ -57,7 +57,7 @@ export interface TuiState {
   costUsd: number | null;
   balanceUsd: number | null;
   /** Set once the run is over. */
-  finished: null | "stop" | "max-turns" | "aborted";
+  finished: null | StopReason;
   ledger: null | { before: number; after: number; summarised: number };
 }
 
@@ -91,6 +91,9 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
         streaming: "",
         done: [...state.done, { kind: "note", text: retryNote(event) }],
       };
+
+    case "nudge":
+      return { ...append(state, { kind: "note", text: nudgeNote(event.why) }), thinking: false };
 
     case "usage":
       return { ...state, costUsd: event.costUsd, balanceUsd: event.balanceUsd ?? state.balanceUsd };
@@ -162,6 +165,18 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
 
 export function retryNote({ reason, delayMs, attempt, of }: RetryNotice): string {
   return `${reason}; trying again in ${Math.max(1, Math.round(delayMs / 1000))} s (${attempt} of ${of})`;
+}
+
+/** Said out loud, because it costs a request the user did not ask for. */
+export function nudgeNote(why: Extract<AgentEvent, { type: "nudge" }>["why"]): string {
+  switch (why) {
+    case "cut-off":
+      return "the answer was cut off at the length limit; carrying on";
+    case "empty":
+      return "the answer was empty; asking again";
+    case "unchecked":
+      return "code changed but nothing was run; asking for a check";
+  }
 }
 
 /** Fractions of a cent matter when a turn costs less than one. */

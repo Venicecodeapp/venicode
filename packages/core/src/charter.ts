@@ -39,6 +39,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "read", match: "**", decision: "allow" },
     { tool: "glob", match: "**", decision: "allow" },
     { tool: "grep", match: "**", decision: "allow" },
+    { tool: "todo", match: "**", decision: "allow" },
     // Two rules each, because "git diff*" would also be "git difftool", which
     // runs any program it is given.
     { tool: "bash", match: "git status", decision: "allow" },

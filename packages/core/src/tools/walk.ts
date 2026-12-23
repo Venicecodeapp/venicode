@@ -1,6 +1,7 @@
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { APP_DIR, LEGACY_APP_DIR } from "../appdir.js";
+import { ToolError } from "./types.js";
 
 /** Directories never worth walking into, and never worth sending to a model. */
 export const SKIP_DIRS = new Set([
@@ -14,6 +15,18 @@ export interface WalkEntry {
   rel: string;
   mtimeMs: number;
   size: number;
+}
+
+/**
+ * The files a search covers: those under a folder, or the one file named.
+ * A path that is not there is an error. "No matches" would be a wrong answer,
+ * and the model would go on believing it.
+ */
+export async function filesAt(root: string, shown: string): Promise<{ entries: WalkEntry[]; single: boolean }> {
+  const info = await stat(root).catch(() => null);
+  if (!info) throw new ToolError(`Path not found: ${shown}`, "Leave path out to search the whole project.");
+  if (info.isDirectory()) return { entries: await walk(root), single: false };
+  return { entries: [{ abs: root, rel: basename(root), mtimeMs: info.mtimeMs, size: info.size }], single: true };
 }
 
 /** Depth-first file walk with sane excludes and a hard cap. */

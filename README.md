@@ -15,7 +15,7 @@ An independent open-source project. Not made by, endorsed by or affiliated with 
 > capital that published what Rome had banned. Privacy and uncensored speech, in one object.
 
 Status: **in development.** Everything below works offline today: the agent loop, the
-six tools, MCP servers, the charter, diff approvals, session persistence, context
+seven tools, MCP servers, the charter, diff approvals, session persistence, context
 compaction, the interactive terminal interface and the desktop app. The Venice transport is written
 against the live API but has not been run against a real key yet — that is the one
 remaining unknown.
@@ -86,9 +86,11 @@ venicode --resume            continue the most recent session
 venicode --resume <id> "…"   continue a specific session
 venicode --sessions          list sessions recorded in this directory
 venicode --undo              undo the last task's changes to files
+venicode --models            list the models for code, with price and privacy
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
   --model <id>            default: the catalogue's pick for code at your tier
+  --effort <level>        how hard the model thinks, for example high
   --plan                  look around, change nothing, answer with a plan
   --image <path>          send a picture with the task (repeat for more)
   --unbound               use the uncensored model
@@ -100,7 +102,7 @@ venicode --undo              undo the last task's changes to files
 ```
 
 In a session: `/help` `/plan` `/go` `/undo` `/image` `/charter` `/ledger` `/cost` `/model`
-`/privacy` `/resume` `/clear` `/exit`. The [documentation](https://venicode.com/docs/terminal)
+`/models` `/effort` `/privacy` `/resume` `/clear` `/exit`. The [documentation](https://venicode.com/docs/terminal)
 explains each one.
 
 Enter sends. `\` or Alt-Enter starts another line, the up arrow walks history, and a
@@ -118,7 +120,7 @@ Sessions (*ridotti*) are written to `.venicode/ridotto/<id>/` as an append-only
 | Package | What it owns |
 |---|---|
 | `@venicode/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| `@venicode/core` | Agent loop, the six tools, charter, system prompt. Headless |
+| `@venicode/core` | Agent loop, the seven tools, charter, system prompt. Headless |
 | `venicode` | CLI: the interactive ink interface, slash commands, approvals, update check |
 | `@venicode/desktop` | Electron app: window, keychain storage, the same agent over IPC |
 

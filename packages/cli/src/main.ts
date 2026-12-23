@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   VeniceClient,
   createReplayClient,
+  effortProblem,
   type PrivacyTier,
   PrivacyUnavailableError,
   isTier,
@@ -44,6 +46,7 @@ import { startTui, type TuiHandle } from "./tui/run.js";
 import { dollars } from "./tui/render.js";
 import { isCommand, runCommand } from "./commands.js";
 import { parseCli } from "./args.js";
+import { describeModels } from "./models.js";
 
 export const VERSION = "0.1.0";
 
@@ -55,11 +58,13 @@ ${bold("venicode")} — masked coding agent
   venicode --resume              continue the most recent session
   venicode --resume <id> "<task>"  continue a specific session
   venicode --sessions            list sessions in this directory
+  venicode --models              list the models for code, no API key needed
   venicode --undo                undo the last task's changes to files
   venicode --demo                run the agent on a throwaway project, no API key needed
 
 Options
   --model <id>       model to use (default: the catalogue's pick for code at your tier)
+  --effort <level>   how hard the model thinks, for example high (see --models)
   --privacy <tier>   open | private | tee | sealed   (default: private)
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
@@ -73,7 +78,7 @@ Options
   --version
   --help
 
-In an interactive session: /help /plan /go /undo /image /charter /ledger /cost /model /privacy /resume /clear /exit
+In an interactive session: /help /plan /go /undo /image /charter /ledger /cost /model /models /effort /privacy /resume /clear /exit
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
 `;
 
@@ -105,6 +110,7 @@ export async function main(argv: string[]): Promise<number> {
   const cwd = demo ? await createDemoProject() : values.cwd ?? process.cwd();
 
   if (values.sessions) return listSessions(cwd);
+  if (values.models) return listModels(values.privacy);
   if (demo && (values.plan || values.image)) {
     process.stderr.write(`${red("Not in the demo.")} ${dim("Its model is a recording: it cannot plan or look at pictures.")}\n`);
     return 1;
@@ -182,6 +188,8 @@ export async function main(argv: string[]): Promise<number> {
   let chosenModel = values.model ?? reopened?.info.model ?? null;
   let contextLimit: number | undefined;
   let maxImages: number | undefined;
+  let effort: string | null = values.effort ?? null;
+  let efforts: string[] = [];
   if (demo) {
     chosenModel = "demo-model";
     process.stdout.write(
@@ -214,6 +222,12 @@ export async function main(argv: string[]): Promise<number> {
       process.stderr.write(`${red(problem)} ${dim(seeingModel(models, tier, images.length, "--model"))}\n`);
       return 1;
     }
+    const cannot = effort === null ? null : effortProblem(models.get(chosenModel), effort);
+    if (cannot) {
+      process.stderr.write(`${red(cannot)}\n`);
+      return 1;
+    }
+    efforts = models.get(chosenModel)?.efforts ?? [];
     contextLimit = models.get(chosenModel)?.contextLength ?? undefined;
     maxImages = models.get(chosenModel)?.maxImages;
     // Fail closed before any prompt text is sent anywhere.
@@ -317,6 +331,7 @@ export async function main(argv: string[]): Promise<number> {
 
   let turns = 0;
   let plan = values.plan;
+  let cacheKey = randomUUID();
   let agent = makeAgent();
 
   function makeAgent(): Agent {
@@ -327,9 +342,13 @@ export async function main(argv: string[]): Promise<number> {
       charter,
       registry,
       daybook,
+      cacheKey,
       maxTurns: values["max-turns"] ? Number(values["max-turns"]) : undefined,
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(maxImages !== undefined ? { maxImages } : {}),
+      ...(effort !== null ? { effort } : {}),
+      // The demo's model is a recording and has no answer to an extra question.
+      checkWork: !demo,
       approve: values.yes
         ? async () => true
         : tui
@@ -394,7 +413,7 @@ export async function main(argv: string[]): Promise<number> {
       if (line === null) break;
 
       if (isCommand(line)) {
-        if (demo && /^\s*\/(?:plan\b|go\b|image\b|(?:model|privacy)\s+\S)/.test(line)) {
+        if (demo && /^\s*\/(?:plan\b|go\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/.test(line)) {
           // One recorded model and no catalogue. Checking a change would mean a
           // real request to Venice, which the demo must never make.
           tui!.say({ kind: "note", text: "Not in the demo: its model is a recording." });
@@ -413,6 +432,8 @@ export async function main(argv: string[]): Promise<number> {
           tier,
           version: VERSION,
           cwd,
+          effort,
+          efforts,
           plan,
           attached: images.map((image) => image.name),
         });
@@ -458,6 +479,20 @@ export async function main(argv: string[]): Promise<number> {
           continue;
         }
 
+        if (result.listModels) {
+          try {
+            tui!.say({ kind: "note", text: describeModels(await client.models(), tier, { current: model, most: 10 }) });
+          } catch (err) {
+            tui!.say({ kind: "warning", text: (err as Error).message });
+          }
+          continue;
+        }
+
+        if (result.setEffort !== undefined) {
+          effort = result.setEffort;
+          agent = makeAgent();
+        }
+
         if (result.setModel) {
           // Changing the model means re-checking that the tier still holds for
           // it. Refusing here is the whole promise of the product.
@@ -471,6 +506,11 @@ export async function main(argv: string[]): Promise<number> {
           const info = (await client.models()).get(model);
           contextLimit = info?.contextLength ?? undefined;
           maxImages = info?.maxImages;
+          efforts = info?.efforts ?? [];
+          if (effort !== null && !efforts.includes(effort)) {
+            tui!.say({ kind: "note", text: `${model} has no effort "${effort}", so it thinks as hard as it does by default.` });
+            effort = null;
+          }
           if (imageProblem(info, images.length)) {
             images = [];
             tui!.say({ kind: "warning", text: `${model} cannot take the attached pictures, so they are dropped.` });
@@ -498,6 +538,7 @@ export async function main(argv: string[]): Promise<number> {
           // A new ridotto rather than a rewritten one: the old daybook stays
           // on disk exactly as it was written.
           daybook = await Daybook.create(cwd, { cwd, model, tier, task: "(cleared)" });
+          cacheKey = randomUUID();
           agent = makeAgent();
           tui!.setUsage(0, contextLimit ?? null);
           tui!.setSession(daybook.id);
@@ -532,6 +573,18 @@ export async function main(argv: string[]): Promise<number> {
 function seeingModel(models: Map<string, ModelInfo>, tier: PrivacyTier, count: number, how: string): string {
   const other = pickCodingModel(models, tier, { images: count });
   return other ? `Try ${how} ${other.id}` : `No model at "${tier}" can.`;
+}
+
+/** Venice's list is public, so this works before there is a key. */
+async function listModels(privacy: string | undefined): Promise<number> {
+  try {
+    const tier = privacy === undefined ? "private" : parseTier(privacy);
+    process.stdout.write(`${describeModels(await new VeniceClient({ apiKey: "" }).models(), tier)}\n`);
+    return 0;
+  } catch (err) {
+    process.stderr.write(`${red((err as Error).message)}\n`);
+    return 1;
+  }
 }
 
 async function listSessions(cwd: string): Promise<number> {

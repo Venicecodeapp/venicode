@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { Charter, DEFAULT_CHARTER } from "@venicode/core";
 import type { Message } from "@venicode/venice";
+import { parseModels } from "@venicode/venice";
+import { describeModels } from "../src/models.js";
 import { COMMANDS, isCommand, runCommand, type CommandContext } from "../src/commands.js";
 
 function context(over: Partial<CommandContext> = {}): CommandContext {
@@ -17,6 +19,8 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     tier: "private",
     version: "0.1.0",
     cwd: "/work",
+    effort: null,
+    efforts: [],
     plan: false,
     attached: [],
     ...over,
@@ -165,5 +169,56 @@ describe("unknown commands", () => {
     const result = runCommand("/deploy", context());
     expect(result.unknown).toBe("/deploy");
     expect(result.text).toBeUndefined();
+  });
+});
+
+describe("/effort", () => {
+  const opus = { model: "claude-opus-5-6", efforts: ["low", "medium", "high"] };
+
+  it("shows, changes and resets how hard the model thinks", () => {
+    expect(runCommand("/effort", context(opus)).text).toContain("low, medium, high");
+    expect(runCommand("/effort high", context(opus)).setEffort).toBe("high");
+    expect(runCommand("/effort default", context({ ...opus, effort: "high" })).setEffort).toBeNull();
+  });
+
+  it("refuses a level the model does not have", () => {
+    const wrong = runCommand("/effort huge", context(opus));
+    expect(wrong.setEffort).toBeUndefined();
+    expect(wrong.text).toContain("Pick one of");
+    expect(runCommand("/effort high", context()).text).toContain("no effort setting");
+  });
+});
+
+describe("the list of models", () => {
+  const model = (id: string, privacy: string, output: number, over: object = {}) => ({
+    id,
+    model_spec: {
+      privacy, availableContextTokens: 1_000_000, pricing: { input: { usd: 1 }, output: { usd: output } }, ...over,
+      capabilities: { supportsFunctionCalling: true, optimizedForCode: true, supportsReasoningEffort: true, reasoningEffortOptions: ["low", "high"] },
+    },
+  });
+  const models = parseModels({
+    data: [
+      model("cheap", "private", 1), model("strong", "private", 9), model("default", "private", 2, { traits: ["default_code"] }),
+      model("claude-opus-5-6", "anonymized", 20), model("leaving", "private", 5, { offline: true }),
+    ],
+  });
+
+  it("puts Venice's pick first, then the dearest, and says which fall short of the tier", () => {
+    const text = describeModels(models, "private", { current: "strong" });
+    const at = (id: string) => text.indexOf(id);
+    expect(at("default")).toBeLessThan(at("strong"));
+    expect(at("strong")).toBeLessThan(at("cheap"));
+    expect(at("cheap")).toBeLessThan(at('Not at "private"'));
+    expect(at('Not at "private"')).toBeLessThan(at("claude-opus-5-6"));
+    expect(text).toMatch(/› strong +◐ private +1M +\$1 \/ \$9 +effort low\|high/);
+    expect(text).toMatch(/claude-opus-5-6 +○ open/);
+    expect(text).not.toContain("leaving");
+  });
+
+  it("can be kept to a screen", () => {
+    const text = describeModels(models, "private", { most: 1 });
+    expect(text).not.toContain("cheap");
+    expect(text).toContain("2 more");
   });
 });

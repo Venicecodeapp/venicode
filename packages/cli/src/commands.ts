@@ -28,6 +28,10 @@ export interface CommandContext {
   tier: PrivacyTier;
   version: string;
   cwd: string;
+  /** How hard the model was told to think; null for its own default. */
+  effort: string | null;
+  /** The levels this model takes. */
+  efforts: string[];
   /** Plan mode is on. */
   plan: boolean;
   /** Names of the pictures waiting for the next message. */
@@ -44,6 +48,10 @@ export interface CommandResult {
   /** Switch model or tier. The caller applies it, because it must re-verify. */
   setModel?: string;
   setTier?: PrivacyTier;
+  /** Show the models to code with. The caller has the catalogue. */
+  listModels?: boolean;
+  /** How hard the model should think; null for its own default. */
+  setEffort?: string | null;
   /** Turn plan mode on or off. */
   setPlan?: boolean;
   /** Leave plan mode and carry the plan out. */
@@ -67,6 +75,8 @@ export const COMMANDS = [
   ["/ledger", "show context use and what has been compacted"],
   ["/cost", "show what this session has cost"],
   ["/model [id]", "show or change the model"],
+  ["/models", "list the models for code, with price and privacy"],
+  ["/effort [level]", "show or change how hard the model thinks"],
   ["/privacy [tier]", "show or change the privacy tier"],
   ["/resume", "show how to reopen an earlier session"],
   ["/clear", "forget this conversation and start fresh"],
@@ -119,6 +129,18 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
     case "/model":
       if (!argument) return { text: `model: ${ctx.model}` };
       return { setModel: argument, text: `model → ${argument}` };
+
+    case "/models":
+      return { listModels: true };
+
+    case "/effort": {
+      if (ctx.efforts.length === 0) return { text: `${ctx.model} has no effort setting.` };
+      const choices = `Pick one of: ${ctx.efforts.join(", ")}, or default.`;
+      if (!argument) return { text: `effort: ${ctx.effort ?? "the model's default"}. ${choices}` };
+      if (argument === "default") return { setEffort: null, text: "effort → the model's default" };
+      if (!ctx.efforts.includes(argument)) return { text: `${ctx.model} does not know that level. ${choices}` };
+      return { setEffort: argument, text: `effort → ${argument}` };
+    }
 
     case "/privacy": {
       if (!argument) return { text: `privacy: ${ctx.tier}` };

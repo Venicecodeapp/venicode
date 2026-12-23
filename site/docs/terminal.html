@@ -78,6 +78,7 @@
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
   <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task.</td></tr>
   <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
+  <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
   <tr><td><code>venicode --undo</code></td><td>Undoes the file changes of the last task in the latest session. See <a href="/docs/sessions#undo-a-task">Undo a task</a>.</td></tr>
   <tr><td><code>venicode --demo</code></td><td>Runs the demo: no key, no network, a throwaway project. Add <code>-i</code> to stay and look around.</td></tr>
 </table></div>
@@ -86,6 +87,7 @@
 <div class="table" tabindex="0"><table>
   <tr><th>Option</th><th>What it does</th></tr>
   <tr><td><code>--model &lt;id&gt;</code></td><td>The model to use. See <a href="/docs/models">Choose a model</a>.</td></tr>
+  <tr><td><code>--effort &lt;level&gt;</code></td><td>How hard the model thinks, for example <code>high</code>. See <a href="/docs/models#how-hard-it-thinks">How hard it thinks</a>.</td></tr>
   <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
   <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one.</td></tr>
   <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns. The default is 50.</td></tr>
@@ -112,6 +114,8 @@
   <tr><td><code>/ledger</code></td><td>Shows how full the model’s context window is, and whether older turns were summarised.</td></tr>
   <tr><td><code>/cost</code></td><td>Shows what this session has cost, and your Venice balance when Venice sent it.</td></tr>
   <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
+  <tr><td><code>/models</code></td><td>Lists models for code with their price and privacy.</td></tr>
+  <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to the model’s own setting.</td></tr>
   <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
   <tr><td><code>/resume</code></td><td>Tells you how to reopen this session later.</td></tr>
   <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk.</td></tr>

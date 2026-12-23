@@ -18,6 +18,8 @@ export interface Scenario {
   script: string[];
   charter?: CharterConfig;
   contextLimit?: number;
+  /** Ask for a check when code changed and nothing was run, as the apps do. */
+  checkWork?: boolean;
   /** Answers the charter's "ask". Defaults to approving everything. */
   approve?: (tool: string, target: string) => boolean;
   /** Throw to fail. */

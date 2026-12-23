@@ -1,6 +1,6 @@
 # @venicode/core
 
-The venicode agent, headless: the tool loop, six tools, the permission layer, diff
+The venicode agent, headless: the tool loop, seven tools, the permission layer, diff
 previews, append-only session records and context compaction. No terminal, no
 UI, no opinions about how you talk to the user.
 

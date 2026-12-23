@@ -17,13 +17,14 @@ interface ConfigPayload {
   cwd: string;
   model: string | null;
   tier: string;
+  effort: string | null;
   hasApiKey: boolean;
   /** The app itself holds a key, rather than the environment or .env.local. */
   hasStoredKey: boolean;
 }
 
 interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string }
-interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[] }
+interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[]; efforts: string[] }
 
 declare global {
   interface Window {
@@ -68,7 +69,7 @@ const badge = $("badge");
 const modelLabel = $("model");
 const turnsLabel = $("turns");
 
-let config: ConfigPayload = { cwd: "", model: null, tier: "private", hasApiKey: false, hasStoredKey: false };
+let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, hasApiKey: false, hasStoredKey: false };
 let running = false;
 let activeSessionId: string | null = null;
 /** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
@@ -95,6 +96,7 @@ async function boot(): Promise<void> {
   document.documentElement.dataset.platform = window.venicode.platform;
   config = await window.venicode.getConfig();
   renderConfig();
+  renderEffort();
   await refreshSessions();
   wire();
 }
@@ -325,6 +327,12 @@ function renderTurns(): void {
 
 const pendingTools = new Map<string, HTMLElement>();
 
+const NUDGE = {
+  "cut-off": "the answer was cut off at the length limit; carrying on",
+  empty: "the answer was empty; asking again",
+  unchecked: "code changed but nothing was run; asking for a check",
+};
+
 function onAgentEvent(event: AgentEvent): void {
   if (empty.isConnected) empty.remove();
 
@@ -346,6 +354,10 @@ function onAgentEvent(event: AgentEvent): void {
       line("msg note", `⎯ ${event.reason}; trying again in ${seconds} s (${event.attempt} of ${event.of})`);
       break;
     }
+    case "nudge":
+      streamTarget = null;
+      line("msg note", `⎯ ${NUDGE[event.why]}`);
+      break;
     case "usage":
       costUsd = event.costUsd;
       renderTurns();
@@ -586,6 +598,7 @@ function wire(): void {
     turn = result.turns;
     renderTurns();
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
+    if (result.reason === "cut-off") line("msg system", "Stopped: the answer kept running into the model's length limit.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
     if (planned && result.reason === "stop") {
@@ -707,6 +720,13 @@ function wire(): void {
     config = { ...config, model };
     await window.venicode.setConfig({ model });
     renderConfig();
+    renderEffort();
+  };
+
+  $<HTMLSelectElement>("effort").onchange = async (e) => {
+    const effort = (e.target as HTMLSelectElement).value || null;
+    config = { ...config, effort };
+    await window.venicode.setConfig({ effort });
   };
 
   $("refresh-models").onclick = () => void refreshModels();
@@ -738,6 +758,21 @@ async function refreshModels(): Promise<void> {
     select.append(option);
   }
   select.value = config.model ?? "";
+  efforts = new Map((result.models ?? []).map((model) => [model.id, model.efforts]));
+  renderEffort();
+}
+
+/** The levels each model takes, once the catalogue is here. */
+let efforts = new Map<string, string[]>();
+
+function renderEffort(): void {
+  const select = $<HTMLSelectElement>("effort");
+  // With "auto" the model is not known yet, so neither are its levels.
+  const levels = config.model ? efforts.get(config.model) ?? (config.effort ? [config.effort] : []) : [];
+  const names = ["", ...levels];
+  select.replaceChildren(...names.map((name) => new Option(name || "the model's default", name)));
+  select.value = config.effort && names.includes(config.effort) ? config.effort : "";
+  select.disabled = levels.length === 0;
 }
 
 void boot();

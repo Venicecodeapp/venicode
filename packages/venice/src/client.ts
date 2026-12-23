@@ -38,7 +38,8 @@ export class VeniceClient {
   private headers(): Record<string, string> {
     return {
       "content-type": "application/json",
-      authorization: `Bearer ${this.opts.apiKey}`,
+      // The catalogue is open to anyone, so it can be read before there is a key.
+      ...(this.opts.apiKey ? { authorization: `Bearer ${this.opts.apiKey}` } : {}),
       // Deliberately generic: no project name, no machine id, nothing
       // that identifies this user or their work.
       "user-agent": "venicode",
@@ -102,10 +103,17 @@ export class VeniceClient {
     }
     if (req.temperature !== undefined) body.temperature = req.temperature;
     if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
+    if (req.effort !== undefined) body.reasoning_effort = req.effort;
+    if (req.cacheKey !== undefined) body.prompt_cache_key = req.cacheKey;
 
-    // Privacy-positive default: never let the provider run a web search
-    // against the user's prompt unless it is explicitly asked for.
-    body.venice_parameters = { enable_web_search: "off" };
+    body.venice_parameters = {
+      // Privacy-positive default: never let the provider run a web search
+      // against the user's prompt unless it is explicitly asked for.
+      enable_web_search: "off",
+      // Venice otherwise adds instructions of its own, written for its chat
+      // app, next to ours. The model should get one set, and one we can read.
+      include_venice_system_prompt: false,
+    };
 
     const payload = JSON.stringify(body);
     // The whole turn is one attempt: half an answer cannot be continued, so a

@@ -7,10 +7,11 @@ import { editTool } from "./edit.js";
 import { bashTool } from "./bash.js";
 import { globTool } from "./glob.js";
 import { grepTool } from "./grep.js";
+import { todoTool } from "./todo.js";
 
-/** The six tools that make an agent feel like an agent. */
+/** What every session has. MCP servers add to it. */
 export const DEFAULT_TOOLS: Tool[] = [
-  readTool, writeTool, editTool, bashTool, globTool, grepTool,
+  readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool,
 ];
 
 export class ToolRegistry {
@@ -53,4 +54,4 @@ function toJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   return { ...rest, additionalProperties: false };
 }
 
-export { readTool, writeTool, editTool, bashTool, globTool, grepTool };
+export { readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool };

@@ -10,6 +10,8 @@ export interface ToolContext {
    * blind edits are the number one cause of destroyed work.
    */
   readFiles: Set<string>;
+  /** What each of those files held when it was last seen, as a fingerprint. */
+  seen?: Map<string, string>;
   signal?: AbortSignal;
   /**
    * True for a file no tool may open. Tools that read many files themselves

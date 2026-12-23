@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { Daybook, asImage, describeUndo, migrateUserDir, withoutNotes } from "@venicode/core";
+import { Daybook, asImage, describeUndo, isOnlyNote, migrateUserDir, withoutNotes } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
@@ -145,6 +145,7 @@ function registerHandlers(): void {
           supportsFunctionCalling: m.supportsFunctionCalling,
           meetsTier: meetsTier(config.tier, m),
           traits: m.traits,
+          efforts: m.efforts ?? [],
         })),
       };
     } catch (err) {
@@ -158,7 +159,7 @@ function registerHandlers(): void {
     try {
       const db = await Daybook.open(cwd || config.cwd, id);
       // For showing: what venicode added for the model is not what the user typed.
-      const messages = db.messages.map((m) => (m.role === "user" ? { ...m, content: withoutNotes(m.content ?? "") } : m));
+      const messages = db.messages.filter((m) => m.role !== "user" || !isOnlyNote(m.content)).map((m) => (m.role === "user" ? { ...m, content: withoutNotes(m.content ?? "") } : m));
       return { ok: true, meta: db.info, messages, undoable: await db.changes.count() };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -262,6 +263,7 @@ function registerHandlers(): void {
       tier,
       apiKey,
       demo,
+      effort: config.effort,
       // The demo always starts clean in its own throwaway folder.
       resumeId: demo ? null : options.resumeId ?? null,
       plan: !demo && options.plan === true,

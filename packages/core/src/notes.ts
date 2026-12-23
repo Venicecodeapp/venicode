@@ -16,6 +16,24 @@ export function withoutNotes(text: string): string {
   return at === -1 ? text : text.slice(0, at);
 }
 
+/** A message venicode sent by itself, with nothing of the user's in it. */
+export function isOnlyNote(text: string | null | undefined): boolean {
+  return text?.startsWith(MARK) ?? false;
+}
+
+export const CUT_OFF_NOTE =
+  "Your last message was cut off at the length limit. Carry on from exactly where it stopped. " +
+  "If you were about to write a long file, write the first part and add the rest with edit.";
+
+export const EMPTY_NOTE =
+  "Your last message was empty. If the task is finished, say what you did and how you checked it. " +
+  "If it is not, carry on with the next step.";
+
+export const UNCHECKED_NOTE =
+  "You changed code and have not run anything since. If the project has a test, a type check or a build that covers " +
+  "the change, run it now and fix what fails. If it has none, or you were told not to run anything, say in one " +
+  "sentence that the change has not been run.";
+
 export const PLAN_NOTE =
   "Plan mode is on. Change nothing: read and search what you need, then answer with a short numbered plan of what " +
   "you would do, which files you would touch and how you would check the result. Ask if something is unclear. " +

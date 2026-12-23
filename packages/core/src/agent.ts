@@ -1,14 +1,16 @@
+import { randomUUID } from "node:crypto";
 import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
-import { buildSystemPrompt, readGitContext, readPromissione } from "./prompt.js";
+import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, SUMMARY_MARK, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
-import { addNote, PLAN_NOTE, PLAN_OVER_NOTE } from "./notes.js";
+import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
+import { progress } from "./tools/todo.js";
 import type { UndoResult } from "./changes.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
 
@@ -25,7 +27,12 @@ export type AgentEvent =
   | { type: "tool-end"; name: string; target: string; ok: boolean; result: string }
   | { type: "permission"; name: string; target: string; decision: Decision }
   | { type: "ledger"; before: number; after: number; summarised: number; elided: number }
-  | { type: "done"; reason: "stop" | "max-turns" | "aborted" };
+  /** The model stopped too early, and venicode told it why it should go on. */
+  | { type: "nudge"; why: "cut-off" | "empty" | "unchecked" }
+  | { type: "done"; reason: StopReason };
+
+/** `cut-off`: the answer kept running into the model's length limit. */
+export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off";
 
 export interface ApprovalRequest {
   tool: string;
@@ -52,6 +59,19 @@ export interface AgentOptions {
   ledger?: Omit<LedgerOptions, "contextLimit">;
   /** Pictures the model takes in one request. Older ones beyond that are left out. */
   maxImages?: number;
+  /**
+   * Lets Venice route a conversation to where its beginning is already in
+   * memory. The same for every request of one session, and random: it should
+   * say nothing about the project or the user.
+   */
+  cacheKey?: string;
+  /** How hard the model should think, where it can be told. Its own default otherwise. */
+  effort?: string;
+  /**
+   * Ask the model once to run something when it changed code and wants to stop
+   * without having done so.
+   */
+  checkWork?: boolean;
   /** Called when the charter says "ask". Returning false refuses the call. */
   approve?: (req: ApprovalRequest) => Promise<boolean>;
   onEvent?: (event: AgentEvent) => void;
@@ -68,10 +88,17 @@ export interface RunOptions {
 export interface AgentResult {
   messages: Message[];
   turns: number;
-  reason: "stop" | "max-turns" | "aborted";
+  reason: StopReason;
   finalText: string;
   usage: Usage | null;
 }
+
+/** How often in a row an answer may be carried on or asked for again. */
+const MAX_CARRY_ON = 3;
+/** The same call with the same result this often is a loop. */
+const LOOP = 3;
+/** Files that no test or build says anything about. */
+const PROSE = /(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE|NOTICE|CHANGELOG))$/i;
 
 export class Agent {
   private readonly registry: ToolRegistry;
@@ -97,6 +124,13 @@ export class Agent {
   /** Null until a request has had a known price. */
   private spentUsd: number | null;
   private planning = false;
+  private readonly cacheKey: string;
+  /** Code was written and nothing has been run since. */
+  private unchecked = false;
+  /** The user said no to a command, so running one is not to be asked for. */
+  private commandRefused = false;
+  /** How often each call has now given the result it last gave. */
+  private repeats = new Map<string, { result: string; times: number }>();
   /** The project folder with symlinks resolved; "inside the project" is judged against this. */
   private readonly realCwd: string;
 
@@ -104,6 +138,7 @@ export class Agent {
     this.registry = opts.registry ?? new ToolRegistry();
     this.charter = opts.charter ?? new Charter();
     this.maxTurns = opts.maxTurns ?? 50;
+    this.cacheKey = opts.cacheKey ?? randomUUID();
     this.messages = opts.daybook ? opts.daybook.messages : [];
     // A record from a process that was killed mid-tool may hold requests with
     // no replies; the provider would refuse every request after them.
@@ -114,6 +149,7 @@ export class Agent {
     this.ctx = {
       cwd: opts.cwd,
       readFiles: new Set<string>(),
+      seen: new Map<string, string>(),
       signal: opts.signal,
       ...(opts.daybook ? { changes: opts.daybook.changes } : {}),
       isSecret: (abs) => {
@@ -156,6 +192,9 @@ export class Agent {
     const signal = runOpts.signal ?? this.opts.signal;
     this.ctx.signal = signal;
     this.planning = runOpts.plan === true;
+    this.unchecked = false;
+    this.commandRefused = false;
+    this.repeats.clear();
     this.opts.daybook?.changes.begin(task);
 
     // Close any exchange the last run left open, on disk as well as on the
@@ -169,9 +208,10 @@ export class Agent {
     this.wire = repairExchanges(this.wire);
 
     if (this.messages.length === 0) {
-      const [promissione, git] = await Promise.all([
+      const [promissione, git, overview] = await Promise.all([
         readPromissione(this.opts.cwd),
         readGitContext(this.opts.cwd),
+        readOverview(this.opts.cwd),
       ]);
       await this.record({
         role: "system",
@@ -180,6 +220,7 @@ export class Agent {
           tools: this.registry.list(),
           promissione,
           git,
+          overview,
         }),
       });
     }
@@ -194,6 +235,8 @@ export class Agent {
     const tools = this.registry.definitions().filter((t) => !this.planning || this.worksInPlan(t.function.name));
     let usage: Usage | null = null;
     let turns = 0;
+    let carriedOn = 0;
+    let askedToCheck = false;
 
     while (turns < this.maxTurns) {
       if (signal?.aborted) return this.finish(turns, "aborted", usage);
@@ -209,6 +252,8 @@ export class Agent {
         messages: sent,
         tools,
         signal,
+        cacheKey: this.cacheKey,
+        ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
         onText: (fragment) => this.emit({ type: "text", text: fragment }),
         onThinking: () => {
           if (!thinking) this.emit({ type: "thinking" });
@@ -225,24 +270,48 @@ export class Agent {
 
       await this.record({
         role: "assistant",
-        content: turn.content || null,
+        // An assistant message with nothing in it is refused by some providers.
+        content: turn.content || (turn.toolCalls.length > 0 ? null : "(no answer)"),
         ...(turn.reasoning ? { reasoning_content: turn.reasoning } : {}),
         ...(turn.reasoningDetails ? { reasoning_details: turn.reasoningDetails } : {}),
         ...(turn.toolCalls.length > 0 ? { tool_calls: turn.toolCalls } : {}),
       });
 
-      if (turn.toolCalls.length === 0) return this.finish(turns, "stop", usage);
+      const cutOff = turn.finishReason === "length";
+      if (turn.toolCalls.length > 0) {
+        carriedOn = 0;
+        const results = await this.runToolCalls(turn.toolCalls, cutOff);
+        for (const result of results) await this.record(result);
+        continue;
+      }
 
-      const results = await this.runToolCalls(turn.toolCalls);
-      for (const result of results) await this.record(result);
+      // No tool was asked for, which normally means the model is done. Three
+      // cases look the same and are not.
+      const empty = turn.content.trim() === "";
+      if (cutOff || (empty && turn.finishReason !== "content_filter")) {
+        if (++carriedOn > MAX_CARRY_ON) return this.finish(turns, cutOff ? "cut-off" : "stop", usage);
+        await this.nudge(cutOff ? "cut-off" : "empty", cutOff ? CUT_OFF_NOTE : EMPTY_NOTE);
+        continue;
+      }
+      if (this.opts.checkWork && this.unchecked && !this.commandRefused && !askedToCheck) {
+        askedToCheck = true;
+        await this.nudge("unchecked", UNCHECKED_NOTE);
+        continue;
+      }
+      return this.finish(turns, "stop", usage);
     }
 
     return this.finish(turns, "max-turns", usage);
   }
 
+  private async nudge(why: "cut-off" | "empty" | "unchecked", note: string): Promise<void> {
+    this.emit({ type: "nudge", why });
+    await this.record({ role: "user", content: addNote("", note) });
+  }
+
   private async withNotes(task: string): Promise<string> {
     const undone = await this.opts.daybook?.takeNote();
-    const before = this.messages.findLast((m) => m.role === "user");
+    const before = this.messages.findLast((m) => m.role === "user" && !isOnlyNote(m.content));
     const planned = before?.content?.includes(PLAN_NOTE) ?? false;
     const notes = [undone, this.planning ? PLAN_NOTE : planned ? PLAN_OVER_NOTE : null];
     return notes.reduce<string>((text, note) => (note ? addNote(text, note) : text), task);
@@ -263,7 +332,7 @@ export class Agent {
 
   /** The messages as they are sent: without old reasoning, or more pictures than the model takes. */
   private outgoing(): Message[] {
-    return withinImageLimit(withCurrentReasoning(this.wire), this.opts.maxImages ?? Infinity);
+    return withinImageLimit(withValidCalls(withCurrentReasoning(this.wire)), this.opts.maxImages ?? Infinity);
   }
 
   /**
@@ -354,7 +423,7 @@ export class Agent {
    * Read-only calls run together; anything that mutates runs one at a time.
    * Two parallel edits to the same file is a corrupted file.
    */
-  private async runToolCalls(calls: ToolCall[]): Promise<Message[]> {
+  private async runToolCalls(calls: ToolCall[], cutOff: boolean): Promise<Message[]> {
     const planned = calls.map((call) => ({ call, tool: this.registry.get(call.function.name) }));
     const readOnly = planned.filter((p) => p.tool && !p.tool.mutates);
     const mutating = planned.filter((p) => !p.tool || p.tool.mutates);
@@ -363,7 +432,7 @@ export class Agent {
 
     await Promise.all(
       readOnly.map(async ({ call, tool }) => {
-        out.set(call.id, await this.runOne(call, tool!));
+        out.set(call.id, await this.runOne(call, tool!, cutOff));
       }),
     );
     for (const { call, tool } of mutating) {
@@ -373,11 +442,29 @@ export class Agent {
         out.set(call.id, { role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
         continue;
       }
-      out.set(call.id, await this.runOne(call, tool));
+      out.set(call.id, await this.runOne(call, tool, cutOff));
     }
 
     // Keep the model's own ordering: it reasons about the sequence it asked for.
-    return calls.map((c) => out.get(c.id)!).filter(Boolean);
+    return calls.map((call) => this.pointOutLoop(call, out.get(call.id)!));
+  }
+
+  /** A model that repeats a call word for word and gets the same back is stuck. */
+  private pointOutLoop(call: ToolCall, reply: Message): Message {
+    const key = `${call.function.name} ${call.function.arguments}`;
+    const result = reply.content ?? "";
+    const before = this.repeats.get(key);
+    const times = before?.result === result ? before.times + 1 : 1;
+    this.repeats.set(key, { result, times });
+    if (times < LOOP) return reply;
+    return {
+      ...reply,
+      content: addNote(
+        result,
+        `This exact call has now given this exact result ${times} times. Doing it again will not change that. ` +
+          "Try a different way, or tell the user what is in the way.",
+      ),
+    };
   }
 
   /**
@@ -385,9 +472,9 @@ export class Agent {
    * exception here used to escape after the request was recorded and leave
    * the ridotto unusable.
    */
-  private async runOne(call: ToolCall, tool: Tool | undefined): Promise<Message> {
+  private async runOne(call: ToolCall, tool: Tool | undefined, cutOff: boolean): Promise<Message> {
     try {
-      return await this.runOneUnguarded(call, tool);
+      return await this.runOneUnguarded(call, tool, cutOff);
     } catch (err) {
       const msg = err instanceof ToolError ? err.toModel() : `Error: ${(err as Error).message}`;
       this.emit({ type: "tool-end", name: call.function.name, target: "", ok: false, result: msg });
@@ -395,7 +482,7 @@ export class Agent {
     }
   }
 
-  private async runOneUnguarded(call: ToolCall, tool: Tool | undefined): Promise<Message> {
+  private async runOneUnguarded(call: ToolCall, tool: Tool | undefined, cutOff: boolean): Promise<Message> {
     const reply = (content: string): Message => ({
       role: "tool",
       tool_call_id: call.id,
@@ -411,6 +498,12 @@ export class Agent {
     try {
       input = JSON.parse(call.function.arguments || "{}");
     } catch {
+      if (cutOff) {
+        return reply(
+          `Error: your message was cut off at the length limit before the arguments for ${tool.name} were complete, so nothing was done.\n` +
+            "Hint: do it in smaller steps. For a long file, write the first part and add the rest with edit.",
+        );
+      }
       return reply(
         `Error: arguments for ${tool.name} were not valid JSON.\nHint: send the arguments again as a single JSON object.`,
       );
@@ -440,6 +533,7 @@ export class Agent {
     this.emit({ type: "permission", name: tool.name, target, decision });
 
     if (decision === "deny") {
+      if (tool.name === "bash") this.commandRefused = true;
       const hard =
         this.charter.isDeniedAlways(tool.name, target) ||
         (context.realTarget !== undefined && this.charter.isDeniedAlways(tool.name, context.realTarget));
@@ -459,6 +553,7 @@ export class Agent {
         ? await unlessAborted(approve({ tool: tool.name, target, input: parsed.data, preview }), this.ctx.signal, false)
         : false;
       if (!ok) {
+        if (tool.name === "bash") this.commandRefused = true;
         const msg = `Error: the user did not approve ${tool.name} on "${target}". Ask them what to do instead.`;
         this.emit({ type: "tool-end", name: tool.name, target, ok: false, result: msg });
         return reply(msg);
@@ -472,6 +567,12 @@ export class Agent {
       const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !(tool.name === "bash" && this.charter.onlyLooks(target));
       const changes = this.opts.daybook?.changes;
       const result = await (unknown && changes ? changes.around(execute) : execute());
+      if (tool.name === "bash" && !this.charter.onlyLooks(target)) this.unchecked = false;
+      if (tool.name === "write" || tool.name === "edit") {
+        if (!PROSE.test(target)) this.unchecked = true;
+        // Running the same test after a change is not going round in circles.
+        this.repeats.clear();
+      }
       this.emit({ type: "tool-end", name: tool.name, target, ok: true, result });
       return reply(result);
     } catch (err) {
@@ -491,6 +592,7 @@ export class Agent {
   private targetOf(toolName: string, input: unknown): { target: string; context: DecideContext } {
     const data = input as Record<string, unknown>;
     if (toolName === "bash") return { target: String(data.command ?? ""), context: {} };
+    if (toolName === "todo") return { target: progress(data), context: {} };
     // Somebody else's tool: all we know is what it was asked, so that is what
     // a rule matches and what "always" covers.
     if (!PATH_TOOLS.has(toolName)) return { target: JSON.stringify(data ?? {}), context: {} };
@@ -528,10 +630,33 @@ export class Agent {
  * that would be paid for on every later turn, so it is left out from then on.
  */
 function withCurrentReasoning(messages: Message[]): Message[] {
-  const current = messages.map((m) => m.role).lastIndexOf("user");
+  const current = messages.findLastIndex((m) => m.role === "user" && !isOnlyNote(m.content));
   return messages.map((message, i) => {
     if (i > current || (!message.reasoning_content && !message.reasoning_details)) return message;
     const { reasoning_content: _text, reasoning_details: _details, ...rest } = message;
     return rest;
   });
+}
+
+/**
+ * A call that was cut off holds half a JSON object. The model has been told;
+ * sent back as it is, some providers would refuse this and every later request.
+ */
+function withValidCalls(messages: Message[]): Message[] {
+  return messages.map((message) => {
+    if (!message.tool_calls?.some((call) => !isJson(call.function.arguments))) return message;
+    const tool_calls = message.tool_calls.map((call) =>
+      isJson(call.function.arguments) ? call : { ...call, function: { ...call.function, arguments: "{}" } },
+    );
+    return { ...message, tool_calls };
+  });
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }

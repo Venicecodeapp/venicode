@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { resolvePath } from "./paths.js";
+import { fingerprint, keepLineEndings } from "./text.js";
 
 export const writeTool = defineTool({
   name: "write",
@@ -30,12 +31,21 @@ export const writeTool = defineTool({
         "Read it first so you do not discard work you have not seen.",
       );
     }
-    if (existing === content) return `No change: ${path} already has this content.`;
+    const seen = ctx.seen?.get(abs);
+    if (existing !== null && seen !== undefined && seen !== fingerprint(existing)) {
+      throw new ToolError(
+        `${path} has changed since you read it`,
+        "Somebody else, or a command, wrote to it. Read it again so you do not discard that.",
+      );
+    }
+    const text = existing === null ? content : keepLineEndings(existing, content);
+    if (existing === text) return `No change: ${path} already has this content.`;
 
-    await ctx.changes?.record(abs, content);
+    await ctx.changes?.record(abs, text);
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, content, "utf8");
+    await writeFile(abs, text, "utf8");
     ctx.readFiles.add(abs);
+    ctx.seen?.set(abs, fingerprint(text));
 
     const lines = content === "" ? 0 : content.split("\n").length;
     return existing === null
