@@ -113,8 +113,10 @@ function LineView({ line }: { line: Line }): React.ReactElement {
     <Box flexDirection="column">
       <Text>
         <Text color={colour}>{statusIcon(line.status)}</Text> <Text bold>{line.name}</Text>{" "}
-        <Text dimColor>{truncate(line.target, 70)}</Text>
+        <Text dimColor>{truncate(line.label ?? line.target, 70)}</Text>
       </Text>
+      {/* While it runs only the latest, so that this stays shorter than the screen. */}
+      {line.looked ? <Text dimColor>{`  · ${line.status === "running" ? line.looked.at(-1) : line.looked.join(" · ")}`}</Text> : null}
       {line.detail ? <Text dimColor>{`  ${line.detail}`}</Text> : null}
     </Box>
   );

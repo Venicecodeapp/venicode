@@ -100,7 +100,7 @@ export class VeniceStreamError extends VeniceError {
 export class PrivacyUnavailableError extends VeniceError {
   override readonly name = "PrivacyUnavailableError";
   constructor(readonly requested: string, readonly model: string, reason: string) {
-    super(`Cannot run ${model} at "${requested}": ${reason}`);
+    super(`Cannot run ${model === "-" ? "" : `${model} `}at "${requested}": ${reason}`);
   }
 }
 

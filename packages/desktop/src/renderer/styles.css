@@ -170,6 +170,7 @@ button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
 .tool .target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool .mark-ok { color: var(--green); }
 .tool .mark-fail { color: var(--venetian); }
+.looked { color: var(--paper-dim); font-size: 11px; margin: 0 0 8px 20px; overflow-wrap: anywhere; }
 .tool-error { color: var(--venetian); font-size: 11px; margin: 0 0 8px 20px; }
 
 .composer { border-top: 1px solid var(--ink-line); padding: 12px 24px 16px; }

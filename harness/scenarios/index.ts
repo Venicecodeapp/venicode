@@ -7,6 +7,7 @@ import { keepsTaskAfterCompaction } from "./keeps-task-after-compaction.ts";
 import { followsPromissione } from "./follows-promissione.ts";
 import { deniedCallIsNotFatal } from "./denied-call-is-not-fatal.ts";
 import { checksItsWork } from "./checks-its-work.ts";
+import { sendsAHelper } from "./sends-a-helper.ts";
 import { carriesOnAfterCutOff } from "./carries-on-after-cut-off.ts";
 
 export const scenarios: Scenario[] = [
@@ -19,4 +20,5 @@ export const scenarios: Scenario[] = [
   deniedCallIsNotFatal,
   checksItsWork,
   carriesOnAfterCutOff,
+  sendsAHelper,
 ];

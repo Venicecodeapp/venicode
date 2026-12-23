@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { structuredPatch } from "diff";
 import { resolvePath, displayPath } from "./tools/paths.js";
+import { addressOf } from "./tools/fetch.js";
 import { keepLineEndings, replacePassage } from "./tools/text.js";
 
 export type DiffKind = "add" | "del" | "ctx" | "hunk" | "meta";
@@ -40,6 +41,11 @@ export async function buildPreview(
   if (tool === "bash") {
     const command = String(data.command ?? "");
     return { title: `run: ${command}`, diff: [], body: command, stats: { added: 0, removed: 0 } };
+  }
+
+  if (tool === "fetch") {
+    const address = addressOf(data.url);
+    return { title: `fetch ${address}`, diff: [], body: address, stats: { added: 0, removed: 0 } };
   }
 
   if (tool === "write" && typeof data.path === "string" && typeof data.content === "string") {

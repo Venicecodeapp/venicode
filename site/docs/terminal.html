@@ -78,6 +78,7 @@
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
   <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task.</td></tr>
   <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
+  <tr><td><code>venicode --delete &lt;id&gt;</code></td><td>Deletes a session for good, after asking. Add <code>--yes</code> to skip the question.</td></tr>
   <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
   <tr><td><code>venicode --undo</code></td><td>Undoes the file changes of the last task in the latest session. See <a href="/docs/sessions#undo-a-task">Undo a task</a>.</td></tr>
   <tr><td><code>venicode --demo</code></td><td>Runs the demo: no key, no network, a throwaway project. Add <code>-i</code> to stay and look around.</td></tr>
@@ -122,6 +123,22 @@
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table></div>
 
+<h2 id="your-own-commands">Your own commands <a class="anchor" href="#your-own-commands" aria-label="Link to this section">#</a></h2>
+<p>Do you often type the same request? Save it as a text file and it becomes a command. The file’s name is the command’s name:</p>
+<div class="code"><p class="code-label">.venicode/commands/review.md</p><pre tabindex="0"><code># Review the changes that aren't committed yet
+
+Read `git diff` and look for bugs, missing tests and leftovers from debugging.
+Pay special attention to: $ARGUMENTS
+List what you find, most serious first. Don't change anything.</code></pre></div>
+<p>Now <code>/review the date handling</code> sends that text, with what you typed after the name in place of <code>$ARGUMENTS</code>. Without <code>$ARGUMENTS</code> in the file, it is added at the end. You see the text as it is sent.</p>
+<ul>
+  <li><code>.venicode/commands/</code> in a project is for commands that belong to it. Commit the folder to share them.</li>
+  <li><code>~/.venicode/commands/</code> in your home folder is for commands you want everywhere. If both have the same name, yours is used.</li>
+  <li><code>/help</code> lists them, each with the first line of its file. A built-in command can’t be replaced.</li>
+  <li>They work in the desktop app and in a single run too: <code class="long">venicode "/review the date handling"</code>.</li>
+</ul>
+<p>In a project you don’t know, read a command’s file before you use it: the agent takes its text as your own words.</p>
+
 <h2 id="plan-first">Plan first <a class="anchor" href="#plan-first" aria-label="Link to this section">#</a></h2>
 <p>For a big or risky task, type <code>/plan</code> before you describe it. The agent reads and searches as usual, but it can’t change a file, and the only commands that run are the few that just look: <code>git status</code>, <code>git diff</code>, <code>git log</code> and <code>ls</code>. That holds even with <code>--yes</code>.</p>
 <p>It answers with a plan. Say what you want different, and when you agree, type <code>/go</code>. From then on changes ask for approval as they always do.</p>
@@ -156,7 +173,7 @@ venicode --resume "go ahead"</code></pre></div>
 <div class="table" tabindex="0"><table>
   <tr><th>Exit code</th><th>Meaning</th></tr>
   <tr><td><code>0</code></td><td>The agent finished.</td></tr>
-  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption or the turn limit.</td></tr>
+  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit or a content filter.</td></tr>
   <tr><td><code>2</code></td><td>The privacy tier you asked for doesn’t exist.</td></tr>
   <tr><td><code>130</code></td><td>You pressed <kbd>Ctrl</kbd> <kbd>C</kbd> twice.</td></tr>
 </table></div>
@@ -178,6 +195,7 @@ venicode --resume "go ahead"</code></pre></div>
       <li><a href="#start-it">Start it</a></li>
       <li><a href="#options">Options</a></li>
       <li><a href="#commands-in-a-session">Commands in a session</a></li>
+      <li><a href="#your-own-commands">Your own commands</a></li>
       <li><a href="#plan-first">Plan first</a></li>
       <li><a href="#send-a-picture">Send a picture</a></li>
       <li><a href="#keys">Keys</a></li>

@@ -23,6 +23,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     efforts: [],
     plan: false,
     attached: [],
+    own: [],
     ...over,
   };
 }
@@ -33,6 +34,29 @@ describe("isCommand", () => {
     expect(isCommand("  /ledger")).toBe(true);
     expect(isCommand("fix the test")).toBe(false);
     expect(isCommand("what does /etc/hosts say?")).toBe(false);
+    expect(isCommand("/Users/me/app.ts does not build")).toBe(false);
+  });
+});
+
+describe("the user's own commands", () => {
+  const own = [
+    { name: "/review", about: "Read the diff", text: "Review $ARGUMENTS.", source: "user" as const },
+    { name: "/ship", about: "Release it", text: "Ship.", source: "project" as const },
+    { name: "/exit", about: "Not this one", text: "Do not leave.", source: "project" as const },
+  ];
+
+  it("say their text, and cannot take the place of a built-in one", () => {
+    expect(runCommand("/review the last commit", context({ own }))).toEqual({ say: "Review the last commit." });
+    expect(runCommand("/exit", context({ own }))).toEqual({ exit: true });
+    expect(runCommand("/revieww", context({ own }))).toEqual({ unknown: "/revieww" });
+  });
+
+  it("are listed in /help, with where they come from", () => {
+    const text = runCommand("/help", context({ own })).text!;
+    expect(text).toMatch(/\/review +Read the diff$/m);
+    expect(text).toMatch(/\/ship +Release it {2}\(this project's\)$/m);
+    expect(text).not.toContain("Not this one");
+    expect(runCommand("/help", context()).text).not.toContain("Your own");
   });
 });
 

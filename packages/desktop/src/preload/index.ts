@@ -21,6 +21,7 @@ const api = {
   deleteSession: (id: string) => ipcRenderer.invoke("session:delete", id),
   undo: (id: string) => ipcRenderer.invoke("session:undo", id),
 
+  listCommands: () => ipcRenderer.invoke("commands:list"),
   start: (options: unknown) => ipcRenderer.invoke("session:start", options),
   abort: () => ipcRenderer.invoke("session:abort"),
   respondApproval: (id: string, decision: string) =>

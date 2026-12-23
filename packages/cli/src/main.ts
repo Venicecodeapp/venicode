@@ -8,6 +8,7 @@ import {
   type PrivacyTier,
   PrivacyUnavailableError,
   isTier,
+  noModelMessage,
   parseTier,
   pickCodingModel,
   weakensTier,
@@ -26,10 +27,12 @@ import {
   createDemoProject,
   demoScript,
   describeUndo,
+  expandCommand,
   imageProblem,
   loadImage,
   loadMcpConfig,
   migrateUserDir,
+  readOwnCommands,
   describeServers,
   hasServers,
   isProjectTrusted,
@@ -58,6 +61,7 @@ ${bold("venicode")} — masked coding agent
   venicode --resume              continue the most recent session
   venicode --resume <id> "<task>"  continue a specific session
   venicode --sessions            list sessions in this directory
+  venicode --delete <id>         delete a session
   venicode --models              list the models for code, no API key needed
   venicode --undo                undo the last task's changes to files
   venicode --demo                run the agent on a throwaway project, no API key needed
@@ -79,6 +83,7 @@ Options
   --help
 
 In an interactive session: /help /plan /go /undo /image /charter /ledger /cost /model /models /effort /privacy /resume /clear /exit
+Your own commands are text files: .venicode/commands/<name>.md
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
 `;
 
@@ -110,6 +115,7 @@ export async function main(argv: string[]): Promise<number> {
   const cwd = demo ? await createDemoProject() : values.cwd ?? process.cwd();
 
   if (values.sessions) return listSessions(cwd);
+  if (values.delete !== undefined) return deleteSession(cwd, values.delete, values.yes);
   if (values.models) return listModels(values.privacy);
   if (demo && (values.plan || values.image)) {
     process.stderr.write(`${red("Not in the demo.")} ${dim("Its model is a recording: it cannot plan or look at pictures.")}\n`);
@@ -122,7 +128,8 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
-  const task = demo ? positionals.join(" ").trim() || DEMO_TASK : positionals.join(" ").trim();
+  const typed = positionals.join(" ").trim();
+  const task = demo ? typed || DEMO_TASK : expandCommand(typed, await readOwnCommands(cwd)) ?? typed;
   // No task and no terminal to ask at: there is nothing to do but explain.
   if (!task && !resumeId && !(process.stdout.isTTY === true && process.stdin.isTTY === true && !values.plain)) {
     process.stdout.write(USAGE);
@@ -211,8 +218,7 @@ export async function main(argv: string[]): Promise<number> {
     if (!chosenModel) {
       const candidate = pickCodingModel(models, tier, { images: images.length });
       if (!candidate) {
-        const needs = images.length > 0 ? "can call tools and can look at your pictures" : "can call tools";
-        process.stderr.write(`${red(`No model in the catalogue meets "${tier}", ${needs}.`)}\n`);
+        process.stderr.write(`${red(noModelMessage(tier, images.length))}\n`);
         return 1;
       }
       chosenModel = candidate.id;
@@ -405,6 +411,13 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
 
+  async function converse(message: string): Promise<void> {
+    tui!.say({ kind: "user", text: spoken(message) });
+    last = await runTask(message);
+    afterPlan(last);
+    tui!.nextTask();
+  }
+
   if (interactive) {
     // Interactive session: ask, run, ask again. Commands are answered here and
     // never reach the model.
@@ -413,7 +426,7 @@ export async function main(argv: string[]): Promise<number> {
       if (line === null) break;
 
       if (isCommand(line)) {
-        if (demo && /^\s*\/(?:plan\b|go\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/.test(line)) {
+        if (demo && /^\s*\/(?:plan\b|go\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/i.test(line)) {
           // One recorded model and no catalogue. Checking a change would mean a
           // real request to Venice, which the demo must never make.
           tui!.say({ kind: "note", text: "Not in the demo: its model is a recording." });
@@ -436,10 +449,17 @@ export async function main(argv: string[]): Promise<number> {
           efforts,
           plan,
           attached: images.map((image) => image.name),
+          // Read each time, so that a command can be written while venicode runs.
+          own: demo ? [] : await readOwnCommands(cwd),
         });
 
         if (result.unknown) {
           tui!.say({ kind: "note", text: `No such command: ${result.unknown}. Try /help` });
+          continue;
+        }
+        if (result.say !== undefined) {
+          // Shown in full: it is what the model hears the user say.
+          await converse(result.say);
           continue;
         }
         if (result.text) tui!.say({ kind: "note", text: result.text });
@@ -546,10 +566,7 @@ export async function main(argv: string[]): Promise<number> {
         continue;
       }
 
-      tui!.say({ kind: "user", text: spoken(line) });
-      last = await runTask(line);
-      afterPlan(last);
-      tui!.nextTask();
+      await converse(line);
     }
   }
 
@@ -599,6 +616,31 @@ async function listSessions(cwd: string): Promise<number> {
       `${bold(s.id)}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${s.task.slice(0, 60)}\n`,
     );
   }
+  return 0;
+}
+
+/** For good, with the copies undo needs, so it is asked first. */
+async function deleteSession(cwd: string, id: string, yes: boolean): Promise<number> {
+  const session = (await Daybook.list(cwd)).find((s) => s.id === id);
+  if (!session) {
+    process.stderr.write(`${red(`No session "${id}" here.`)} ${dim("Try venicode --sessions")}\n`);
+    return 1;
+  }
+  if (!yes) {
+    if (!(process.stdin.isTTY && process.stdout.isTTY)) {
+      process.stderr.write(`${red("Not deleted:")} there is no terminal to ask at. ${dim("Add --yes to delete without asking.")}\n`);
+      return 1;
+    }
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = await rl.question(`Delete ${bold(id)} (${session.task.slice(0, 60)}) for good? Your project's files stay as they are. ${dim("[y/N] ")}`);
+    rl.close();
+    if (!/^y(es)?$/i.test(answer.trim())) {
+      process.stdout.write("Kept.\n");
+      return 0;
+    }
+  }
+  await Daybook.remove(cwd, id);
+  process.stdout.write(`Deleted ${id}.\n`);
   return 0;
 }
 

@@ -15,7 +15,7 @@ An independent open-source project. Not made by, endorsed by or affiliated with 
 > capital that published what Rome had banned. Privacy and uncensored speech, in one object.
 
 Status: **in development.** Everything below works offline today: the agent loop, the
-seven tools, MCP servers, the charter, diff approvals, session persistence, context
+nine tools, MCP servers, the charter, diff approvals, session persistence, context
 compaction, the interactive terminal interface and the desktop app. The Venice transport is written
 against the live API but has not been run against a real key yet — that is the one
 remaining unknown.
@@ -120,7 +120,7 @@ Sessions (*ridotti*) are written to `.venicode/ridotto/<id>/` as an append-only
 | Package | What it owns |
 |---|---|
 | `@venicode/venice` | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| `@venicode/core` | Agent loop, the seven tools, charter, system prompt. Headless |
+| `@venicode/core` | Agent loop, the nine tools, charter, system prompt. Headless |
 | `venicode` | CLI: the interactive ink interface, slash commands, approvals, update check |
 | `@venicode/desktop` | Electron app: window, keychain storage, the same agent over IPC |
 
@@ -178,7 +178,7 @@ refused, because resuming resends the whole conversation.
 ## Development
 
 ```bash
-pnpm test          # 413 tests, no network, no API key
+pnpm test          # 483 tests, no network, no API key
 pnpm harness       # 7 task scenarios, the whole agent end to end
 pnpm -r build
 ```

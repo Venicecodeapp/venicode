@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What the agent can do — venicode documentation</title>
-<meta name="description" content="The seven tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta name="description" content="The nine tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:title" content="What the agent can do — venicode documentation">
-<meta property="og:description" content="The seven tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta property="og:description" content="The nine tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://venicode.com/docs/tools">
 <meta name="color-scheme" content="dark">
@@ -67,26 +67,48 @@
 
   <main class="docs-main" id="content">
 <h1>What the agent can do</h1>
-<p class="lead">The model can’t touch your computer directly. It can only ask for one of seven tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
+<p class="lead">The model can’t touch your computer directly. It can only ask for one of nine tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
 <div class="table" tabindex="0"><table>
   <tr><th>Tool</th><th>What it does</th><th>By default</th></tr>
   <tr><td><code>read</code></td><td>Reads a text file</td><td>Runs</td></tr>
   <tr><td><code>glob</code></td><td>Finds files by name</td><td>Runs</td></tr>
   <tr><td><code>grep</code></td><td>Searches inside files</td><td>Runs</td></tr>
   <tr><td><code>todo</code></td><td>Keeps the list of steps for a longer task</td><td>Runs</td></tr>
+  <tr><td><code>explore</code></td><td>Sends a helper to answer a question about the code</td><td>Runs</td></tr>
   <tr><td><code>edit</code></td><td>Replaces a passage in a file</td><td>Asks</td></tr>
   <tr><td><code>write</code></td><td>Creates a file, or replaces all of it</td><td>Asks</td></tr>
   <tr><td><code>bash</code></td><td>Runs a command</td><td>Asks</td></tr>
+  <tr><td><code>fetch</code></td><td>Reads a web page</td><td>Asks</td></tr>
 </table></div>
-<p>It can’t browse the web, open a picture by itself or start other agents. You can <a href="/docs/terminal#send-a-picture">send it a picture</a>. You can add tools with <a href="/docs/mcp">MCP servers</a>.</p>
+<p>It can’t search the web or open a picture by itself. You can <a href="/docs/terminal#send-a-picture">send it a picture</a>. You can add tools with <a href="/docs/mcp">MCP servers</a>.</p>
 
 <h2 id="reading-and-searching">Reading and searching <a class="anchor" href="#reading-and-searching" aria-label="Link to this section">#</a></h2>
 <ul>
   <li><code>read</code> returns up to 2,000 lines at a time, and long lines are cut at 2,000 characters. Files over 5 MB are read in parts. Binary files are refused.</li>
   <li><code>glob</code> returns up to 500 paths, the most recently changed first.</li>
   <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines, with the lines around them if the agent asks. It searches a folder or a single file. It skips binary files, files over 2 MB, and files that hold secrets.</li>
-  <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They also skip your recorded sessions. They don’t read your <code>.gitignore</code>.</li>
+  <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They also skip your recorded sessions.</li>
+  <li>In a Git repository they also leave out what your <code>.gitignore</code> leaves out. The agent can still search such a folder by naming it, and it is told so when a search finds nothing.</li>
 </ul>
+
+<h2 id="sending-a-helper">Sending a helper <a class="anchor" href="#sending-a-helper" aria-label="Link to this section">#</a></h2>
+<p>For a question that means reading many files, such as “how does login work here?”, the agent can send a helper. The helper reads in a conversation of its own and only its answer comes back, so the main conversation doesn’t fill up with files. Several can look at once.</p>
+<ul>
+  <li>A helper can only read and search. It can’t change a file, run a command or open a web page.</li>
+  <li>It follows your permission rules and never asks you anything. What would need your approval, such as a file outside the project, it doesn’t get.</li>
+  <li>It uses the same model at the same privacy tier. What it costs is counted in the session.</li>
+  <li>You see what it looks at under the line that sent it. The session’s record keeps its question and its answer, not the steps in between.</li>
+</ul>
+
+<h2 id="reading-a-web-page">Reading a web page <a class="anchor" href="#reading-a-web-page" aria-label="Link to this section">#</a></h2>
+<p>The agent can ask to read a page, for example a library’s documentation. You see the full address and decide.</p>
+<ul>
+  <li>The request goes from your computer straight to that site, not through Venice. The site sees your IP address, as it does when you open the page in a browser. What the page says then goes to the model.</li>
+  <li>It sends no cookies and doesn’t sign in anywhere. Scripts on the page don’t run, so a page that is drawn by scripts can come back empty.</li>
+  <li>A page that leads to another site isn’t followed there. The agent has to ask for that address too.</li>
+  <li>Pages come as text, 40,000 characters at a time. Pictures, PDFs and other files are refused.</li>
+</ul>
+<p>Look at the whole address before you approve it. A page or a file can contain text that tries to talk the agent into sending something out, and an address is one way to do that. To approve a site you trust for good, <a href="/docs/permissions#change-the-rules">write a rule</a>.</p>
 
 <h2 id="changing-files">Changing files <a class="anchor" href="#changing-files" aria-label="Link to this section">#</a></h2>
 <p>The agent has to read a file before it may change it, in this session. That keeps it from overwriting work it hasn’t seen. An edit names the exact text to replace, and fails if that text isn’t there or appears more than once. The agent is then shown the closest lines, so that it can correct itself.</p>
@@ -107,7 +129,7 @@
 
 <h2 id="when-something-fails">When something fails <a class="anchor" href="#when-something-fails" aria-label="Link to this section">#</a></h2>
 <p>A missing file, a refused edit or a failing test isn’t the end of the task. The error goes back to the model so that it can try something else. If the same call gives the same result three times, the model is told that it is going round in circles. An answer that Venice cuts off at the model’s length limit is carried on.</p>
-<p>The agent stops when it says it is done, when you interrupt it, or after 50 turns.</p>
+<p>The agent stops when it says it is done, when you interrupt it, or after 50 turns. If a content filter on the model’s side ends an answer, venicode says so.</p>
 
     <nav class="turn" aria-label="Previous and next page">
       <a class="prev" href="/docs/permissions"><span>Previous</span>Permissions</a>
@@ -123,6 +145,8 @@
     <p>On this page</p>
     <ul>
       <li><a href="#reading-and-searching">Reading and searching</a></li>
+      <li><a href="#sending-a-helper">Sending a helper</a></li>
+      <li><a href="#reading-a-web-page">Reading a web page</a></li>
       <li><a href="#changing-files">Changing files</a></li>
       <li><a href="#running-commands">Running commands</a></li>
       <li><a href="#checking-its-own-work">Checking its own work</a></li>

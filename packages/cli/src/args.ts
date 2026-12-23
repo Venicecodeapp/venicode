@@ -16,6 +16,7 @@ export const OPTIONS = {
   undo: { type: "boolean", default: false },
   resume: { type: "string" },
   sessions: { type: "boolean", default: false },
+  delete: { type: "string" },
   yes: { type: "boolean", default: false },
   unbound: { type: "boolean", default: false },
   demo: { type: "boolean", default: false },

@@ -18,6 +18,8 @@ export interface ToolContext {
    * (grep) must ask this per file: the charter only ever sees their root.
    */
   isSecret?: (absPath: string) => boolean;
+  /** Answers a question about the code in a conversation of its own. */
+  explore?: (task: string) => Promise<string>;
   /** Told before a file is written, so the change can be undone. */
   changes?: Pick<Changes, "record">;
 }

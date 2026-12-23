@@ -1,5 +1,5 @@
-import type { Charter, Daybook, RuleSource } from "@venicode/core";
-import { estimateTokens } from "@venicode/core";
+import type { Charter, Daybook, OwnCommand, RuleSource } from "@venicode/core";
+import { estimateTokens, expandCommand, splitCommand } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
 import { TIERS } from "@venicode/venice";
 import { dollars } from "./tui/render.js";
@@ -36,6 +36,8 @@ export interface CommandContext {
   plan: boolean;
   /** Names of the pictures waiting for the next message. */
   attached: string[];
+  /** The user's own commands, and the project's. */
+  own: OwnCommand[];
 }
 
 export interface CommandResult {
@@ -62,6 +64,8 @@ export interface CommandResult {
   attach?: string;
   /** Drop the pictures waiting to be sent. */
   detach?: boolean;
+  /** What one of the user's own commands says to the model. */
+  say?: string;
   /** The command was not recognised. */
   unknown?: string;
 }
@@ -85,17 +89,16 @@ export const COMMANDS = [
 ] as const;
 
 export function isCommand(line: string): boolean {
-  return line.trimStart().startsWith("/");
+  return splitCommand(line) !== null;
 }
 
 export function runCommand(line: string, ctx: CommandContext): CommandResult {
-  const [name, ...rest] = line.trim().split(/\s+/);
-  const argument = rest.join(" ").trim();
+  const { name = "", rest: argument = "" } = splitCommand(line) ?? {};
 
   switch (name) {
     case "/help":
     case "/?":
-      return { text: COMMANDS.map(([usage, what]) => `  ${usage.padEnd(18)}${what}`).join("\n") };
+      return { text: describeCommands(ctx.own) };
 
     case "/plan":
       return ctx.plan
@@ -164,9 +167,22 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
     case "/quit":
       return { exit: true };
 
-    default:
-      return { unknown: name ?? "" };
+    default: {
+      // Tried last: a file cannot take the place of a command that is built in.
+      const say = expandCommand(line, ctx.own);
+      return say === null ? { unknown: name } : { say };
+    }
   }
+}
+
+function describeCommands(own: OwnCommand[]): string {
+  const lines = COMMANDS.map(([usage, what]) => `  ${usage.padEnd(18)}${what}`);
+  const builtIn = new Set(COMMANDS.map(([usage]) => usage.split(" ")[0]));
+  const usable = own.filter(({ name }) => !builtIn.has(name as never));
+  if (usable.length > 0) {
+    lines.push("", "Your own:", ...usable.map((c) => `  ${c.name.padEnd(18)}${c.about}${c.source === "project" ? "  (this project's)" : ""}`));
+  }
+  return lines.join("\n");
 }
 
 function describeCharter(charter: Charter): string {

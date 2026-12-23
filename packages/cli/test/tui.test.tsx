@@ -98,6 +98,24 @@ describe("tui state", () => {
     expect(fold([{ type: "turn", n: 3 }]).turns).toBe(3);
   });
 
+  it("lists what a helper looked at, each thing once, under the call that sent it", () => {
+    const looks: AgentEvent[] = ["a.ts", "b.ts", "a.ts"].map((target) => ({ type: "helper", question: "Where?", name: "read", target }));
+    const start: AgentEvent[] = [
+      { type: "tool-start", name: "explore", target: "Where?", input: {} },
+      { type: "tool-start", name: "explore", target: "Other?", input: {} },
+      ...looks,
+    ];
+    expect(fold(start).done).toMatchObject([{ target: "Where?", looked: ["read a.ts", "read b.ts"] }, { target: "Other?" }]);
+    expect(fold(start).done[1]).not.toHaveProperty("looked");
+  });
+
+  it("says why a run stopped before the model was done", () => {
+    for (const reason of ["max-turns", "cut-off", "filtered", "aborted"] as const) {
+      expect(fold([{ type: "text", text: "Half" }, { type: "done", reason }]).done).toMatchObject([{ kind: "text" }, { kind: "warning" }]);
+    }
+    expect(fold([{ type: "text", text: "All" }, { type: "done", reason: "stop" }]).done).toHaveLength(1);
+  });
+
   it("gives every status a distinct icon", () => {
     const icons = (["running", "ok", "failed", "denied"] as const).map(statusIcon);
     expect(new Set(icons).size).toBe(4);

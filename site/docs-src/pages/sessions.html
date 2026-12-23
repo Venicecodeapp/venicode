@@ -43,7 +43,11 @@ venicode --undo
 <p>It is a convenience, not a backup. Commit your work before a big task.</p>
 
 <h2>Delete one</h2>
-<p>In the desktop app, point at the session in the list and press <b>×</b>. In the terminal there is no command for it: delete the session's folder.</p>
+<p>In the desktop app, point at the session in the list and press <b>×</b>. In the terminal, take its ID from <code>venicode --sessions</code>:</p>
+<pre>
+venicode --delete 20261222-101500-3fa1
+</pre>
+<p>Its record is removed for good, and with it the copies that undo needs. Your project's files stay as they are.</p>
 
 <h2>When a conversation gets long</h2>
 <p>A model can only hold so much text at once. At about 75% of its window, venicode asks the model to summarise the older turns and sends that summary from then on. This is the <i>ledger</i>.</p>

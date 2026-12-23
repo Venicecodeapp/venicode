@@ -19,10 +19,11 @@ onlyBuiltDependencies:
 # says exactly what a consumer gets — and this tells pnpm to still satisfy them
 # from the workspace while developing.
 linkWorkspacePackages: true
-# electron-builder, tsup and vite still ask for versions with known holes. None
-# of these are in the app: they only build it.
+# Some packages still ask for versions with known holes. All of these only build
+# the app, except hono, which comes with the MCP SDK and is never started by it here.
 overrides:
   esbuild@<0.28.1: ^0.28.1
+  hono@>=4 <4.13.26: ^4.13.26
   minimatch@>=7 <11.0.8: ^11.0.8
   plist@<5.0.1: ^5.0.1
   semver@>=7 <7.8.6: ^7.8.6

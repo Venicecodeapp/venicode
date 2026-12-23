@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { assertTierSupported, parseTier, tierBadge, tierRank } from "../src/privacy.js";
+import { assertTierSupported, noModelMessage, parseTier, tierBadge, tierRank } from "../src/privacy.js";
 import { VeniceClient } from "../src/client.js";
 import { PrivacyUnavailableError } from "../src/errors.js";
 import type { ModelInfo } from "../src/types.js";
@@ -68,6 +68,13 @@ describe("privacy ladder", () => {
   it("renders a badge for every tier", () => {
     expect(tierBadge("sealed")).toBe("● sealed");
     expect(tierBadge("open")).toBe("○ open");
+  });
+});
+
+describe("noModelMessage", () => {
+  it("says that sealed does not exist yet, not that no model fits", () => {
+    expect(noModelMessage("sealed")).toMatch(/^Cannot run at "sealed": .*not built into venicode yet/);
+    expect(noModelMessage("tee", 1)).toBe('Venice lists no model at "tee" that can call tools and look at your pictures.');
   });
 });
 

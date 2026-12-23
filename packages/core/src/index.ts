@@ -8,11 +8,13 @@ export { Charter, CharterError, DEFAULT_CHARTER, isPlainCommand, mentionsSecret 
 export type { CharterConfig, CharterRule, RuleSource, Decision, DecideContext, CharterLoadOptions } from "./charter.js";
 export { buildSystemPrompt, readPromissione, readGitContext, readOverview } from "./prompt.js";
 export type { PromptContext, GitContext, Overview } from "./prompt.js";
-export { ToolRegistry, DEFAULT_TOOLS, readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool } from "./tools/registry.js";
+export { ToolRegistry, DEFAULT_TOOLS, readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool, exploreTool, fetchTool } from "./tools/registry.js";
 export { ToolError, defineTool } from "./tools/types.js";
 export type { Tool, ToolContext } from "./tools/types.js";
 export { buildPreview, formatPreview } from "./unmask.js";
 export type { Preview, DiffLine, DiffKind } from "./unmask.js";
+export { readOwnCommands, expandCommand, splitCommand } from "./ownCommands.js";
+export type { OwnCommand } from "./ownCommands.js";
 export { Daybook } from "./daybook.js";
 export type { RidottoMeta } from "./daybook.js";
 export { compact, estimateTokens, shouldCompact, findCutPoint, elideHugeToolResults, chunkForSummary, SUMMARY_MARK } from "./ledger.js";

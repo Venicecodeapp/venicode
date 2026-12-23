@@ -34,6 +34,11 @@ export const UNCHECKED_NOTE =
   "the change, run it now and fix what fails. If it has none, or you were told not to run anything, say in one " +
   "sentence that the change has not been run.";
 
+export const EXPLORE_NOTE =
+  "You are a helper: another agent asked you this and will act on your answer, without seeing what you read. " +
+  "You can only search and read. Answer the question itself, with path:line for everything you name and the few lines " +
+  "of code that matter. Say what you looked for and did not find. Do not suggest changes unless you were asked to.";
+
 export const PLAN_NOTE =
   "Plan mode is on. Change nothing: read and search what you need, then answer with a short numbered plan of what " +
   "you would do, which files you would touch and how you would check the result. Ask if something is unclear. " +

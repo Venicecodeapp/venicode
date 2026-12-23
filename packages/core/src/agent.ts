@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
-import { ToolRegistry } from "./tools/registry.js";
+import { LOOKING_TOOLS, ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
 import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
@@ -9,7 +9,8 @@ import { buildPreview, type Preview } from "./unmask.js";
 import { compact, shouldCompact, estimateTokens, SUMMARY_MARK, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
-import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
+import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
+import { addressOf } from "./tools/fetch.js";
 import { progress } from "./tools/todo.js";
 import type { UndoResult } from "./changes.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
@@ -23,16 +24,22 @@ export type AgentEvent =
   | ({ type: "retry" } & RetryNotice)
   /** After each request: what the session has cost so far, when that is known. */
   | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null }
-  | { type: "tool-start"; name: string; target: string; input: unknown }
+  /** `label` is what to show where the target, which the rules go by, says too little. */
+  | { type: "tool-start"; name: string; target: string; label?: string; input: unknown }
   | { type: "tool-end"; name: string; target: string; ok: boolean; result: string }
   | { type: "permission"; name: string; target: string; decision: Decision }
   | { type: "ledger"; before: number; after: number; summarised: number; elided: number }
+  /** A helper looks at something; `question` is the target of the explore call that sent it. */
+  | { type: "helper"; question: string; name: string; target: string }
   /** The model stopped too early, and venicode told it why it should go on. */
   | { type: "nudge"; why: "cut-off" | "empty" | "unchecked" }
   | { type: "done"; reason: StopReason };
 
-/** `cut-off`: the answer kept running into the model's length limit. */
-export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off";
+/**
+ * `cut-off`: the answer kept running into the model's length limit.
+ * `filtered`: a content filter on the model's side ended it.
+ */
+export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off" | "filtered";
 
 export interface ApprovalRequest {
   tool: string;
@@ -65,6 +72,8 @@ export interface AgentOptions {
    * say nothing about the project or the user.
    */
   cacheKey?: string;
+  /** Told of every answer from Venice, for the agent that pays for this one. */
+  onAnswer?: (turn: AssistantTurn) => Promise<void>;
   /** How hard the model should think, where it can be told. Its own default otherwise. */
   effort?: string;
   /**
@@ -93,6 +102,8 @@ export interface AgentResult {
   usage: Usage | null;
 }
 
+/** Turns a helper gets to answer its question. */
+const HELPER_TURNS = 25;
 /** How often in a row an answer may be carried on or asked for again. */
 const MAX_CARRY_ON = 3;
 /** The same call with the same result this often is a loop. */
@@ -129,6 +140,8 @@ export class Agent {
   private unchecked = false;
   /** The user said no to a command, so running one is not to be asked for. */
   private commandRefused = false;
+  /** The question that is open, if any; the next one waits for it. */
+  private asking: Promise<unknown> = Promise.resolve();
   /** How often each call has now given the result it last gave. */
   private repeats = new Map<string, { result: string; times: number }>();
   /** The project folder with symlinks resolved; "inside the project" is judged against this. */
@@ -151,6 +164,7 @@ export class Agent {
       readFiles: new Set<string>(),
       seen: new Map<string, string>(),
       signal: opts.signal,
+      explore: (question) => this.explore(question),
       ...(opts.daybook ? { changes: opts.daybook.changes } : {}),
       isSecret: (abs) => {
         const real = realPath(abs);
@@ -288,7 +302,8 @@ export class Agent {
       // No tool was asked for, which normally means the model is done. Three
       // cases look the same and are not.
       const empty = turn.content.trim() === "";
-      if (cutOff || (empty && turn.finishReason !== "content_filter")) {
+      if (turn.finishReason === "content_filter") return this.finish(turns, "filtered", usage);
+      if (cutOff || empty) {
         if (++carriedOn > MAX_CARRY_ON) return this.finish(turns, cutOff ? "cut-off" : "stop", usage);
         await this.nudge(cutOff ? "cut-off" : "empty", cutOff ? CUT_OFF_NOTE : EMPTY_NOTE);
         continue;
@@ -315,6 +330,49 @@ export class Agent {
     const planned = before?.content?.includes(PLAN_NOTE) ?? false;
     const notes = [undone, this.planning ? PLAN_NOTE : planned ? PLAN_OVER_NOTE : null];
     return notes.reduce<string>((text, note) => (note ? addNote(text, note) : text), task);
+  }
+
+  /**
+   * A second agent that looks something up. It shares the model, the rules and
+   * the bill, and nothing of the conversation. It cannot ask the user: what
+   * would need a yes is refused, so that helpers can work side by side.
+   */
+  private async explore(question: string): Promise<string> {
+    const { client, model, cwd, contextLimit, effort, ledger } = this.opts;
+    const helper = new Agent({
+      client, model, cwd,
+      charter: this.charter,
+      registry: new ToolRegistry(LOOKING_TOOLS),
+      maxTurns: HELPER_TURNS,
+      ...(contextLimit !== undefined ? { contextLimit } : {}),
+      ...(effort !== undefined ? { effort } : {}),
+      ...(ledger !== undefined ? { ledger } : {}),
+      ...(this.ctx.signal ? { signal: this.ctx.signal } : {}),
+      onAnswer: (turn) => this.account(turn),
+      onEvent: (event) => {
+        if (event.type === "retry") this.emit(event);
+        // What it reads goes to Venice like everything else, so it is shown.
+        if (event.type === "tool-start") this.emit({ type: "helper", question, name: event.name, target: event.label ?? event.target });
+      },
+    });
+    const { reason, finalText } = await helper.run(addNote(question, EXPLORE_NOTE));
+    if (reason === "aborted") throw new ToolError("Interrupted");
+    const answer = finalText || "(The helper gave no answer.)";
+    return reason === "stop" ? answer : `${answer}\n\n[The helper ran out of turns, so this may be only part of the answer.]`;
+  }
+
+  /**
+   * Put a question to the user, one at a time. Reads run together, and two of
+   * them can need a yes at once; the second question would take the place of
+   * the first, which then nobody could answer.
+   */
+  private ask(request: ApprovalRequest): Promise<boolean> {
+    const signal = this.ctx.signal;
+    const answer = this.asking.then(() => (signal?.aborted ? false : (this.opts.approve?.(request) ?? false)));
+    this.asking = answer.catch(() => undefined);
+    // An interrupt while the question is open counts as "no": the agent must
+    // not sit waiting on a prompt the user has already walked away from.
+    return unlessAborted(answer, signal, false);
   }
 
   /** bash is offered in plan mode for the commands that only look. */
@@ -347,6 +405,7 @@ export class Agent {
   }
 
   private async account(turn: AssistantTurn): Promise<void> {
+    await this.opts.onAnswer?.(turn);
     if (typeof turn.costUsd === "number") {
       this.spentUsd = (this.spentUsd ?? 0) + turn.costUsd;
       await this.opts.daybook?.setCost(this.spentUsd);
@@ -518,7 +577,8 @@ export class Agent {
     }
 
     const { target, context } = this.targetOf(tool.name, parsed.data);
-    this.emit({ type: "tool-start", name: tool.name, target, input: parsed.data });
+    const label = searchLabel(tool.name, target, parsed.data);
+    this.emit({ type: "tool-start", name: tool.name, target, ...(label ? { label } : {}), input: parsed.data });
 
     if (this.planning && tool.mutates && !(tool.name === "bash" && this.charter.onlyLooks(target))) {
       this.emit({ type: "permission", name: tool.name, target, decision: "deny" });
@@ -545,16 +605,13 @@ export class Agent {
     }
 
     if (decision === "ask") {
-      const approve = this.opts.approve;
       const preview = await buildPreview(tool.name, parsed.data, this.opts.cwd);
-      // An interrupt while the question is open counts as "no": the agent must
-      // not sit waiting on a prompt the user has already walked away from.
-      const ok = approve
-        ? await unlessAborted(approve({ tool: tool.name, target, input: parsed.data, preview }), this.ctx.signal, false)
-        : false;
+      const ok = await this.ask({ tool: tool.name, target, input: parsed.data, preview });
       if (!ok) {
         if (tool.name === "bash") this.commandRefused = true;
-        const msg = `Error: the user did not approve ${tool.name} on "${target}". Ask them what to do instead.`;
+        const msg = this.opts.approve
+          ? `Error: the user did not approve ${tool.name} on "${target}". Ask them what to do instead.`
+          : `Error: ${tool.name} on "${target}" needs the user's approval, and there is nobody to ask here. Go on without it and say so.`;
         this.emit({ type: "tool-end", name: tool.name, target, ok: false, result: msg });
         return reply(msg);
       }
@@ -592,6 +649,8 @@ export class Agent {
   private targetOf(toolName: string, input: unknown): { target: string; context: DecideContext } {
     const data = input as Record<string, unknown>;
     if (toolName === "bash") return { target: String(data.command ?? ""), context: {} };
+    if (toolName === "explore") return { target: String(data.task ?? ""), context: {} };
+    if (toolName === "fetch") return { target: addressOf(data.url), context: {} };
     if (toolName === "todo") return { target: progress(data), context: {} };
     // Somebody else's tool: all we know is what it was asked, so that is what
     // a rule matches and what "always" covers.
@@ -650,6 +709,13 @@ function withValidCalls(messages: Message[]): Message[] {
     );
     return { ...message, tool_calls };
   });
+}
+
+/** A search is about what it looks for; where is only worth saying when it is not everywhere. */
+function searchLabel(name: string, where: string, input: unknown): string | null {
+  if (name !== "grep" && name !== "glob") return null;
+  const { pattern } = input as { pattern: string };
+  return where && where !== "." ? `${pattern} in ${where}` : pattern;
 }
 
 function isJson(text: string): boolean {

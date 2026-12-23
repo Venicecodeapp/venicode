@@ -49,7 +49,7 @@ describe("plan mode", () => {
     expect(ends).toEqual([true, false, false, false, false, true, false]); // read and ls
 
     const offered = (requests[0] as any).tools.map((t: any) => t.function.name);
-    expect(offered.sort()).toEqual(["bash", "glob", "grep", "read", "todo"]);
+    expect(offered.sort()).toEqual(["bash", "explore", "fetch", "glob", "grep", "read", "todo"]);
     expect(sent(requests, 0)).toContain("Plan mode is on");
     expect(withoutNotes(sent(requests, 0))).toBe("improve it");
   });

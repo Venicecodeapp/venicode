@@ -23,7 +23,7 @@ interface ConfigPayload {
   hasStoredKey: boolean;
 }
 
-interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string }
+interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string; said?: string }
 interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[]; efforts: string[] }
 
 declare global {
@@ -41,6 +41,7 @@ declare global {
       loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: Message[]; undoable?: number }>;
       deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
+      listCommands(): Promise<{ name: string; about: string }[]>;
       start(options: {
         task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string;
         plan?: boolean; images?: { name: string; bytes: Uint8Array }[];
@@ -368,7 +369,22 @@ function onAgentEvent(event: AgentEvent): void {
       break;
     case "tool-start": {
       streamTarget = null;
-      pendingTools.set(`${event.name}:${event.target}`, toolLine(event.name, event.target));
+      pendingTools.set(`${event.name}:${event.target}`, toolLine(event.name, event.label ?? event.target));
+      break;
+    }
+    case "helper": {
+      const row = pendingTools.get(`explore:${event.question}`);
+      if (!row) break;
+      let looked = row.nextElementSibling;
+      if (!looked?.classList.contains("looked")) {
+        looked = document.createElement("div");
+        looked.className = "looked";
+        row.after(looked);
+      }
+      const look = `${event.name} ${event.target || "."}`;
+      const all = looked.textContent ? looked.textContent.split(" · ") : [];
+      if (!all.includes(look)) looked.textContent = [...all, look].join(" · ");
+      transcript.scrollTop = transcript.scrollHeight;
       break;
     }
     case "tool-end": {
@@ -545,6 +561,8 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
     endRun();
     return;
   }
+  // The model hears the text of the command, so it is on screen too.
+  if (result.said) userLine(result.said, []);
   pictures = pictures.filter((picture) => !attached.includes(picture));
   renderPictures();
   activeSessionId = result.sessionId ?? null;
@@ -599,6 +617,7 @@ function wire(): void {
     renderTurns();
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "cut-off") line("msg system", "Stopped: the answer kept running into the model's length limit.");
+    if (result.reason === "filtered") line("msg system", "Stopped: a content filter on the model's side ended the answer. Another model may not have it.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
     if (planned && result.reason === "stop") {
@@ -655,6 +674,13 @@ function wire(): void {
   };
 
   input.placeholder = `Describe the change… (${window.venicode.platform === "darwin" ? "⌘↵" : "Ctrl+Enter"} to send)`;
+  input.oninput = async () => {
+    if (running) return;
+    // One word that starts with a slash: show which commands it could become.
+    const start = /^\/[\w-]*$/.exec(input.value)?.[0].toLowerCase();
+    const fitting = start === undefined ? [] : (await window.venicode.listCommands()).filter(({ name }) => name.startsWith(start));
+    if (!running) composerHint.textContent = fitting.slice(0, 4).map(({ name, about }) => `${name}  ${about}`).join("   ·   ");
+  };
   input.onkeydown = (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();

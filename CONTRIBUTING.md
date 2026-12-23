@@ -49,7 +49,7 @@ because tests import source, and only broke once the built binary ran.
 | Package | What it is |
 |---|---|
 | `packages/venice` | The Venice transport: streaming, the model catalogue, privacy tiers. |
-| `packages/core` | The agent itself: the loop, the six tools, the charter, sessions, the ledger, MCP. No UI. |
+| `packages/core` | The agent itself: the loop, the nine tools, the charter, sessions, the ledger, MCP. No UI. |
 | `packages/cli` | The `venicode` command and the terminal interface. |
 | `packages/desktop` | The Electron app. |
 | `harness` | End-to-end scenarios that drive the assembled agent through whole tasks. |

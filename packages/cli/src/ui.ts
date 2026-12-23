@@ -1,6 +1,6 @@
 import type { AgentEvent } from "@venicode/core";
 import { tierBadge, type PrivacyTier } from "@venicode/venice";
-import { nudgeNote, retryNote } from "./tui/render.js";
+import { nudgeNote, retryNote, stopNote } from "./tui/render.js";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -24,7 +24,10 @@ export function renderEvent(event: AgentEvent): void {
       process.stdout.write(event.text);
       break;
     case "tool-start":
-      process.stdout.write(`\n${dim("⏺")} ${bold(event.name)} ${dim(truncate(event.target, 70))}`);
+      process.stdout.write(`\n${dim("⏺")} ${bold(event.name)} ${dim(truncate(event.label ?? event.target, 70))}`);
+      break;
+    case "helper":
+      process.stdout.write(`\n  ${dim(`· ${event.name} ${truncate(event.target || ".", 70)}`)}`);
       break;
     case "tool-end":
       process.stdout.write(event.ok ? ` ${green("✓")}\n` : ` ${red("✗")}\n  ${dim(firstLine(event.result))}\n`);
@@ -44,15 +47,7 @@ export function renderEvent(event: AgentEvent): void {
       break;
     }
     case "done":
-      if (event.reason === "max-turns") {
-        process.stdout.write(`\n${yellow("Stopped: turn limit reached.")}\n`);
-      } else if (event.reason === "cut-off") {
-        process.stdout.write(`\n${yellow("Stopped: the answer kept running into the model's length limit.")}\n`);
-      } else if (event.reason === "aborted") {
-        process.stdout.write(`\n${yellow("Interrupted.")}\n`);
-      } else {
-        process.stdout.write("\n");
-      }
+      process.stdout.write(stopNote(event.reason) ? `\n${yellow(stopNote(event.reason)!)}\n` : "\n");
       break;
     default:
       break;

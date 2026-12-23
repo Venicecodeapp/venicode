@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { Daybook, asImage, describeUndo, isOnlyNote, migrateUserDir, withoutNotes } from "@venicode/core";
-import { VeniceClient, VeniceHttpError, isTier, meetsTier, pickCodingModel, type PrivacyTier } from "@venicode/venice";
+import { Daybook, asImage, describeUndo, expandCommand, isOnlyNote, migrateUserDir, readOwnCommands, splitCommand, withoutNotes } from "@venicode/core";
+import { VeniceClient, VeniceHttpError, isTier, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
@@ -225,10 +225,16 @@ function registerHandlers(): void {
     model?: string;
     plan?: boolean;
     images?: { name: string; bytes: Uint8Array }[];
-  }): Promise<{ ok: boolean; error?: string; sessionId?: string; model?: string }> {
+  }): Promise<{ ok: boolean; error?: string; sessionId?: string; model?: string; said?: string }> {
     const demo = options.demo === true;
     const cwd = demo ? await createDemoProject() : config.cwd;
     if (!cwd) return { ok: false, error: "Choose a project folder first." };
+
+    const typed = demo ? null : splitCommand(options.task);
+    const said = typed ? expandCommand(options.task, await readOwnCommands(cwd)) : null;
+    if (typed && said === null) {
+      return { ok: false, error: `There is no command ${typed.name} here. Your own go in .venicode/commands, one text file each.` };
+    }
 
     // Checked here again: what a picture is gets decided by its bytes, not by the window.
     const images = demo ? [] : (options.images ?? []).map(({ name, bytes }) => asImage(String(name), new Uint8Array(bytes)));
@@ -251,13 +257,12 @@ function registerHandlers(): void {
         }
       }
       if (!model) {
-        const needs = images.length > 0 ? "can call tools and can look at your pictures" : "can call tools";
-        return { ok: false, error: `No model in the catalogue meets "${tier}", ${needs}.` };
+        return { ok: false, error: noModelMessage(tier, images.length) };
       }
     }
 
     const started = await session.start({
-      task: demo ? DEMO_TASK : options.task,
+      task: demo ? DEMO_TASK : said ?? options.task,
       cwd,
       model: model ?? "demo-model",
       tier,
@@ -269,8 +274,12 @@ function registerHandlers(): void {
       plan: !demo && options.plan === true,
       images,
     });
-    return { ...started, ...(model ? { model } : {}) };
+    return { ...started, ...(model ? { model } : {}), ...(said !== null ? { said } : {}) };
   }
+
+  ipcMain.handle("commands:list", async () =>
+    config.cwd ? (await readOwnCommands(config.cwd)).map(({ name, about }) => ({ name, about })) : [],
+  );
 
   ipcMain.handle("session:abort", () => {
     session?.abort();

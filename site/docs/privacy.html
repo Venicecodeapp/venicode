@@ -95,6 +95,7 @@
 <p>venicode turns off Venice’s web search for these requests, so your prompt isn’t used to search the web.</p>
 <p>The desktop app also asks Venice whether a key works, and what the balance is, when you save one.</p>
 <p><b>To venicode.com</b>, from the terminal version only: a request for one small file that holds the latest version number, at most once a day. It carries no ID and doesn’t say which version you have. To turn it off, use <code>--no-update-check</code> or set <code>VENICODE_NO_UPDATE_CHECK=1</code>. It is also off in CI.</p>
+<p><b>To a website</b>, only when you approve it or have a rule for it: a request for the page the agent wants to <a href="/docs/tools#reading-a-web-page">read</a>. The site sees the address asked for, your IP address and that venicode is asking.</p>
 <p><b>To anyone else:</b> nothing from venicode itself. Commands you approve and MCP servers you start can use the network like any other program.</p>
 <p>There is no telemetry, no crash reporting and no account.</p>
 

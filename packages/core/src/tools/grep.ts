@@ -3,7 +3,7 @@ import picomatch from "picomatch";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { displayPath, resolvePath } from "./paths.js";
-import { filesAt } from "./walk.js";
+import { filesAt, IGNORING } from "./walk.js";
 
 const MAX_MATCHES = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -35,7 +35,7 @@ export const grepTool = defineTool({
     }
 
     const root = path ? resolvePath(ctx.cwd, path) : ctx.cwd;
-    const { entries: all, single } = await filesAt(root, path ?? ".");
+    const { entries: all, single, ignoring } = await filesAt(root, path ?? ".");
     if (single && ctx.isSecret?.(root)) throw new ToolError(`${path} holds secrets, so it is not searched`);
     // A glob with no folder in it means files of that name in any folder.
     const matchFile = glob && !single ? picomatch(glob, { dot: true, basename: !glob.includes("/") }) : () => true;
@@ -75,7 +75,9 @@ export const grepTool = defineTool({
 
     // The matches are what the limit counts, not files that were never reached.
     const capped = matches >= MAX_MATCHES ? `\n… stopped at ${MAX_MATCHES} matches` : "";
-    if (matches === 0) return files_only ? `No files contain /${pattern}/` : `No matches for /${pattern}/`;
+    if (matches === 0) {
+      return `${files_only ? "No files contain" : "No matches for"} /${pattern}/${ignoring ? `\n${IGNORING}` : ""}`;
+    }
     return (files_only ? files : out).join("\n") + capped;
   },
 });

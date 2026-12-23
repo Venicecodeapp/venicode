@@ -12,8 +12,12 @@ export interface ToolLine {
   kind: "tool";
   name: string;
   target: string;
+  /** Shown instead of the target, when there is one. */
+  label?: string;
   status: "running" | "ok" | "failed" | "denied";
   detail?: string;
+  /** What a helper has looked at, for the call that sent one. */
+  looked?: string[];
 }
 
 export interface TextLine {
@@ -108,7 +112,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
         ...state,
         thinking: false,
         streaming: "",
-        done: [...done, { kind: "tool", name: event.name, target: event.target, status: "running" }],
+        done: [...done, { kind: "tool", name: event.name, target: event.target, ...(event.label ? { label: event.label } : {}), status: "running" }],
       };
     }
 
@@ -123,6 +127,16 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
           ...(event.ok ? {} : { detail: firstLine(event.result) }),
         };
       }
+      return { ...state, done };
+    }
+
+    case "helper": {
+      const done = [...state.done];
+      const index = lastRunning(done, "explore", event.question);
+      if (index < 0) return state;
+      const line = done[index] as ToolLine;
+      const look = `${event.name} ${event.target || "."}`;
+      if (!line.looked?.includes(look)) done[index] = { ...line, looked: [...(line.looked ?? []), look] };
       return { ...state, done };
     }
 
@@ -152,9 +166,9 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
       const over = state.done.map((line) =>
         line.kind === "tool" && line.status === "running" ? { ...line, status: "failed" as const, detail: "stopped" } : line,
       );
-      const done = state.streaming.trim()
-        ? [...over, { kind: "text" as const, text: state.streaming.trim() }]
-        : over;
+      const done: Line[] = state.streaming.trim() ? [...over, { kind: "text", text: state.streaming.trim() }] : over;
+      const why = stopNote(event.reason);
+      if (why) done.push({ kind: "warning", text: why });
       return { ...state, thinking: false, streaming: "", done, finished: event.reason };
     }
 
@@ -176,6 +190,22 @@ export function nudgeNote(why: Extract<AgentEvent, { type: "nudge" }>["why"]): s
       return "the answer was empty; asking again";
     case "unchecked":
       return "code changed but nothing was run; asking for a check";
+  }
+}
+
+/** Why a run ended before the model was done; null when there is nothing to say. */
+export function stopNote(reason: StopReason): string | null {
+  switch (reason) {
+    case "max-turns":
+      return "Stopped: turn limit reached.";
+    case "cut-off":
+      return "Stopped: the answer kept running into the model's length limit.";
+    case "filtered":
+      return "Stopped: a content filter on the model's side ended the answer. Another model may not have it.";
+    case "aborted":
+      return "Interrupted.";
+    case "stop":
+      return null;
   }
 }
 

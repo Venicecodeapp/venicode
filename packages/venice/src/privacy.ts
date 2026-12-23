@@ -30,6 +30,13 @@ export function parseTier(input: string): PrivacyTier {
  * a "sealed" badge.
  */
 export const SEALED_AVAILABLE = false;
+const SEALED_MISSING = "end-to-end encryption is not built into venicode yet, so nothing is sent. Use the tee or private tier";
+
+/** Why no model could be picked, in words that say what to change. */
+export function noModelMessage(tier: PrivacyTier, images = 0): string {
+  if (tier === "sealed" && !SEALED_AVAILABLE) return new PrivacyUnavailableError(tier, "-", SEALED_MISSING).message;
+  return `Venice lists no model at "${tier}" that can call tools${images > 0 ? " and look at your pictures" : ""}.`;
+}
 
 /**
  * Fail closed.
@@ -44,11 +51,7 @@ export function assertTierSupported(requested: PrivacyTier, model: ModelInfo): v
     throw new PrivacyUnavailableError(String(requested), model.id, `unknown tier; use one of ${TIERS.join(", ")}`);
   }
   if (requested === "sealed" && !SEALED_AVAILABLE) {
-    throw new PrivacyUnavailableError(
-      requested,
-      model.id,
-      "end-to-end encryption is not built into venicode yet, so nothing is sent. Use --privacy tee or private",
-    );
+    throw new PrivacyUnavailableError(requested, model.id, SEALED_MISSING);
   }
   if (requested === "sealed" && !model.supportsE2EE) {
     throw new PrivacyUnavailableError(requested, model.id, "model does not support E2EE");

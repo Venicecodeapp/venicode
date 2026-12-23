@@ -3,7 +3,7 @@ import picomatch from "picomatch";
 import { z } from "zod";
 import { defineTool } from "./types.js";
 import { displayPath, resolvePath } from "./paths.js";
-import { filesAt } from "./walk.js";
+import { filesAt, IGNORING } from "./walk.js";
 
 const MAX_RESULTS = 500;
 
@@ -19,7 +19,7 @@ export const globTool = defineTool({
   }),
   async execute({ pattern, path }, ctx) {
     const root = path ? resolvePath(ctx.cwd, path) : ctx.cwd;
-    const { entries } = await filesAt(root, path ?? ".");
+    const { entries, ignoring } = await filesAt(root, path ?? ".");
     const matching = (options: picomatch.PicomatchOptions) => {
       const isMatch = picomatch(pattern, { dot: true, ...options });
       return entries.filter((e) => isMatch(e.rel));
@@ -29,7 +29,7 @@ export const globTool = defineTool({
     // "app.ts" means the one at the top, but if there is none, the one wanted
     // is further down.
     if (hits.length === 0 && !pattern.includes("/")) hits = matching({ basename: true });
-    if (hits.length === 0) return `No files match ${pattern}`;
+    if (hits.length === 0) return `No files match ${pattern}${ignoring ? `\n${IGNORING}` : ""}`;
 
     // mtime is only needed for the ones that matched — stat'ing the whole
     // tree would dominate the cost on a large repo.
