@@ -1,0 +1,12 @@
+/* /film — one dark room with the film in it. */
+.film { min-height: 100vh; display: flex; flex-direction: column; background: radial-gradient(ellipse at 50% 38%, #211713, #0B0908 62%); }
+.film-top { display: flex; justify-content: space-between; align-items: center; padding: 18px clamp(20px, 4vw, 48px); }
+.film-top nav { display: flex; gap: 24px; font-size: 13px; }
+.film-top nav a { color: var(--paper-dim); text-decoration: none; }
+.film-top nav a:hover { color: var(--paper); }
+.film main { flex: 1; width: min(1180px, 100% - 40px); margin: 0 auto; padding: 12px 0 48px; text-align: center; }
+.film h1 { font: 400 clamp(26px, 4vw, 42px)/1.2 var(--serif); margin: 10px 0 26px; }
+.film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 74vh; background: #000; border: 1px solid var(--ink-line); border-radius: 10px; box-shadow: 0 30px 120px rgba(217, 70, 59, 0.12); }
+.film main p { color: var(--paper-dim); font-size: 13px; margin: 18px 0 0; }
+.film .actions { justify-content: center; }
+.film .button { color: var(--paper); }

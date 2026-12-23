@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { OPTIONS } from "../src/args.js";
@@ -49,11 +49,16 @@ describe("site/docs", () => {
     const home = await readFile(site("index.html"), "utf8");
     const targets = new Map([...pages].map(([file, html]) => [builder.urlOf(file), html]));
     targets.set("/", home);
+    targets.set("/film", await readFile(site("film.html"), "utf8"));
 
     const broken: string[] = [];
     for (const [from, html] of [...targets]) {
       for (const [, href] of html.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)) {
         if (/^(https?:|mailto:)/.test(href!)) continue;
+        if (href!.startsWith("/assets/")) {
+          await access(site(href!.slice(1))).catch(() => broken.push(`${from} → ${href}`));
+          continue;
+        }
         const [path, hash] = href!.split("#") as [string, string | undefined];
         const target = path === "" ? html : targets.get(path);
         if (target === undefined || (hash && !target.includes(`id="${hash}"`))) broken.push(`${from} → ${href}`);
@@ -65,10 +70,24 @@ describe("site/docs", () => {
     expect(broken).toEqual([]);
   });
 
-  it("has nothing the site's CSP would block", () => {
-    for (const [file, html] of pages) {
+  it("has nothing the site's CSP would block", async () => {
+    for (const [file, html] of [...pages, ["film", await readFile(site("film.html"), "utf8")] as const]) {
       expect(html, file).not.toMatch(/<style|\sstyle="|\son\w+="|<script(?![^>]*\ssrc=")/);
       expect(html, file).not.toMatch(/(?:src|<link[^>]*rel="stylesheet"[^>]*href)="https?:/);
     }
+  });
+});
+
+describe("README.md", () => {
+  it("shows no picture and links to no file that is missing", async () => {
+    const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+    const text = await readFile(root("README.md"), "utf8");
+    const used = [...text.matchAll(/(?:src|srcset|href)="([^"]+)"|\]\(([^)\s]+)\)/g)].map((m) => (m[1] ?? m[2])!);
+    const missing: string[] = [];
+    for (const path of new Set(used)) {
+      if (!/^(https?:|mailto:|#)/.test(path)) await access(root(path)).catch(() => missing.push(path));
+    }
+    expect(used.length).toBeGreaterThan(20);
+    expect(missing).toEqual([]);
   });
 });

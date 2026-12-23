@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 84" width="1200" height="84" role="img" aria-label="Red eyes open and close in the dark.">
+<style>
+.p{transform-box:fill-box;transform-origin:center;animation:look var(--d) var(--a) infinite both}
+@keyframes look{0%,8%{transform:scaleY(0);opacity:0}11%,30%{transform:scaleY(1);opacity:1}32%{transform:scaleY(.06);opacity:.9}34%,58%{transform:scaleY(1);opacity:1}61%,100%{transform:scaleY(0);opacity:0}}
+@media (prefers-reduced-motion:reduce){.p{animation:none}}
+</style>
+<defs><radialGradient id="g"><stop offset="0" stop-color="#ff3b22" stop-opacity=".85"/><stop offset=".45" stop-color="#d9281a" stop-opacity=".32"/><stop offset="1" stop-color="#a01208" stop-opacity="0"/></radialGradient>
+<radialGradient id="c"><stop offset="0" stop-color="#ffb199"/><stop offset=".55" stop-color="#ff4a30"/><stop offset="1" stop-color="#d0200f"/></radialGradient>
+<g id="e"><ellipse rx="27" ry="14" fill="url(#g)"/><ellipse rx="9.5" ry="3.9" fill="url(#c)"/></g></defs>
+<rect width="1200" height="84" rx="8" fill="#0a0807"/>
+<g transform="translate(70 30) scale(0.8)" opacity="0.89"><g class="p" style="--d:10.2s;--a:-5.7s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(178 58) scale(0.55)" opacity="0.75"><g class="p" style="--d:13.0s;--a:-6.1s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(292 26) scale(0.62)" opacity="0.79"><g class="p" style="--d:10.5s;--a:-6.2s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(404 52) scale(1.0)" opacity="1.0"><g class="p" style="--d:8.6s;--a:-4.4s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(520 24) scale(0.5)" opacity="0.73"><g class="p" style="--d:11.3s;--a:-9.0s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(618 56) scale(0.72)" opacity="0.85"><g class="p" style="--d:8.1s;--a:-2.5s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(724 30) scale(0.95)" opacity="0.97"><g class="p" style="--d:8.0s;--a:-6.5s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(842 60) scale(0.52)" opacity="0.74"><g class="p" style="--d:11.7s;--a:-0.5s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(934 28) scale(0.7)" opacity="0.83"><g class="p" style="--d:13.4s;--a:-12.9s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(1040 54) scale(0.9)" opacity="0.95"><g class="p" style="--d:11.4s;--a:-7.0s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+<g transform="translate(1138 26) scale(0.55)" opacity="0.75"><g class="p" style="--d:8.4s;--a:-0.1s"><use href="#e" x="-19"/><use href="#e" x="19"/></g></g>
+</svg>
