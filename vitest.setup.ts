@@ -7,6 +7,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+// ink draws nothing until it exits when it believes it runs in CI, and the
+// tests read what it draws.
+for (const name of Object.keys(process.env)) {
+  if (name === "CI" || name === "CONTINUOUS_INTEGRATION" || name.startsWith("CI_")) delete process.env[name];
+}
+
 const home = mkdtempSync(join(tmpdir(), "venicode-test-home-"));
 process.env.HOME = home;
 process.env.USERPROFILE = home;

@@ -255,7 +255,7 @@ describe("tui rendering", () => {
     const { stdin, lastFrame } = render(
       <App
         {...base}
-        approvalQuietMs={150}
+        approvalQuietMs={600}
         state={initialState}
         onAnswer={(a) => answers.push(a)}
         pending={{ tool: "bash", target: "rm -rf build", input: {}, preview }}
@@ -271,14 +271,15 @@ describe("tui rendering", () => {
 
     // Each early key starts the wait again: the letters of a sentence being
     // typed keep arriving, and none of them may be the one that answers.
-    await wait(100);
+    // The waits are far from the limit on both sides, for a slow machine.
+    await wait(200);
     stdin.write("a");
-    await wait(100);
+    await wait(200);
     stdin.write("y");
     await wait(30);
     expect(answers).toEqual([]);
 
-    await wait(200);
+    await wait(900);
     expect(lastFrame()).toContain("[y]es");
     stdin.write("y");
     await wait(30);

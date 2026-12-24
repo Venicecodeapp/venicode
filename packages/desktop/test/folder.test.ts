@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, parse } from "node:path";
 import { folderProblem, holdsHome } from "../src/main/folder.js";
 
 describe("the project folder, before a task starts", () => {
@@ -29,7 +29,8 @@ describe("a folder that holds the home folder", () => {
     expect(await holdsHome(home, home)).toBe(true);
     expect(await holdsHome(`${home}/`, home)).toBe(true);
     expect(await holdsHome(dirname(home), home)).toBe(true);
-    expect(await holdsHome("/", home)).toBe(true);
+    // The root of the drive the home folder is on: on Windows "/" is the current drive's.
+    expect(await holdsHome(parse(home).root, home)).toBe(true);
   });
 
   it("is not a project inside it, a folder beside it, or no folder at all", async () => {

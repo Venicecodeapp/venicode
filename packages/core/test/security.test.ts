@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 /**
  * Hostile inputs. Every test here started as a way the charter was beaten:
  * a model that chains commands, a repository that ships a symlink or its own
@@ -192,7 +193,10 @@ describe("the agent applies all of this to real files", () => {
     expect(sent).not.toContain("FAKE-SERVER-KEY\"");
     expect(sent).not.toContain("FAKE-SSH-KEY");
     expect(sent.match(/permanently denied/g)).toHaveLength(2);
-    expect(sent).toContain("holds secrets, so it is not searched");
+    // Where the disk folds the spelling to the key's name the search is told
+    // it is a secret; where it does not, there is no such file to search.
+    const folds = existsSync(join(cwd, "certs", "server.\u212Aey"));
+    if (folds) expect(sent).toContain("holds secrets, so it is not searched");
     // The search of the whole project finds the ordinary file and passes the keys by.
     expect(sent).toContain("src/app.ts:1: FAKE-SERVER-KEY is not here");
     expect(asked).toEqual([]);

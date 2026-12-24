@@ -36,7 +36,8 @@ describe("a session's description", () => {
     expect(broken).toBe(0);
     expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ turns: 59, costUsd: 59.5 });
     expect((await readdir(db.dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
-  });
+    // Windows refuses a rename while the reader above has the file open, and each refusal is waited out.
+  }, 60_000);
 
   it("is rebuilt from the record when it cannot be read", async () => {
     const cwd = await tempProject();
