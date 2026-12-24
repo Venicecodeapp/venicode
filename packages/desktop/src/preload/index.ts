@@ -13,10 +13,18 @@ const api = {
   setApiKey: (key: string) => ipcRenderer.invoke("config:set-key", key),
   forgetApiKey: () => ipcRenderer.invoke("config:forget-key"),
   pickFolder: () => ipcRenderer.invoke("dialog:pick-folder"),
+  recentFolders: () => ipcRenderer.invoke("folders:recent"),
+  openRecentFolder: (path: string) => ipcRenderer.invoke("folders:open", path),
+  forgetRecentFolder: (path: string) => ipcRenderer.invoke("folders:forget", path),
+  /** Project files whose name or path holds `typed`. Names only. */
+  matchFiles: (typed: string) => ipcRenderer.invoke("files:match", typed),
 
   listModels: () => ipcRenderer.invoke("venice:models"),
   listSessions: (cwd: string) => ipcRenderer.invoke("session:list", cwd),
   loadSession: (cwd: string, id: string) => ipcRenderer.invoke("session:load", { cwd, id }),
+  renameSession: (id: string, title: string) => ipcRenderer.invoke("session:rename", { id, title }),
+  /** A copy of the session that ends just before the user's `nth` message, which reads `text`. */
+  forkSession: (id: string, nth: number, text: string) => ipcRenderer.invoke("session:fork", { id, nth, text }),
 
   deleteSession: (id: string) => ipcRenderer.invoke("session:delete", id),
   undo: (id: string) => ipcRenderer.invoke("session:undo", id),

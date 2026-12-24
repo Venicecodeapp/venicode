@@ -2,16 +2,18 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, she
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Daybook, INIT_TASK, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
+import { Charter, Daybook, INIT_TASK, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, keyVerdict, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
-import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey } from "./config.js";
+import { keyStoreProblem, loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, resolveKey } from "./config.js";
 import { checkPatch, type AppConfig } from "./settings.js";
-import { DesktopSession, stoppableFetch, type ApprovalDecision, type StartOptions, type StartResult } from "./session.js";
+import { DesktopSession, asDecision, stoppableFetch, type StartOptions, type StartResult } from "./session.js";
+import { listFiles, matchFiles, type FileList } from "./files.js";
+import { recentFolders, withRecent, withoutRecent } from "./recent.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
 import { folderProblem, holdsHome } from "./folder.js";
 import { menuTemplate } from "./menu.js";
 import type { Notice } from "./notices.js";
-import { shownMessages } from "./sessions.js";
+import { placeOfRequest, shownMessages } from "./sessions.js";
 
 let window: BrowserWindow | null = null;
 let config: AppConfig;
@@ -113,6 +115,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await migrateUserDir();
     config = await loadConfig();
+    // The folder in use is the most recent one, also where the list is new.
+    config = { ...config, recentFolders: withRecent(config.recentFolders, config.cwd) };
     Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate({ mac: process.platform === "darwin", fromSource: !app.isPackaged })));
     registerHandlers();
     await createWindow();
@@ -209,11 +213,26 @@ async function prepare(options: StartRequest, signal: AbortSignal, extras: Start
     demo,
     effort: config.effort,
     maxCostUsd: config.maxCostUsd,
+    compactAt: config.compactAt === "window" ? Infinity : config.compactAt,
     // The demo always starts clean in its own throwaway folder.
     resumeId: demo ? null : options.resumeId ?? null,
     plan: !demo && options.plan === true,
     images,
   };
+}
+
+/** The project's files as last listed. Typing a name asks many times a second; the folder is walked once in a while. */
+let listed: { cwd: string; at: number; list: Promise<FileList> } | null = null;
+const LISTING_HOLDS_MS = 10_000;
+
+function projectFiles(cwd: string): Promise<FileList> {
+  if (listed && listed.cwd === cwd && Date.now() - listed.at < LISTING_HOLDS_MS) return listed.list;
+  const list = Charter.load(cwd)
+    // What the agent may never read is not offered to be pointed at either.
+    .then((charter) => listFiles(cwd, (path) => charter.isDeniedAlways("read", path)))
+    .catch((): FileList => ({ files: [], capped: false }));
+  listed = { cwd, at: Date.now(), list };
+  return list;
 }
 
 /**
@@ -229,14 +248,19 @@ function handle<Args extends unknown[]>(channel: string, answer: (...args: Args)
 }
 
 function registerHandlers(): void {
-  handle("config:get", async () => ({
-    ...config,
-    apiKeySealed: null,
-    hasApiKey: (await resolveApiKey(config)) !== null,
-    hasStoredKey: openApiKey(config.apiKeySealed) !== null,
-    // Allowed, but the window says what it means.
-    cwdHoldsHome: await holdsHome(config.cwd, homedir()),
-  }));
+  handle("config:get", async () => {
+    const { key, source } = await resolveKey(config);
+    return {
+      ...config,
+      apiKeySealed: null,
+      hasApiKey: key !== null,
+      hasStoredKey: openApiKey(config.apiKeySealed) !== null,
+      // Which of the keys a task would be sent with now.
+      keySource: source,
+      // Allowed, but the window says what it means.
+      cwdHoldsHome: await holdsHome(config.cwd, homedir()),
+    };
+  });
 
   handle("config:set", async (patch: unknown) => {
     const checked = checkPatch(patch);
@@ -249,6 +273,9 @@ function registerHandlers(): void {
   handle("config:set-key", async (typed: unknown) => {
     const key = String(typed ?? "").trim();
     if (!key) return { ok: false, error: "Paste a key first." };
+    // Asked before the key goes anywhere: one that cannot be kept is not tried either.
+    const problem = keyStoreProblem();
+    if (problem) return { ok: false, error: problem };
 
     // Tried before it is stored: a key with a character missing should be
     // found out here, not in the middle of the first task.
@@ -270,7 +297,7 @@ function registerHandlers(): void {
 
     const sealed = sealApiKey(key);
     if (!sealed) {
-      return { ok: false, error: "This system cannot encrypt stored secrets. Use VENICE_API_KEY instead." };
+      return { ok: false, error: "This system cannot encrypt stored secrets. Set VENICE_API_KEY in the environment instead." };
     }
     config = { ...config, apiKeySealed: sealed };
     await saveConfig(config);
@@ -295,9 +322,39 @@ function registerHandlers(): void {
       defaultPath: config.cwd || app.getPath("home"),
     });
     if (result.canceled || !result.filePaths[0]) return null;
-    config = { ...config, cwd: result.filePaths[0] };
+    config = { ...config, cwd: result.filePaths[0], recentFolders: withRecent(config.recentFolders, result.filePaths[0]) };
     await saveConfig(config);
     return config.cwd;
+  });
+
+  // The folders used last, each with whether it is still there.
+  handle("folders:recent", () => recentFolders(config.recentFolders));
+
+  // Only a folder from the list: the window cannot point the agent at a path
+  // of its own making. Any other folder is chosen in the system's dialog.
+  handle("folders:open", async (asked: unknown) => {
+    if (session.isRunning) return { ok: false, error: "Wait until the task is finished, or stop it." };
+    const folder = config.recentFolders.find((path) => path === asked);
+    if (folder === undefined) return { ok: false, error: "That folder is not in the list. Choose it with the folder button." };
+    const problem = await folderProblem(folder);
+    if (problem) return { ok: false, error: problem };
+    config = { ...config, cwd: folder, recentFolders: withRecent(config.recentFolders, folder) };
+    await saveConfig(config);
+    return { ok: true, cwd: folder };
+  });
+
+  // Takes the folder off the list. The folder itself, and the sessions in it, are not touched.
+  handle("folders:forget", async (asked: unknown) => {
+    config = { ...config, recentFolders: withoutRecent(config.recentFolders, asked) };
+    await saveConfig(config);
+    return recentFolders(config.recentFolders);
+  });
+
+  // Names for the list after an `@`. Names only: nothing here opens a file.
+  handle("files:match", async (typed: unknown) => {
+    if (typeof typed !== "string" || typed.length > 200 || !config.cwd) return { files: [], capped: false };
+    const { files, capped } = await projectFiles(config.cwd);
+    return { files: matchFiles(files, typed), capped };
   });
 
   handle("venice:models", async () => {
@@ -347,6 +404,46 @@ function registerHandlers(): void {
   handle("session:state", async (settled: unknown) => {
     if (settled === true) await session.whenStarted();
     return { ...session.state(), messages: shownMessages(session.messages), arriving: session.arriving };
+  });
+
+  // A name for the session, in place of its first request; an empty one takes the name away again.
+  handle("session:rename", async (asked: { id?: unknown; title?: unknown } | null) => {
+    const { id, title } = asked ?? {};
+    if (typeof id !== "string" || typeof title !== "string" || title.length > 1000) return { ok: false, error: "A session is named with a line of text." };
+    // The running task holds this session's description and would write the old one back.
+    if (session.isRunning && session.sessionId === id) return { ok: false, error: "This session is running. Name it when the task has finished." };
+    try {
+      const db = await Daybook.open(config.cwd, id);
+      await db.setTitle(title);
+      return { ok: true, title: db.info.title ?? null };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
+  // Going back in a conversation: a copy that ends just before one of the
+  // user's messages. The session it is taken from is left as it is, and so
+  // are the project's files. `nth` counts the user's messages as the window
+  // shows them, and `text` is that message, so a window that has drifted from
+  // the record is told so in place of cutting somewhere else.
+  handle("session:fork", async (asked: { id?: unknown; nth?: unknown; text?: unknown } | null) => {
+    const { id, nth, text } = asked ?? {};
+    if (typeof id !== "string" || typeof nth !== "number" || !Number.isInteger(nth) || nth < 0 || typeof text !== "string") {
+      return { ok: false, error: "A copy is cut at one of your messages in a session." };
+    }
+    if (session.isRunning) return { ok: false, error: "Wait until the task is finished, or stop it." };
+    try {
+      const from = await Daybook.open(config.cwd, id);
+      const upTo = placeOfRequest(from.messages, nth, text);
+      if (upTo === null) {
+        return { ok: false, error: "The record of this session does not hold that message where the window shows it. Open the session from the list again, then try once more." };
+      }
+      const copy = await Daybook.fork(config.cwd, id, { upTo });
+      await copy.close();
+      return { ok: true, id: copy.id };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   });
 
   handle("session:delete", async (id: string) => {
@@ -426,8 +523,8 @@ function registerHandlers(): void {
 
   handle("approval:respond", (answer: { id?: unknown; decision?: unknown } | null) => {
     const { id, decision } = answer ?? {};
-    // Anything that is not one of the three answers is a "no": silence is not consent.
-    session.respond(String(id), decision === "yes" || decision === "always" ? (decision as ApprovalDecision) : "no");
+    // Anything that is not one of the answers is a "no": silence is not consent.
+    session.respond(String(id), asDecision(decision));
     return { ok: true };
   });
 }

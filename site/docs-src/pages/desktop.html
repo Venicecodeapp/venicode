@@ -1,5 +1,5 @@
 <!-- title: Desktop app -->
-<!-- description: Using the venicode desktop app: the demo, choosing a project, settings, approvals, and how it differs from the terminal. -->
+<!-- description: Using the venicode desktop app: the demo, choosing a project, approvals, sessions and going back in one, naming files with @, settings, and how it differs from the terminal. -->
 <p class="lead">The desktop app is the same agent in a window. It follows the same rules and shows the same diffs, with a list of past sessions at the side.</p>
 <p>There are no installers yet. <a href="/docs/install#start-the-desktop-app">Install</a> shows how to start it from source.</p>
 
@@ -10,18 +10,29 @@
   <li><b>Add your Venice API key.</b> Paste it and press <b>Check and save</b>. The app asks Venice whether the key works before it stores it. A key Venice refuses is not stored. If Venice can't be reached, the key is stored without the check, and the app says so.</li>
   <li><b>Choose your project.</b> Pick the folder the agent should work in. If you pick your home folder, or a folder that holds it, the app warns you: the agent works on everything inside.</li>
 </ol>
+<p>The <b>▾</b> button next to the folder lists the last eight folders you used. Choose one to work there again. A folder that has been deleted or moved is shown as <i>not there any more</i>, and <b>×</b> takes any folder off the list. The folder itself is not touched.</p>
 <p>Then describe the change and press <kbd>Enter</kbd> or <b>Send</b>. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line, and the box grows with what you write. <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac) sends too. A message you send before the key and the folder are there is kept in the box, and the app says what is missing. The app uses Venice's own pick for code. To use another model or privacy tier, open <b>Settings</b>. See <a href="/docs/models">Choose a model</a>.</p>
+
+<h2>Name a file with @</h2>
+<p>Type <kbd>@</kbd> and part of a file's name in the message box. The app lists the project files that fit. <kbd>↑</kbd> and <kbd>↓</kbd> move through the list, <kbd>Enter</kbd> or <kbd>Tab</kbd> takes one, and <kbd>Esc</kbd> closes the list.</p>
+<p>The message goes to the model with <code>@path</code> in it as text. The app does not read the file for you: the agent reads it with its own tool, under the same rules as any other read. The list leaves out <code>node_modules</code>, <code>.git</code>, <code>.venicode</code> and everything <a href="/docs/permissions">the charter</a> never lets the agent read, such as <code>.env</code>. It looks at the first 5,000 files of a project and shows up to 50. A path you type in full works either way.</p>
 
 <h2>Approvals</h2>
 <p>When the agent wants to change a file, run a command, read a web page or search the web, the app shows the diff, the command, the address or the words and waits. There is no time limit and no default answer.</p>
 <ul>
   <li><b>Allow</b> lets it happen once.</li>
   <li><b>Always this session</b> also allows the same tool on the same file, or the same command, for the rest of the session.</li>
+  <li><b>Always, from now on</b> also saves a rule for exactly that file or command in your own charter, <code>.venicode/charter.json</code> in your home folder, so no later session asks about it, in any project. The app says what it saved. Some things can't be a rule, such as several commands in one line. Those are allowed for this session only, and the app says why. To be asked again, remove the rule from that file.</li>
   <li><b>Deny</b> refuses. The agent is told, and should ask you what to do instead.</li>
 </ul>
 <p>A long command is shown whole. Where it holds a long run of spaces or blank lines, a mark says how many were there, and when it does not fit, a line under it says how much is below. <kbd>Esc</kbd> answers <b>Deny</b>.</p>
 <p><b>Stop</b> ends the task, also while it is still starting. Changes it already made stay in your files. Closing the window or quitting the app stops the task too. What you type while a task runs stays in the box until it has ended.</p>
 <p>If a project brings its own <a href="/docs/mcp">MCP servers</a>, the app asks once whether to start them. <b>Don't start</b> holds until the project's <code>.venicode/mcp.json</code> changes or you open the app again.</p>
+
+<h2>What the agent did</h2>
+<p>Each tool the agent uses gets a row: the tool, what it was aimed at, and <b>✓</b> or <b>✗</b>. A failed call says why in one line. Press <b>show</b> on a row, or click the row, to see what the tool returned. The app shows the first 8,000 characters and says how much it left out. A write or an edit also shows the change the call asked for.</p>
+<p>A session you open again from the list shows the same rows, rebuilt from its record. There the change is what the call's own arguments say: the text an edit replaced and the text that replaced it, or what a write wrote. It is not compared with the file as it is now.</p>
+<p>Answers are drawn from Markdown. Tables keep their columns and scroll sideways when they are wide. Code in the common languages gets colour for keywords, strings, comments and numbers, and every code block has a <b>Copy</b> button.</p>
 
 <h2>Notifications</h2>
 <p>When the window is not in front, the app sends a system notification when the agent waits for your answer, and when a task ends. The first names the tool and the file, command or address. Neither shows what is in a file. A task you stopped sends none.</p>
@@ -37,12 +48,29 @@
 <h2>Sessions</h2>
 <p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one. A session that <a href="/docs/sessions#sessions-that-came-with-the-project">came with the project</a> is marked as not made on this computer. To delete one for good, point at it and press <b>×</b>. Your project's files stay as they are.</p>
 <p>Continuing sends the earlier conversation again, with the model and tier in Settings now. If that tier is weaker than the one the session was recorded at, the app says so and sends nothing.</p>
+<p>The box above the list searches the sessions by name and by first request. To name a session, press <b>✎</b> on its row, or <kbd>F2</kbd> with the keyboard on the row. <kbd>Enter</kbd> keeps the name, <kbd>Esc</kbd> leaves the old one, and an empty name shows the first request again. A session that runs can be named once its task has finished.</p>
+
+<h3>Go back in a session</h3>
+<p>Under each answer is <b>Copy</b>, which copies the answer as Markdown. Under each of your own messages is <b>Edit and send again</b>, and under the last answer <b>Try again</b>. They are off while a task runs.</p>
+<ul>
+  <li><b>Edit and send again</b> starts a copy of the session that ends just before that message and puts the message back in the box, with its pictures. Change it and send it.</li>
+  <li><b>Try again</b> does the same with your last message and sends it as it was.</li>
+</ul>
+<p>A session's record is never rewritten, so the session you came from stays in the list as it was. The copy is marked <i>copy of …</i> with the other one's name.</p>
+<p>Files are not put back. The project stays as the later messages left it, and the copy has nothing to undo yet. To put files back, open the earlier session and press <b>Undo changes</b>.</p>
 
 <h2>A spending limit</h2>
 <p>In <b>Settings</b>, type an amount in US dollars under <b>Spending limit for one session</b>. A session that has cost that much sends no further request. Empty means no limit. <a href="/docs/models#set-a-spending-limit">What it counts</a>.</p>
 
+<h2>Long sessions</h2>
+<p>When a session grows large, the agent sums up its older part for the model. <a href="/docs/sessions">The record on disk stays whole.</a> <b>Fold long sessions at this many tokens</b> in <b>Settings</b> says when: 200,000 unless you change it, and 20,000 at the least. Tick <b>only at the model's window</b> to fold only when the model can take no more. Until then every request carries the whole session, and costs accordingly.</p>
+
 <h2>Your key</h2>
-<p><b>Forget stored key</b> in <b>Settings</b> removes it again. The key is encrypted by your operating system before it is saved. If your system can't encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead.</p>
+<p><b>Forget stored key</b> in <b>Settings</b> removes it again. The key is encrypted by your operating system before it is saved. If your system can't encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead. That includes Linux without a keyring (GNOME Keyring or KWallet): there a stored key would only be scrambled with a password every copy of the app knows.</p>
+<p>A line in <b>Settings</b> says which key is in use. <code>VENICE_API_KEY</code> in the environment the app was started in comes first, then the key stored in the app. A <code>VENICE_API_KEY</code> in the project's <code>.env.local</code> is used only when there is no other: a folder you opened can't swap your key for its own.</p>
+
+<h2>The packaged app</h2>
+<p>An app built with <code>pnpm --filter @venicode/desktop package</code> has Electron's fuses set: it can't be run as plain Node.js with <code>ELECTRON_RUN_AS_NODE</code>, it ignores <code>NODE_OPTIONS</code> and <code>--inspect</code>, it loads its code only from the <code>app.asar</code> it was packed with, and it encrypts its cookie store.</p>
 
 <h2>What only the terminal has</h2>
 <ul>
