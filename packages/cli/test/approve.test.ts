@@ -86,6 +86,13 @@ describe("what a typed answer says", () => {
     expect(parseAnswer("no")).toBe("no");
   });
 
+  it("takes always! for the lasting answer, and only with its mark", () => {
+    expect(parseAnswer("always!")).toBe("forever");
+    expect(parseAnswer(" Always! ")).toBe("forever");
+    expect(parseAnswer("a!")).toBeNull();
+    expect(parseAnswer("A")).toBe("always");
+  });
+
   it("takes an empty line, or anything else, for no answer at all", () => {
     for (const typed of ["", "   ", "\t", "ok", "yy", "sure", "1"]) expect(parseAnswer(typed)).toBeNull();
   });
@@ -162,6 +169,60 @@ describe("approver at a terminal", () => {
     const other = approve({ ...request, target: "src/b.ts" });
     await answer(2, "n\n");
     await expect(other).resolves.toBe(false);
+  });
+
+  it("saves always! as a rule, says what was saved, and does not ask again", async () => {
+    const { input, output, answer, questions, shown } = terminal();
+    const saved: string[] = [];
+    const approve = makeApprover({
+      autoYes: false,
+      input,
+      output,
+      allowAlways: async (tool, target) => {
+        saved.push(`${tool} ${target}`);
+        return null;
+      },
+    });
+    const first = approve(request);
+    await answer(1, "always!\n");
+    await expect(first).resolves.toBe(true);
+    expect(saved).toEqual(["edit src/a.ts"]);
+    expect(shown()).toContain("Saved in ~/.venicode/charter.json: edit src/a.ts is allowed from now on.");
+    await expect(approve(request)).resolves.toBe(true);
+    expect(questions()).toBe(1);
+  });
+
+  it("says why when always! holds for the session only", async () => {
+    const { input, output, answer, shown } = terminal();
+    const approve = makeApprover({ autoYes: false, input, output, allowAlways: async () => "A saved rule covers one plain command, and this is more than one." });
+    const decided = approve(request);
+    await answer(1, "always!\n");
+    await expect(decided).resolves.toBe(true);
+    expect(shown()).toContain("Allowed for this session only, and not saved: edit src/a.ts. A saved rule covers one plain command");
+    expect(shown()).not.toContain("Saved in");
+  });
+
+  it("does not call a rule saved when saving it failed, or when nothing can save it", async () => {
+    const { input, output, answer, shown } = terminal();
+    const failing = makeApprover({ autoYes: false, input, output, allowAlways: async () => Promise.reject(new Error("disk full")) });
+    const decided = failing(request);
+    await answer(1, "always!\n");
+    await expect(decided).resolves.toBe(true);
+    expect(shown()).toContain("not saved: edit src/a.ts. disk full");
+
+    const none = terminal();
+    const second = makeApprover({ autoYes: false, input: none.input, output: none.output })(request);
+    await none.answer(1, "always!\n");
+    await expect(second).resolves.toBe(true);
+    expect(none.shown()).toContain("for this session only, and not saved");
+  });
+
+  it("names the lasting answer in the question", async () => {
+    const { input, output, answer, shown } = terminal();
+    const decided = makeApprover({ autoYes: false, input, output })(request);
+    await answer(1, "n\n");
+    await decided;
+    expect(shown()).toContain("[a]lways this session / always! from now on");
   });
 
   it("refuses when the input ends without an answer", async () => {

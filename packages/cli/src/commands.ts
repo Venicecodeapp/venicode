@@ -80,6 +80,14 @@ export interface CommandResult {
   exportTo?: string;
   /** What the session may cost from now on; null lifts the limit. */
   setBudget?: number | null;
+  /** Carry on another session: the one with this id, or "" to pick from a list. */
+  resume?: string;
+  /** Name the session; "" takes the name away. */
+  rename?: string;
+  /** Carry on in a copy of this session. */
+  fork?: boolean;
+  /** Go back to one of the user's earlier messages, in a copy. */
+  rewind?: boolean;
   /** The command was not recognised. */
   unknown?: string;
 }
@@ -100,7 +108,10 @@ export const COMMANDS = [
   ["/models", "list the models for code, with price and privacy"],
   ["/effort [level]", "show or change how hard the model thinks"],
   ["/privacy [tier]", "show or change the privacy tier"],
-  ["/resume", "show how to reopen an earlier session"],
+  ["/resume [id]", "pick an earlier session to carry on, or name one"],
+  ["/rename [title]", "name this session; alone, takes the name away"],
+  ["/fork", "carry on in a copy of this session"],
+  ["/rewind", "go back to one of your earlier messages, in a copy"],
   ["/clear", "forget this conversation and start fresh"],
   ["/help", "this list"],
   ["/exit", "leave (Ctrl-D also works)"],
@@ -194,11 +205,25 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
     }
 
     case "/resume":
+      // What to do about it is the caller's: it has the sessions, and the list to pick from.
       return {
+        resume: argument,
         text: ctx.daybook
           ? `This session is ridotto ${ctx.daybook.id}.\nReopen it later with: venicode --resume ${ctx.daybook.id}`
           : "No session yet. One is recorded from your first message on.",
       };
+
+    case "/rename":
+      if (!ctx.daybook) return { text: "There is no session to name yet. One is recorded from your first message on." };
+      return { rename: argument };
+
+    case "/fork":
+      if (!ctx.daybook) return { text: "There is no session to copy yet. One is recorded from your first message on." };
+      return { fork: true };
+
+    case "/rewind":
+      if (!ctx.daybook) return { text: "There is nothing to go back to yet." };
+      return { rewind: true };
 
     case "/clear":
       return { clear: true, text: "Conversation cleared. The daybook on disk is untouched." };
@@ -222,8 +247,17 @@ function describeCommands(own: OwnCommand[]): string {
   if (usable.length > 0) {
     lines.push("", "Your own:", ...usable.map((c) => `  ${c.name.padEnd(18)}${c.about}${c.source === "project" ? "  (this project's)" : ""}`));
   }
+  lines.push("", ...KEYS);
   return lines.join("\n");
 }
+
+/** The keys that are not obvious, said where somebody looks for help. */
+const KEYS = [
+  "Keys:",
+  "  @ then Tab        finish the path of a file in the project",
+  "  Ctrl-R            search what you sent before; again for an older match, Enter takes it, Esc gives the line back",
+  "  At an approval    y yes · n no · a always, for this session · A always, from now on (saved in ~/.venicode/charter.json)",
+];
 
 function describeCharter(charter: Charter): string {
   const lines: string[] = [];

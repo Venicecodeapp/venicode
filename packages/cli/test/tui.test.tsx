@@ -16,8 +16,13 @@ import {
   settle,
   showChange,
   statusIcon,
+  countChange,
+  outputTail,
+  withStats,
+  type ToolLine,
   type TuiState,
 } from "../src/tui/render.js";
+import { tint } from "../src/tui/tint.js";
 import { startTui } from "../src/tui/run.js";
 import { inline, segment } from "../src/tui/markdown.js";
 import { applyKey, emptyInput, paste } from "../src/tui/input.js";
@@ -1122,5 +1127,587 @@ describe("trouble on the line", () => {
       { kind: "note", text: "the answer was cut off; trying again in 2 s (1 of 4)" },
       { kind: "text", text: "The answer is 4." },
     ]);
+  });
+});
+
+describe("what a command printed", () => {
+  const run = (result: string, ok = true): ToolLine =>
+    fold([
+      { type: "tool-start", name: "bash", target: "pnpm test", input: { command: "pnpm test" } },
+      { type: "tool-end", name: "bash", target: "pnpm test", ok, result },
+    ]).done[0] as ToolLine;
+
+  it("stays under its row: the last five lines that say something, and how many came before", () => {
+    const line = run(Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n\n"));
+    expect(line.output).toEqual(["line 8", "line 9", "line 10", "line 11", "line 12"]);
+    expect(line.earlier).toBe(7);
+  });
+
+  it("is all there when it is short, with the exit code the shell gave", () => {
+    const line = run("a\nb\n\n[exit code 1]");
+    expect(line.output).toEqual(["a", "b", "[exit code 1]"]);
+    expect(line.earlier).toBeUndefined();
+  });
+
+  it("takes no row when there was none", () => {
+    expect(run("(no output)").output).toBeUndefined();
+    expect(run("").output).toBeUndefined();
+  });
+
+  it("is made visible like everything else from a tool", () => {
+    const line = run("ok\u001b[2J\rgone\n\tdone\u0007");
+    expect(line.output).toEqual(["ok\u241b[2J\u240dgone", "    done\u2407"]);
+  });
+
+  it("is cut where a row would be absurdly long, and is quick on a megabyte", () => {
+    const began = performance.now();
+    const line = run(`${"x".repeat(1_000_000)}\n${"y".repeat(1000)}\nend`);
+    expect(performance.now() - began).toBeLessThan(1500);
+    expect(line.output).toHaveLength(3);
+    for (const row of line.output!) expect(width(row)).toBeLessThanOrEqual(240);
+    expect(line.output![2]).toBe("end");
+  });
+
+  it("is not shown for a call that failed, which says why instead, or for another tool", () => {
+    const failed = run("Error: Interrupted\nmore", false);
+    expect(failed.output).toBeUndefined();
+    expect(failed.detail).toBe("Error: Interrupted");
+    const read = fold([
+      { type: "tool-start", name: "read", target: "a.ts", input: {} },
+      { type: "tool-end", name: "read", target: "a.ts", ok: true, result: "one\ntwo" },
+    ]).done[0] as ToolLine;
+    expect(read.output).toBeUndefined();
+  });
+
+  it("counts lines the same way on its own", () => {
+    expect(outputTail("a\r\nb\r\nc", 2)).toEqual({ output: ["b", "c"], earlier: 1 });
+  });
+
+  it("is drawn one row to a line, cut at the edge of the terminal", () => {
+    const state = fold([
+      { type: "tool-start", name: "bash", target: "pnpm test", input: {} },
+      { type: "tool-end", name: "bash", target: "pnpm test", ok: true, result: `first\n${"wide ".repeat(40)}\nlast` },
+    ]);
+    const frame = renderAt(<App tier="private" model="m" pending={null} onAnswer={() => {}} interrupting={false} state={state} />, {
+      columns: 40,
+      rows: 30,
+    }).lastFrame();
+    const rows = frame.split("\n").filter((row) => row.includes("│"));
+    expect(rows.map((row) => row.trimEnd())).toHaveLength(3);
+    expect(rows[0]).toContain("│ first");
+    expect(rows[2]).toContain("│ last");
+    for (const row of rows) expect(width(row.trimEnd())).toBeLessThanOrEqual(40);
+  });
+});
+
+describe("what a write or an edit changed", () => {
+  const change = (name: string, input: unknown, result: string, ok = true): ToolLine =>
+    fold([
+      { type: "tool-start", name, target: "a.ts", input },
+      { type: "tool-end", name, target: "a.ts", ok, result },
+    ]).done[0] as ToolLine;
+
+  it("is counted as a diff would count it", () => {
+    expect(countChange("a\nb\nc\n", "a\nB\nc\n")).toEqual({ added: 1, removed: 1 });
+    expect(countChange("", "a\nb\n")).toEqual({ added: 2, removed: 0 });
+    expect(countChange("a\nb", "")).toEqual({ added: 0, removed: 2 });
+    expect(countChange("a\nb\nc\nd", "a\nx\nc\ny\nd")).toEqual({ added: 2, removed: 1 });
+    expect(countChange("same\n", "same\n")).toEqual({ added: 0, removed: 0 });
+    // A Windows line ending is a line ending, not a change.
+    expect(countChange("a\r\nb\r\n", "a\nb\n")).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("is known for an edit from what it takes out and puts in", () => {
+    const line = change("edit", { path: "a.ts", old_string: "two\n", new_string: "2\nand a half\n" }, "Edited a.ts. It now reads:\n…");
+    expect(line.stats).toEqual({ added: 2, removed: 1 });
+  });
+
+  it("counts once for each place when an edit was made in several", () => {
+    const line = change("edit", { path: "a.ts", old_string: "x", new_string: "y", replace_all: true }, "Replaced 3 occurrence(s) in a.ts.");
+    expect(line.stats).toEqual({ added: 3, removed: 3 });
+  });
+
+  it("is every line of a new file, whatever its last line break", () => {
+    expect(change("write", { path: "a.ts", content: "one\ntwo\nthree\n" }, "Created a.ts (4 lines).").stats).toEqual({ added: 3, removed: 0 });
+    expect(change("write", { path: "a.ts", content: "one" }, "Created a.ts (1 lines).").stats).toEqual({ added: 1, removed: 0 });
+  });
+
+  it("is not guessed for a file that was replaced when nobody knows what it held", () => {
+    const line = change("write", { path: "a.ts", content: "one\n" }, "Replaced a.ts (2 lines).");
+    expect(line.stats).toBeUndefined();
+    expect(line.ifNew).toBeUndefined();
+  });
+
+  it("is nothing when nothing changed, or when the call failed", () => {
+    expect(change("write", { path: "a.ts", content: "one\n" }, "No change: a.ts already has this content.").stats).toBeUndefined();
+    expect(change("edit", { path: "a.ts", old_string: "a", new_string: "b" }, "Error: no match", false).stats).toBeUndefined();
+  });
+
+  it("can be given by somebody who knows better, for the call that is running", () => {
+    const running = fold([{ type: "tool-start", name: "write", target: "a.ts", input: { path: "a.ts", content: "x\n" } }]);
+    const told = withStats(running, "write", "a.ts", { added: 1, removed: 4 });
+    const done = reduce(told, { type: "tool-end", name: "write", target: "a.ts", ok: true, result: "Replaced a.ts (2 lines)." });
+    expect((done.done[0] as ToolLine).stats).toEqual({ added: 1, removed: 4 });
+    expect(withStats(running, "edit", "a.ts", { added: 1, removed: 1 })).toBe(running);
+  });
+
+  it("is drawn after the target", () => {
+    const state = fold([
+      { type: "tool-start", name: "edit", target: "a.ts", input: { old_string: "a", new_string: "b\nc" } },
+      { type: "tool-end", name: "edit", target: "a.ts", ok: true, result: "Edited a.ts." },
+    ]);
+    const { lastFrame } = render(<App tier="private" model="m" pending={null} onAnswer={() => {}} interrupting={false} state={state} />);
+    expect(lastFrame()).toMatch(/edit a\.ts\s+\+2 -1/);
+  });
+
+  it("is counted against the file as it was when a write replaces one", async () => {
+    const asked: string[] = [];
+    const { tui, screen } = session({
+      before: (path) => {
+        asked.push(path);
+        return "one\ntwo\nthree\n";
+      },
+    });
+    tui.onEvent({ type: "tool-start", name: "write", target: "notes.txt", input: { path: "notes.txt", content: "one\n2\n" } });
+    tui.onEvent({ type: "tool-end", name: "write", target: "notes.txt", ok: true, result: "Replaced notes.txt (3 lines)." });
+    await wait(40);
+    expect(asked).toEqual(["notes.txt"]);
+    expect(screen()).toMatch(/write.*notes\.txt.*\+1.*-2/);
+    await tui.stop();
+  });
+
+  it("takes the count of the preview that was approved", async () => {
+    const { tui, press, screen } = session();
+    tui.onEvent({ type: "tool-start", name: "write", target: "a.ts", input: { path: "a.ts", content: "x\n" } });
+    const answer = tui.approve({
+      tool: "write",
+      target: "a.ts",
+      input: {},
+      preview: { title: "replace a.ts", body: "", diff: [{ kind: "add", text: "x" }], stats: { added: 1, removed: 7 } },
+    });
+    await wait(40);
+    await press("y");
+    await expect(answer).resolves.toBe(true);
+    tui.onEvent({ type: "tool-end", name: "write", target: "a.ts", ok: true, result: "Replaced a.ts (2 lines)." });
+    await wait(40);
+    expect(screen()).toMatch(/✓.*write.*a\.ts.*\+1.*-7/);
+    await tui.stop();
+  });
+});
+
+describe("an answer on screen", () => {
+  const answer = [
+    "## Found",
+    "",
+    "| File | Lines |",
+    "|:-----|------:|",
+    "| `src/app.ts` | 120 |",
+    "",
+    "- first",
+    "  - nested **bold** one",
+    "- see [the docs](https://example.com/docs)",
+    "",
+    "```ts",
+    "const a = 1; // one",
+    "```",
+  ].join("\n");
+
+  it("has its table lined up, its list marked, its link spelled out and its code kept whole", () => {
+    const frame = renderAt(<Markdown text={answer} />, { columns: 60, rows: 40 }).lastFrame();
+    const rows = frame.split("\n").map((row) => row.trimEnd());
+    expect(rows).toContain("Found");
+    expect(rows).toContain("File       │ Lines");
+    expect(rows).toContain("───────────┼──────");
+    expect(rows).toContain("src/app.ts │   120");
+    expect(rows).toContain("• first");
+    expect(rows).toContain("  ◦ nested bold one");
+    expect(rows).toContain("• see the docs (https://example.com/docs)");
+    expect(rows).toContain(" const a = 1; // one");
+    expect(frame).not.toContain("**");
+    expect(frame).not.toContain("](");
+  });
+
+  it("keeps the blank lines between its parts", () => {
+    const rows = renderAt(<Markdown text={"one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- x\n\ntwo"} />, { columns: 40, rows: 40 })
+      .lastFrame()
+      .replace(/\n$/, "")
+      .split("\n")
+      .map((row) => row.trimEnd());
+    expect(rows).toEqual(["one", "", "a   │ b", "────┼────", "1   │ 2", "", "• x", "", "two"]);
+  });
+
+  it("wraps a list item beside its mark, not under it", () => {
+    const rows = renderAt(<Markdown text={`- ${"word ".repeat(20)}`} />, { columns: 30, rows: 40 }).lastFrame().split("\n");
+    expect(rows[0]!.startsWith("• word")).toBe(true);
+    expect(rows[1]!.startsWith("  word")).toBe(true);
+  });
+
+  it("is never taller than its source while it is still arriving, and never wider than the terminal", () => {
+    const table = ["| A | B |", "|---|---|", `| x | ${"long words in a cell ".repeat(12)}|`, `| y | ${"more of the same here ".repeat(12)}|`].join("\n");
+    for (const columns of [24, 50, 100]) {
+      const frame = renderAt(<Markdown text={table} live />, { columns, rows: 40 }).lastFrame().replace(/\n$/, "");
+      expect(frame.split("\n").length).toBeLessThanOrEqual(4);
+      for (const row of frame.split("\n")) expect(width(row.trimEnd())).toBeLessThanOrEqual(columns);
+    }
+    // Once it is complete, the cells are wrapped and nothing is cut.
+    const settled = renderAt(<Markdown text={table} />, { columns: 50, rows: 40 }).lastFrame();
+    expect(settled).not.toContain("…");
+    expect(settled.split("\n").length).toBeGreaterThan(4);
+  });
+
+  it("shows a table that is still being written as far as it has come", () => {
+    const frame = renderAt(<Markdown text={"| A | B |\n|---|---|\n| 1 |"} live />, { columns: 40, rows: 40 }).lastFrame();
+    expect(frame).toContain("A   │ B");
+    expect(frame).toContain("1   │");
+  });
+});
+
+describe("colour", () => {
+  it("is used unless NO_COLOR says otherwise", () => {
+    expect(tint("red", {})).toBe("red");
+    expect(tint("red", { NO_COLOR: "" })).toBe("red");
+    expect(tint("red", { NO_COLOR: "1" })).toBeUndefined();
+    expect(tint(undefined, {})).toBeUndefined();
+  });
+
+  it("is in no frame when NO_COLOR is set", () => {
+    const before = process.env.NO_COLOR;
+    process.env.NO_COLOR = "1";
+    try {
+      const state = fold([
+        { type: "tool-start", name: "edit", target: "a.ts", input: { old_string: "a", new_string: "b" } },
+        { type: "tool-end", name: "edit", target: "a.ts", ok: true, result: "Edited a.ts." },
+        { type: "text", text: "```ts\nconst a = 'x'; // y\n```\nand `code`" },
+        { type: "done", reason: "stop" },
+      ]);
+      const { tui, screen } = session();
+      for (const line of state.done) if (line.kind !== "tool") tui.say(line);
+      // Colours are numbered 30 to 37 and 90 to 97; bold, dim and inverse are not colours.
+      expect(screen()).not.toMatch(/\u001b\[(?:3[0-7]|9[0-7]|38;)/);
+      return tui.stop();
+    } finally {
+      if (before === undefined) delete process.env.NO_COLOR;
+      else process.env.NO_COLOR = before;
+    }
+  });
+});
+
+const DOWN = "\u001b[B";
+const UP = "\u001b[A";
+const ESCAPE = "\u001b";
+const CTRL_R = "\u0012";
+
+describe("an approval that lasts", () => {
+  const request = {
+    tool: "bash",
+    target: "pnpm test",
+    input: {},
+    preview: { title: "run: pnpm test", body: "pnpm test", diff: [], stats: { added: 0, removed: 0 } },
+  };
+
+  it("is offered beside the one for the session, and saved on a capital A", async () => {
+    const saved: string[] = [];
+    const { tui, press, screen } = session({
+      onAlways: async (asked) => {
+        saved.push(`${asked.tool} ${asked.target}`);
+        return null;
+      },
+    });
+    const first = tui.approve(request);
+    await wait(40);
+    expect(screen()).toContain("[a]lways this session · [A]lways from now on");
+    await press("A");
+    await expect(first).resolves.toBe(true);
+    await wait(40);
+    expect(saved).toEqual(["bash pnpm test"]);
+    expect(screen()).toContain("Saved in ~/.venicode/charter.json: bash pnpm test is allowed from now on.");
+    // And it holds here without another question.
+    await expect(tui.approve(request)).resolves.toBe(true);
+    await tui.stop();
+  });
+
+  it("says why when it holds for this session only", async () => {
+    const { tui, press, screen } = session({ onAlways: async () => "A saved rule covers one plain command, and this is more than one." });
+    const first = tui.approve(request);
+    await wait(40);
+    await press("A");
+    await expect(first).resolves.toBe(true);
+    await wait(40);
+    // The line is longer than the screen is wide, so only its beginning is looked for.
+    expect(screen()).toContain("Allowed for this session only, and not saved: bash pnpm test. A saved rule covers");
+    expect(screen()).not.toContain("Saved in");
+    await expect(tui.approve(request)).resolves.toBe(true);
+    await tui.stop();
+  });
+
+  it("says so when saving failed", async () => {
+    const { tui, press, screen } = session({ onAlways: () => Promise.reject(new Error("disk full")) });
+    const first = tui.approve(request);
+    await wait(40);
+    await press("A");
+    await expect(first).resolves.toBe(true);
+    await wait(40);
+    expect(screen()).toContain("not saved: bash pnpm test. disk full");
+    await tui.stop();
+  });
+
+  it("is still for the session only on a small a, which saves nothing", async () => {
+    let asked = 0;
+    const { tui, press, screen } = session({
+      onAlways: async () => {
+        asked++;
+        return null;
+      },
+    });
+    const first = tui.approve(request);
+    await wait(40);
+    await press("a");
+    await expect(first).resolves.toBe(true);
+    expect(asked).toBe(0);
+    expect(screen()).not.toContain("Saved in");
+    await expect(tui.approve(request)).resolves.toBe(true);
+    await tui.stop();
+  });
+
+  it("is not offered where nothing can be saved", async () => {
+    const { tui, press, screen } = session();
+    const first = tui.approve(request);
+    await wait(40);
+    expect(screen()).toContain("[a]lways this session");
+    expect(screen()).not.toContain("from now on");
+    await press("n");
+    await expect(first).resolves.toBe(false);
+    await tui.stop();
+  });
+
+  it("is the capital alone: the keys are y, n, a and A", () => {
+    expect(answerKey("A", { shift: true } as never)).toBe("forever");
+    expect(answerKey("a", {})).toBe("always");
+    expect(answerKey("N", {})).toBe("no");
+    expect(answerKey("A", { ctrl: true })).toBeNull();
+  });
+});
+
+describe("a list to pick from", () => {
+  const items = [
+    { label: "fix the login page", detail: "3 min ago · 2 turns" },
+    { label: "Release notes", detail: "2 h ago · 5 turns · not made on this computer" },
+    { label: "third", detail: "1 day ago · 1 turn" },
+  ];
+
+  it("is shown in place of the box, and gives the item that Enter was pressed on", async () => {
+    const { tui, press, screen, clear } = session();
+    const picked = tui.pick("Carry on which session?", items, "You are in 20261224-100000-ab12, which stays as it is.");
+    await wait(40);
+    expect(screen()).toContain("Carry on which session?");
+    expect(screen()).toContain("fix the login page");
+    expect(screen()).toContain("2 h ago · 5 turns · not made on this computer");
+    expect(screen()).toContain("which stays as it is");
+    expect(screen()).toContain("Enter takes it · Esc closes");
+    clear();
+    await press(DOWN);
+    expect(screen()).toContain("❯ Release notes");
+    await press("\r");
+    await expect(picked).resolves.toBe(1);
+    await tui.stop();
+  });
+
+  it("closes on Esc with nothing picked, and the box is back", async () => {
+    const { tui, press, type, screen, clear, calls } = session();
+    const picked = tui.pick("Go back?", items);
+    await wait(40);
+    await press(ESCAPE);
+    await expect(picked).resolves.toBeNull();
+    expect(calls.interrupts).toBe(0);
+    clear();
+    const asked = tui.ask();
+    await type("hi");
+    await press("\r");
+    await expect(asked).resolves.toBe("hi");
+    await tui.stop();
+  });
+
+  it("takes no key into the box while it is open", async () => {
+    const { tui, press, type } = session();
+    const picked = tui.pick("Go back?", items);
+    await wait(40);
+    await type("xy");
+    await press(ESCAPE);
+    await expect(picked).resolves.toBeNull();
+    const asked = tui.ask();
+    await type("ok");
+    await press("\r");
+    await expect(asked).resolves.toBe("ok");
+    await tui.stop();
+  });
+
+  it("closes on Ctrl-C without leaving the session", async () => {
+    const { tui, press, calls } = session();
+    const picked = tui.pick("Go back?", items);
+    await wait(40);
+    await press(CTRL_C);
+    await expect(picked).resolves.toBeNull();
+    expect(calls).toEqual({ interrupts: 0, quits: 0 });
+    await tui.stop();
+  });
+
+  it("draws names from the record clean", async () => {
+    const { tui, press, screen } = session();
+    const picked = tui.pick("Carry on?", [{ label: "a\u001b[2Jb", detail: "now" }]);
+    await wait(40);
+    expect(screen()).toContain("a\u241b[2Jb");
+    expect(screen()).not.toContain("a\u001b[2Jb");
+    await press(ESCAPE);
+    await picked;
+    await tui.stop();
+  });
+
+  it("is over when the session is", async () => {
+    const { tui } = session();
+    const picked = tui.pick("Go back?", items);
+    await wait(40);
+    await tui.stop();
+    await expect(picked).resolves.toBeNull();
+  });
+
+  it("keeps what is redrawn shorter than the screen, however long the list", () => {
+    const many = { title: "Carry on which session?", items: Array.from({ length: 80 }, (_, i) => ({ label: `session ${i}`, detail: "now" })), index: 40, note: "a note" };
+    for (const rows of [8, 12, 24, 50]) {
+      const frame = renderAt(
+        <App tier="private" model="m" pending={null} onAnswer={() => {}} interrupting={false} state={initialState} input={emptyInput} onKey={() => {}} picker={many} onPickerKey={() => {}} />,
+        { columns: 60, rows },
+      ).lastFrame();
+      expect(frame.replace(/\n$/, "").split("\n").length).toBeLessThan(rows);
+      expect(frame).toContain("session 40");
+    }
+  });
+});
+
+describe("going back to a message", () => {
+  it("puts its text in the box, to send again or to change", async () => {
+    const { tui, press, type, screen } = session();
+    tui.setInput("the earlier message");
+    await wait(40);
+    expect(screen()).toContain("the earlier message");
+    const asked = tui.ask();
+    await type("!");
+    await press("\r");
+    await expect(asked).resolves.toBe("the earlier message!");
+    await tui.stop();
+  });
+
+  it("shows another session's id and cost in the status line", async () => {
+    const { tui, screen, clear } = session({ ridotto: "20261224-100000-ab12" });
+    clear();
+    tui.setSession("20261224-110000-cd34", 0.25);
+    await wait(40);
+    expect(screen()).toContain("ridotto 20261224-110000-cd34");
+    expect(screen()).toContain("$0.2500");
+    await tui.stop();
+  });
+});
+
+describe("the history at the keyboard", () => {
+  const history = ["fix the login page", "run the tests", "run the linter"];
+
+  it("begins with what was sent in earlier sessions", async () => {
+    const { tui, press } = session({ history });
+    const asked = tui.ask();
+    await press(UP);
+    await press("\r");
+    await expect(asked).resolves.toBe("run the linter");
+    await tui.stop();
+  });
+
+  it("is searched with Ctrl-R, which says under the box what it is doing", async () => {
+    const { tui, press, type, screen, clear } = session({ history });
+    const asked = tui.ask();
+    await type("half");
+    await press(CTRL_R);
+    expect(screen()).toContain("search: type a part of something you sent before");
+    await type("run");
+    expect(screen()).toContain('search "run" · Ctrl-R older · Enter takes it · Esc gives the line back');
+    expect(screen()).toContain("run the linter");
+    clear();
+    await press(CTRL_R);
+    expect(screen()).toContain("run the tests");
+    await press(CTRL_R);
+    expect(screen()).toContain("nothing older");
+    // Enter takes it into the box; only the next one sends it.
+    await press("\r");
+    await type("!");
+    await press("\r");
+    await expect(asked).resolves.toBe("run the tests!");
+    await tui.stop();
+  });
+
+  it("gives the line back on Esc, and stops no task for it", async () => {
+    const { tui, press, type, calls } = session({ history });
+    tui.setBusy(true);
+    await type("half");
+    await press(CTRL_R);
+    await type("login");
+    await press(ESCAPE);
+    expect(calls.interrupts).toBe(0);
+    tui.setBusy(false);
+    const asked = tui.ask();
+    await press("\r");
+    await expect(asked).resolves.toBe("half");
+    await tui.stop();
+  });
+
+  it("says when nothing was found", async () => {
+    const { tui, type, press, screen } = session({ history });
+    await press(CTRL_R);
+    await type("zzz");
+    expect(screen()).toContain('search "zzz": nothing found');
+    await tui.stop();
+  });
+
+  it("is left by Ctrl-C with an empty box, and the session goes on", async () => {
+    const { tui, type, press, calls } = session({ history });
+    await press(CTRL_R);
+    await type("run");
+    await press(CTRL_C);
+    expect(calls.quits).toBe(0);
+    const asked = tui.ask();
+    await type("new");
+    await press("\r");
+    await expect(asked).resolves.toBe("new");
+    await tui.stop();
+  });
+});
+
+describe("a file named at the keyboard", () => {
+  const files = ["README.md", "src/app.ts", "src/sum.ts"];
+
+  it("is offered under the box and finished by Tab, and the message goes out as typed", async () => {
+    const { tui, press, type, screen, clear } = session();
+    tui.setFiles(files);
+    const asked = tui.ask();
+    await type("read @");
+    expect(screen()).toContain("README.md  src/  · Tab");
+    await type("s");
+    await press("\t");
+    clear();
+    await type("a");
+    expect(screen()).toContain("app.ts");
+    await press("\t");
+    await type("please");
+    await press("\r");
+    await expect(asked).resolves.toBe("read @src/app.ts please");
+    await tui.stop();
+  });
+
+  it("offers nothing that is not in the list it was given", async () => {
+    const { tui, type, press, screen } = session();
+    tui.setFiles(files);
+    const asked = tui.ask();
+    await type("@.e");
+    expect(screen()).not.toContain(".env");
+    await press("\t");
+    await press("\r");
+    await expect(asked).resolves.toBe("@.e");
+    await tui.stop();
   });
 });

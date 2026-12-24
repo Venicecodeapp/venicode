@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyKey, boxView, emptyInput, paste, position, type InputState, suggest } from "../src/tui/input.js";
+import { applyKey, boxView, completePath, emptyInput, mentionAt, paste, position, type InputState, suggest } from "../src/tui/input.js";
 
 /** Type a string one key at a time, the way a terminal delivers it. */
 function type(text: string, from: InputState = emptyInput): InputState {
@@ -306,5 +306,174 @@ describe("the window on a long message", () => {
     for (let i = 0; i < 50; i++) boxView(state, 100, 10);
     expect(performance.now() - started).toBeLessThan(500);
     expect(boxView(state, 100, 10).rows).toHaveLength(10);
+  });
+});
+
+describe("searching the history with Ctrl-R", () => {
+  const sent = ["fix the login page", "run the tests", "explain the ledger", "run the linter"];
+  const start = (value = ""): InputState => applyKey({ ...type(value), history: sent }, "r", { ctrl: true }).state;
+  const again = (state: InputState): InputState => applyKey(state, "r", { ctrl: true }).state;
+
+  it("shows the newest line that holds what is typed, narrowing with each letter", () => {
+    let state = start();
+    expect(state.search).toMatchObject({ query: "", index: null });
+    state = type("run", state);
+    expect(state.value).toBe("run the linter");
+    expect(state.cursor).toBe(state.value.length);
+    state = type(" the t", state);
+    expect(state.value).toBe("run the tests");
+    expect(state.search?.query).toBe("run the t");
+  });
+
+  it("goes to the next older match on Ctrl-R, and says when there is none", () => {
+    let state = again(type("the", start()));
+    expect(state.value).toBe("explain the ledger");
+    state = again(again(state));
+    expect(state.value).toBe("fix the login page");
+    expect(state.search?.oldest).toBe(false);
+    state = again(state);
+    expect(state.value).toBe("fix the login page");
+    expect(state.search?.oldest).toBe(true);
+  });
+
+  it("passes by a line it has just shown when the same line was sent twice", () => {
+    const twice = { ...emptyInput, history: ["run a", "run b", "run b"] };
+    const state = again(type("run", applyKey(twice, "r", { ctrl: true }).state));
+    expect(state.value).toBe("run a");
+  });
+
+  it("looks without minding capitals", () => {
+    expect(type("LOGIN", start()).value).toBe("fix the login page");
+  });
+
+  it("takes the line into the box on Enter, and sends nothing", () => {
+    const result = enter(type("ledger", start("half")));
+    expect(result.submit).toBeUndefined();
+    expect(result.state.value).toBe("explain the ledger");
+    expect(result.state.search).toBeNull();
+    // The next Enter is an ordinary one.
+    expect(enter(result.state).submit).toBe("explain the ledger");
+  });
+
+  it("gives the line back on Esc, with the cursor where it was", () => {
+    let state = applyKey(type("half typed"), "", { leftArrow: true }).state;
+    state = type("run", applyKey({ ...state, history: sent }, "r", { ctrl: true }).state);
+    expect(state.value).toBe("run the linter");
+    state = applyKey(state, "", { escape: true }).state;
+    expect(state).toMatchObject({ value: "half typed", cursor: 9, search: null });
+  });
+
+  it("keeps the line as it was while nothing matches", () => {
+    const state = type("zzz", start("half typed"));
+    expect(state.value).toBe("half typed");
+    expect(state.search).toMatchObject({ query: "zzz", index: null });
+    expect(enter(state).state.value).toBe("half typed");
+  });
+
+  it("widens the search again on Backspace", () => {
+    let state = type("run the t", start());
+    expect(state.value).toBe("run the tests");
+    for (let i = 0; i < 6; i++) state = applyKey(state, "", { backspace: true }).state;
+    expect(state.search?.query).toBe("run");
+    expect(state.value).toBe("run the linter");
+  });
+
+  it("ends with what it found when a key is meant for the line", () => {
+    const state = applyKey(type("login", start()), "", { leftArrow: true }).state;
+    expect(state.search).toBeNull();
+    expect(state.value).toBe("fix the login page");
+    expect(state.cursor).toBe(state.value.length - 1);
+  });
+
+  it("takes a paste for more to look for, never for something to send", () => {
+    const result = applyKey(start(), "the tests", {});
+    expect(result.submit).toBeUndefined();
+    expect(result.state.value).toBe("run the tests");
+  });
+
+  it("finds nothing in an empty history, and breaks nothing", () => {
+    let state = applyKey(type("x"), "r", { ctrl: true }).state;
+    state = again(type("a", state));
+    expect(state.value).toBe("x");
+    expect(applyKey(state, "", { escape: true }).state.value).toBe("x");
+  });
+
+  it("keeps five hundred lines to go back to", () => {
+    let state: InputState = emptyInput;
+    for (let i = 0; i < 520; i++) state = enter(type(`line ${i}`, state)).state;
+    expect(state.history).toHaveLength(500);
+    expect(state.history[0]).toBe("line 20");
+  });
+});
+
+describe("a file named after @", () => {
+  const files = ["README.md", "packages/cli/src/main.ts", "packages/cli/src/tui/input.ts", "packages/core/src/agent.ts", "src/app.ts", "src/sum.ts"];
+  const tab = (state: InputState) => applyKey(state, "", { tab: true }, [], files).state;
+
+  it("is the word the cursor stands at the end of, when that word begins with @", () => {
+    expect(mentionAt("look at @src/a", 14)).toEqual({ start: 9, partial: "src/a" });
+    expect(mentionAt("@", 1)).toEqual({ start: 1, partial: "" });
+    expect(mentionAt("look at @src/a now", 18)).toBeNull();
+    expect(mentionAt("mail me@example.com", 19)).toBeNull();
+    expect(mentionAt("look at src", 11)).toBeNull();
+  });
+
+  it("is offered one folder at a time, as a shell does", () => {
+    expect(completePath("", files)).toEqual(["README.md", "packages/", "src/"]);
+    expect(completePath("packages/c", files)).toEqual(["packages/cli/", "packages/core/"]);
+    expect(completePath("src/", files)).toEqual(["src/app.ts", "src/sum.ts"]);
+  });
+
+  it("is found by its own name when no path begins that way", () => {
+    expect(completePath("input", files)).toEqual(["packages/cli/src/tui/input.ts"]);
+    expect(completePath("MAIN", files)).toEqual(["packages/cli/src/main.ts"]);
+    expect(completePath("nothing-like-it", files)).toEqual([]);
+  });
+
+  it("is finished by Tab as far as the candidates agree", () => {
+    let state = tab(type("look at @pa"));
+    expect(state.value).toBe("look at @packages/");
+    state = tab(state);
+    expect(state.value).toBe("look at @packages/c");
+    state = tab(type("l", state));
+    expect(state.value).toBe("look at @packages/cli/");
+    // One folder at a time, also where a folder holds nothing but another.
+    state = tab(state);
+    expect(state.value).toBe("look at @packages/cli/src/");
+    expect(tab(type("m", state)).value).toBe("look at @packages/cli/src/main.ts ");
+  });
+
+  it("gets a space after it only when it is a file, so that a folder can be gone into", () => {
+    expect(tab(type("@REA")).value).toBe("@README.md ");
+    expect(tab(type("@sr")).value).toBe("@src/");
+  });
+
+  it("is finished in the middle of a message, and the rest stays", () => {
+    let state = type("see @READ and fix it");
+    for (let i = 0; i < 11; i++) state = applyKey(state, "", { leftArrow: true }).state;
+    state = tab(state);
+    expect(state.value).toBe("see @README.md  and fix it");
+    expect(state.cursor).toBe("see @README.md ".length);
+  });
+
+  it("is left alone by Tab when nothing fits, or when several files of that name do", () => {
+    expect(tab(type("@zzz")).value).toBe("@zzz");
+    const two = ["a/index.ts", "b/index.ts"];
+    expect(applyKey(type("@index"), "", { tab: true }, [], two).state.value).toBe("@index");
+  });
+
+  it("goes to the model exactly as it was typed", () => {
+    const result = enter(tab(type("explain @src/a")));
+    expect(result.submit).toBe("explain @src/app.ts ");
+  });
+
+  it("does not get in the way of finishing a command", () => {
+    expect(applyKey(type("/he"), "", { tab: true }, ["/help"], files).state.value).toBe("/help ");
+  });
+
+  it("can never be a name that is not in the list it was given", () => {
+    // The list comes without the files the charter denies; nothing here reads the disk.
+    expect(completePath(".e", files)).toEqual([]);
+    expect(tab(type("@.env")).value).toBe("@.env");
   });
 });

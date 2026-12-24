@@ -24,6 +24,8 @@ venicode --resume
 venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"
 </pre>
 <p>The first line lists the sessions in this folder. The second reopens the latest and carries on with it. The third reopens a particular one with a new task.</p>
+<p>Inside a session in the terminal, <code>/resume</code> opens the same list to pick from: each session by its name or first request, with its age, its turns and a mark when it was not made on this computer. <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> carries it on, and <kbd>Esc</kbd> closes the list. <code>/resume &lt;id&gt;</code> goes straight to one. The session you were in is closed as it is, and the model you are using stays.</p>
+<p><code>/rename release notes</code> gives the session a name, which the lists show in place of its first request. <code>/rename</code> alone takes it away.</p>
 <p>A few things to know:</p>
 <ul>
   <li><b>The tier comes back with it.</b> Resuming sends the earlier conversation again, so venicode refuses to resume at a weaker tier than the strongest one the session has used.</li>
@@ -49,6 +51,15 @@ This session is open in another venicode (process 4312). Carry on there, or star
   <li>The instructions stored in one are never sent. They are written again, like for every resumed session.</li>
 </ul>
 <p>What such a session says you asked for is still sent if you resume it, so read it first: <code>venicode --export --resume &lt;id&gt;</code>. Sessions you made on another computer, or with a build from before this check existed, are marked in the same way and are safe to resume.</p>
+
+<h2>Go back, or make a copy</h2>
+<p>The record of a session is never rewritten. Going back is done with a copy that ends earlier, and the original stays whole.</p>
+<ul>
+  <li><code>/fork</code> carries on in a copy of the session as it is now. Use it to try another direction without losing this one.</li>
+  <li><code>/rewind</code> lists your earlier messages, the last one first. Pick one, and you carry on in a copy that ends just before it. The message is put back in the box, to send again or to change.</li>
+</ul>
+<p>Both say which session you left, and <code>/resume &lt;id&gt;</code> goes back to it. In <code>venicode --sessions</code> a copy is marked with the session it was made from.</p>
+<div class="note"><p><b>Files are not put back.</b> Going back changes what the model remembers, not what is on disk: the files stay as the later tasks left them. Putting files back is <code>/undo</code>, and it works in the session that changed them. A copy starts with nothing to undo. If you want both, undo first and then go back.</p></div>
 
 <h2>Undo a task</h2>
 <p>Before the agent changes a file, venicode keeps a copy of it in the session's folder. To go back to how things were before the last task, type <code>/undo</code>, press <b>Undo changes</b> in the desktop app, or run:</p>

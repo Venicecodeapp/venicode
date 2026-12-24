@@ -62,6 +62,16 @@ describe("the user's own commands", () => {
   });
 });
 
+describe("/help and the keys", () => {
+  it("says what the keys at an approval do, and how to search and to name a file", () => {
+    const text = runCommand("/help", context()).text ?? "";
+    expect(text).toContain("a always, for this session");
+    expect(text).toContain("A always, from now on");
+    expect(text).toContain("Ctrl-R");
+    expect(text).toContain("@ then Tab");
+  });
+});
+
 describe("/help", () => {
   it("lists every command it implements", () => {
     const text = runCommand("/help", context()).text ?? "";
@@ -208,14 +218,41 @@ describe("/privacy", () => {
 });
 
 describe("/resume", () => {
-  it("gives the command to reopen this session", () => {
+  it("asks for the list of sessions, and still says how to reopen this one", () => {
     const daybook = { id: "20261203-abc", messages: [], info: { turns: 0 } } as never;
-    const text = runCommand("/resume", context({ daybook })).text ?? "";
-    expect(text).toContain("venicode --resume 20261203-abc");
+    const result = runCommand("/resume", context({ daybook }));
+    expect(result.resume).toBe("");
+    expect(result.text).toContain("venicode --resume 20261203-abc");
+  });
+
+  it("names the session to carry on when it is given one", () => {
+    expect(runCommand("/resume 20261203-abc", context()).resume).toBe("20261203-abc");
   });
 
   it("says so when nothing is being recorded", () => {
     expect(runCommand("/resume", context()).text).toContain("No session");
+  });
+});
+
+describe("/rename, /fork and /rewind", () => {
+  const daybook = { id: "20261203-abc", messages: [], info: { turns: 0 } } as never;
+
+  it("names the session, and takes the name away when given none", () => {
+    expect(runCommand("/rename Login work", context({ daybook }))).toEqual({ rename: "Login work" });
+    expect(runCommand("/rename", context({ daybook }))).toEqual({ rename: "" });
+  });
+
+  it("asks for a copy, and for the list of messages to go back to", () => {
+    expect(runCommand("/fork", context({ daybook }))).toEqual({ fork: true });
+    expect(runCommand("/rewind", context({ daybook }))).toEqual({ rewind: true });
+  });
+
+  it("do nothing before there is a session, and say why", () => {
+    for (const command of ["/rename x", "/fork", "/rewind"]) {
+      const result = runCommand(command, context());
+      expect(Object.keys(result), command).toEqual(["text"]);
+      expect(result.text, command).toMatch(/yet/);
+    }
   });
 });
 

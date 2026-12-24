@@ -4,10 +4,12 @@ import type { PrivacyTier } from "@venicode/venice";
 import { tierBadge } from "@venicode/venice";
 import type { ApprovalRequest, Preview } from "@venicode/core";
 import { APPROVAL_QUIET_MS, answerKey, dollars, lastRows, settle, statusIcon, type Answer, type Line, type TuiState } from "./render.js";
-import { inline, segment } from "./markdown.js";
+import { highlight, prose, segment, type Row, type Span, type Tone } from "./markdown.js";
+import { pickerView, type PickerKeys, type PickerState, type PickerView } from "./picker.js";
 import { Prompt, promptLook } from "./Prompt.js";
 import type { InputState, Key } from "./input.js";
 import { clip } from "./width.js";
+import { tint } from "./tint.js";
 
 export interface AppProps {
   state: TuiState;
@@ -35,6 +37,13 @@ export interface AppProps {
   queued?: number;
   /** What can follow a slash. */
   commands?: ReadonlyArray<{ name: string; about: string }>;
+  /** The project's files, for what can follow an `@`. */
+  files?: readonly string[];
+  /** A list to pick from, shown in place of the input box while it is open. */
+  picker?: PickerState | null;
+  onPickerKey?: (key: PickerKeys) => void;
+  /** "Always" can be saved for later sessions, so the prompt offers it. */
+  savesApprovals?: boolean;
   /** Ctrl-C. What it means depends on what is going on, which the session knows. */
   onInterrupt?: () => void;
   /** Esc while the agent is working and nothing is being asked. */
@@ -74,14 +83,16 @@ export function App(props: AppProps): React.ReactElement {
     (input, key) => {
       if (key.ctrl && input === "c") props.onInterrupt?.();
       // At an approval prompt Esc is an answer, and belongs to the prompt.
-      else if (key.escape && busy && pending === null) props.onEscape?.();
+      // And while a search or a list is open, Esc closes that and stops nothing.
+      else if (key.escape && busy && pending === null && !props.input?.search && !props.picker) props.onEscape?.();
     },
     { isActive: Boolean(props.onInterrupt) },
   );
 
   const gap = rows >= 12;
+  const list = props.picker && pending === null ? pickerView(props.picker, columns, rows) : null;
   const look =
-    props.input && props.onKey
+    props.input && props.onKey && !props.picker
       ? promptLook({
           state: props.input,
           columns,
@@ -90,10 +101,11 @@ export function App(props: AppProps): React.ReactElement {
           disabled: pending !== null,
           ...(props.queued !== undefined ? { queued: props.queued } : {}),
           ...(props.commands ? { commands: props.commands } : {}),
+          ...(props.files ? { files: props.files } : {}),
         })
       : null;
   const notice = props.interrupting || props.quitHint;
-  const under = (pending ? APPROVAL_ROWS : 0) + (notice ? 1 : 0) + (look ? look.height : 0) + (gap ? 2 : 1);
+  const under = (pending ? APPROVAL_ROWS : 0) + (notice ? 1 : 0) + (look ? look.height : 0) + (list ? list.height : 0) + (gap ? 2 : 1);
   const room = Math.max(0, rows - 1 - under);
 
   return (
@@ -105,16 +117,23 @@ export function App(props: AppProps): React.ReactElement {
           <Box flexDirection="column" flexShrink={0}>
             {live.map((line, i) => <LineView key={i} line={line} />)}
             {/* One column less than there is: a block of code is drawn one column in. */}
-            {state.streaming ? <Markdown text={lastRows(state.streaming, room, columns - 1)} /> : null}
+            {state.streaming ? <Markdown text={lastRows(state.streaming, room, columns - 1)} live /> : null}
             {state.thinking && !state.streaming ? <Text dimColor>thinking…</Text> : null}
           </Box>
         </Box>
       ) : null}
 
-      {pending ? <Approval request={pending} onAnswer={props.onAnswer} quietMs={props.approvalQuietMs ?? APPROVAL_QUIET_MS} /> : null}
+      {pending ? (
+        <Approval
+          request={pending}
+          onAnswer={props.onAnswer}
+          quietMs={props.approvalQuietMs ?? APPROVAL_QUIET_MS}
+          saves={props.savesApprovals ?? false}
+        />
+      ) : null}
 
       {props.interrupting ? (
-        <Text color="yellow" wrap="truncate">Interrupting… press Ctrl-C again to quit.</Text>
+        <Text color={tint("yellow")} wrap="truncate">Interrupting… press Ctrl-C again to quit.</Text>
       ) : props.quitHint ? (
         <Text dimColor wrap="truncate">Press Ctrl-C again to quit.</Text>
       ) : null}
@@ -122,6 +141,8 @@ export function App(props: AppProps): React.ReactElement {
       {look && props.onKey ? (
         <Prompt look={look} onKey={props.onKey} disabled={pending !== null} {...(props.onPaste ? { onPaste: props.onPaste } : {})} />
       ) : null}
+
+      {list && props.onPickerKey ? <Picker view={list} onKey={props.onPickerKey} /> : null}
 
       <Status {...props} gap={gap} />
     </Box>
@@ -131,12 +152,12 @@ export function App(props: AppProps): React.ReactElement {
 function LineView({ line }: { line: Line }): React.ReactElement {
   if (line.kind === "text") return <Markdown text={line.text} />;
   if (line.kind === "note") return <Text dimColor>{`⎯ ${line.text}`}</Text>;
-  if (line.kind === "warning") return <Text color="yellow">{`⚠ ${line.text}`}</Text>;
+  if (line.kind === "warning") return <Text color={tint("yellow")}>{`⚠ ${line.text}`}</Text>;
   if (line.kind === "change") return <Change preview={line.preview} />;
   if (line.kind === "user") {
     return (
       <Box marginTop={1}>
-        <Text color="red">{"❯ "}</Text>
+        <Text color={tint("red")}>{"❯ "}</Text>
         <Text bold>{line.text}</Text>
       </Box>
     );
@@ -153,40 +174,161 @@ function LineView({ line }: { line: Line }): React.ReactElement {
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={colour}>{statusIcon(line.status)}</Text> <Text bold>{line.name}</Text>{" "}
+        <Text color={tint(colour)}>{statusIcon(line.status)}</Text> <Text bold>{line.name}</Text>{" "}
         <Text dimColor>{clip(line.label ?? line.target, 70)}</Text>
+        {line.stats ? (
+          <Text dimColor>
+            {"  "}
+            <Text color={tint("green")}>{`+${line.stats.added}`}</Text> <Text color={tint("red")}>{`-${line.stats.removed}`}</Text>
+          </Text>
+        ) : null}
+        {line.output && line.earlier ? <Text dimColor>{`  ${line.earlier + line.output.length} lines, the last:`}</Text> : null}
       </Text>
       {/* While it runs only the latest, so that this stays shorter than the screen. */}
       {line.looked ? <Text dimColor>{`  · ${line.status === "running" ? line.looked.at(-1) : line.looked.join(" · ")}`}</Text> : null}
       {line.detail ? <Text dimColor>{`  ${line.detail}`}</Text> : null}
+      {/* Each on one row, cut at the edge: a row that wrapped would make the call as tall as its output is wide. */}
+      {line.output?.map((row, i) => (
+        <Text key={i} dimColor wrap="truncate-end">{`  │ ${row}`}</Text>
+      ))}
     </Box>
   );
 }
 
-/** Fenced code blocks and `inline code`, nothing more. */
-export function Markdown({ text }: { text: string }): React.ReactElement {
+/** How each kind of piece is drawn. One quiet colour for code, and three more for what stands out in it. */
+function look(tone: Tone): { color?: string | undefined; bold?: boolean; dimColor?: boolean } {
+  switch (tone) {
+    case "code":
+      return { color: tint("cyan") };
+    case "keyword":
+      return { color: tint("magenta") };
+    case "string":
+      return { color: tint("green") };
+    case "comment":
+    case "dim":
+    case "address":
+      return { dimColor: true };
+    case "bold":
+    case "heading":
+      return { bold: true };
+    case "plain":
+      return {};
+  }
+}
+
+function Spans({ spans }: { spans: Span[] }): React.ReactElement {
+  return (
+    <>
+      {spans.map((span, i) => (
+        <Text key={i} {...look(span.tone)}>
+          {span.text}
+        </Text>
+      ))}
+    </>
+  );
+}
+
+function isBlank(row: Row): boolean {
+  return row.spans.every((span) => span.text === "");
+}
+
+/** Rows that follow one another and wrap like ordinary text are drawn as one piece of it. */
+function grouped(rows: Row[]): Array<Row | Row[]> {
+  const out: Array<Row | Row[]> = [];
+  for (const row of rows) {
+    const last = out.at(-1);
+    if (row.lead !== undefined || row.fixed) out.push(row);
+    else if (Array.isArray(last)) last.push(row);
+    else out.push([row]);
+  }
+  return out;
+}
+
+function Prose({ text, columns, live }: { text: string; columns: number; live: boolean }): React.ReactElement {
+  return (
+    <>
+      {grouped(prose(text, columns, { wrap: !live })).map((part, index) =>
+        Array.isArray(part) ? (
+          <Text key={index}>
+            {part.map((row, i) => (
+              <React.Fragment key={i}>
+                {i > 0 ? "\n" : null}
+                {/* An empty line keeps its row: with nothing in it, it would take none at the edge of a piece. */}
+                {isBlank(row) ? " " : <Spans spans={row.spans} />}
+              </React.Fragment>
+            ))}
+          </Text>
+        ) : part.fixed ? (
+          <Text key={index} wrap="truncate-end">
+            <Spans spans={part.spans} />
+          </Text>
+        ) : (
+          // The mark of a list item stays where it is, and the item wraps beside it.
+          <Box key={index}>
+            <Box flexShrink={0}>
+              <Text>{part.lead}</Text>
+            </Box>
+            <Text>
+              <Spans spans={part.spans} />
+            </Text>
+          </Box>
+        ),
+      )}
+    </>
+  );
+}
+
+/**
+ * An answer as it is drawn: code with a little colour, tables lined up, lists
+ * with their marks, links with their addresses. `live` is for an answer that
+ * is still arriving, which must never be drawn taller than it was measured.
+ */
+export function Markdown({ text, live = false }: { text: string; live?: boolean }): React.ReactElement {
+  const { columns } = useWindowSize();
   return (
     <Box flexDirection="column">
       {segment(text).map((part, index) =>
         part.kind === "code" ? (
           <Box key={index} flexDirection="column" marginY={part.open ? 0 : 1} paddingLeft={1}>
             {part.lang ? <Text dimColor>{part.lang}</Text> : null}
-            <Text color="cyan">{part.text}</Text>
+            <Text>
+              {highlight(part.text, part.lang).map((line, i) => (
+                <React.Fragment key={i}>
+                  {i > 0 ? "\n" : null}
+                  <Spans spans={line} />
+                </React.Fragment>
+              ))}
+            </Text>
           </Box>
         ) : (
-          <Text key={index}>
-            {inline(part.text).map((bit, i) =>
-              bit.code ? (
-                <Text key={i} color="cyan">
-                  {bit.text}
-                </Text>
-              ) : (
-                <Text key={i}>{bit.text}</Text>
-              ),
-            )}
-          </Text>
+          // The empty lines at its ends are the gap around a block of code, which the block leaves by itself.
+          <Prose key={index} text={part.text.replace(/^\n+|\n+$/g, "")} columns={Math.max(20, columns - 1)} live={live} />
         ),
       )}
+    </Box>
+  );
+}
+
+function Picker({ view, onKey }: { view: PickerView; onKey: (key: PickerKeys) => void }): React.ReactElement {
+  useInput((_input, key) => {
+    // Ctrl-C belongs to the app, which closes the list with it.
+    if (key.ctrl) return;
+    onKey(key);
+  });
+  return (
+    <Box flexDirection="column" marginTop={view.gap ? 1 : 0}>
+      <Text bold wrap="truncate">{view.title}</Text>
+      {view.above > 0 ? <Text dimColor wrap="truncate">{`  … ${view.above} more above`}</Text> : null}
+      {view.rows.map((row, i) => (
+        <Text key={i} wrap="truncate">
+          <Text color={tint("red")}>{row.chosen ? "❯ " : "  "}</Text>
+          <Text bold={row.chosen}>{row.label}</Text>
+          <Text dimColor>{row.detail}</Text>
+        </Text>
+      ))}
+      {view.below > 0 ? <Text dimColor wrap="truncate">{`  … ${view.below} more below`}</Text> : null}
+      {view.note ? <Text color={tint("yellow")} wrap="truncate">{`  ${view.note}`}</Text> : null}
+      <Text dimColor wrap="truncate">{`  ${view.hint}`}</Text>
     </Box>
   );
 }
@@ -195,10 +337,12 @@ function Approval({
   request,
   onAnswer,
   quietMs,
+  saves,
 }: {
   request: ApprovalRequest;
   onAnswer: (answer: Answer) => void;
   quietMs: number;
+  saves: boolean;
 }): React.ReactElement {
   // A key answers only once the prompt has been on screen, untouched, for a
   // moment. Without that, a key that bounces approves the next question
@@ -242,15 +386,15 @@ function Approval({
 
   const { added, removed } = request.preview.stats;
   return (
-    <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
+    <Box flexDirection="column" borderStyle="round" borderColor={tint("yellow")} paddingX={1}>
       <Text wrap="truncate">
-        <Text color="yellow" bold>
+        <Text color={tint("yellow")} bold>
           unmask
         </Text>{" "}
         <Text bold>{request.tool}</Text> <Text dimColor>{clip(request.target, 60)}</Text>
         {added || removed ? <Text dimColor>{`  +${added} -${removed}`}</Text> : null}
       </Text>
-      <Text dimColor wrap="truncate">{live ? "[y]es · [n]o · [a]lways this session" : "one moment…"}</Text>
+      <Text dimColor wrap="truncate">{live ? `[y]es · [n]o · [a]lways this session${saves ? " · [A]lways from now on" : ""}` : "one moment…"}</Text>
     </Box>
   );
 }
@@ -263,7 +407,7 @@ function Change({ preview }: { preview: Preview }): React.ReactElement {
       {preview.diff.map((line, i) => (
         <Text
           key={i}
-          color={line.kind === "add" ? "green" : line.kind === "del" ? "red" : undefined}
+          color={tint(line.kind === "add" ? "green" : line.kind === "del" ? "red" : undefined)}
           dimColor={line.kind !== "add" && line.kind !== "del"}
         >
           {prefix(line.kind)}
@@ -297,8 +441,8 @@ function Status(props: AppProps & { gap: boolean }): React.ReactElement {
   return (
     <Box marginTop={props.gap ? 1 : 0} justifyContent="space-between">
       <Text wrap="truncate">
-        <Text color={tier === "sealed" ? "green" : "yellow"}>{tierBadge(tier)}</Text>
-        {props.plan ? <Text color="cyan">{" plan"}</Text> : null}
+        <Text color={tint(tier === "sealed" ? "green" : "yellow")}>{tierBadge(tier)}</Text>
+        {props.plan ? <Text color={tint("cyan")}>{" plan"}</Text> : null}
         <Text dimColor>{` ${parts.join(" · ")}`}</Text>
       </Text>
       {props.version ? (
