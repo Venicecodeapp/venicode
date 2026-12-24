@@ -115,7 +115,9 @@ export class McpHub {
     await Promise.all(
       Object.entries(config.servers).map(async ([name, server]) => {
         const client = new Client({ name: APP_NAME, version: "0.1.0" });
-        /** Ends the server's process when the user stops waiting for it. */
+        /** The server's process, kept here because the client forgets it as soon as it begins to close. */
+        let pid: number | null = null;
+        /** Ends the wait when the user stops waiting. */
         const giveUp = (): void => void client.close().catch(() => {});
         opts.signal?.addEventListener("abort", giveUp, { once: true });
         try {
@@ -130,6 +132,11 @@ export class McpHub {
             env: { PATH: process.env.PATH ?? "", ...server.env },
             stderr: "ignore",
           });
+          const start = transport.start.bind(transport);
+          transport.start = async () => {
+            await start();
+            pid = transport.pid;
+          };
           await client.connect(transport, { timeout: opts.timeoutMs ?? 10_000 });
           clients.set(name, client);
 
@@ -144,6 +151,9 @@ export class McpHub {
           // nothing is left behind when the app quits a moment later.
           clients.delete(name);
           await client.close().catch(() => {});
+          // When the handshake fails the client closes itself first, and then
+          // the call above returns at once with the process still running.
+          if (pid !== null) await endProcess(pid);
         } finally {
           opts.signal?.removeEventListener("abort", giveUp);
         }
@@ -161,6 +171,28 @@ export class McpHub {
     await Promise.all([...this.clients.values()].map((c) => c.close().catch(() => {})));
     this.clients.clear();
   }
+}
+
+/** End a process that owes nobody an answer, and wait until it is gone: a second to leave by itself, then by force. */
+async function endProcess(pid: number): Promise<void> {
+  const send = (signal: NodeJS.Signals | 0): boolean => {
+    try {
+      process.kill(pid, signal);
+      return true;
+    } catch {
+      return false; // Gone.
+    }
+  };
+  const goneWithin = async (ms: number): Promise<boolean> => {
+    for (const end = Date.now() + ms; Date.now() < end; ) {
+      if (!send(0)) return true;
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    return !send(0);
+  };
+  if (!send("SIGTERM") || (await goneWithin(1_000))) return;
+  send("SIGKILL");
+  await goneWithin(1_000);
 }
 
 interface McpToolDescriptor {

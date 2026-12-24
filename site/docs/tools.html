@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What the agent can do — venicode documentation</title>
-<meta name="description" content="The ten tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta name="description" content="The twelve tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:title" content="What the agent can do — venicode documentation">
-<meta property="og:description" content="The ten tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta property="og:description" content="The twelve tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://venicode.com/docs/tools">
 <meta name="color-scheme" content="dark">
@@ -67,7 +67,7 @@
 
   <main class="docs-main" id="content">
 <h1>What the agent can do</h1>
-<p class="lead">The model can’t touch your computer directly. It can only ask for one of ten tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
+<p class="lead">The model can’t touch your computer directly. It can only ask for one of twelve tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
 <div class="table" tabindex="0"><table>
   <tr><th>Tool</th><th>What it does</th><th>By default</th></tr>
   <tr><td><code>read</code></td><td>Reads a text file</td><td>Runs</td></tr>
@@ -75,7 +75,9 @@
   <tr><td><code>grep</code></td><td>Searches inside files</td><td>Runs</td></tr>
   <tr><td><code>todo</code></td><td>Keeps the list of steps for a longer task</td><td>Runs</td></tr>
   <tr><td><code>explore</code></td><td>Sends a helper to answer a question about the code</td><td>Runs</td></tr>
-  <tr><td><code>edit</code></td><td>Replaces a passage in a file</td><td>Asks</td></tr>
+  <tr><td><code>process</code></td><td>Reads the output of a command it left running, or stops it</td><td>Runs</td></tr>
+  <tr><td><code>edit</code></td><td>Replaces one passage in a file, or several</td><td>Asks</td></tr>
+  <tr><td><code>notebook</code></td><td>Changes one cell of a Jupyter notebook</td><td>Asks</td></tr>
   <tr><td><code>write</code></td><td>Creates a file, or replaces all of it</td><td>Asks</td></tr>
   <tr><td><code>bash</code></td><td>Runs a command</td><td>Asks</td></tr>
   <tr><td><code>fetch</code></td><td>Reads a web page</td><td>Asks</td></tr>
@@ -125,6 +127,9 @@
 
 <h2 id="changing-files">Changing files <a class="anchor" href="#changing-files" aria-label="Link to this section">#</a></h2>
 <p>The agent has to read a file before it may change it, in this session. That keeps it from overwriting work it hasn’t seen. An edit names the exact text to replace, and fails if that text isn’t there or appears more than once. The agent is then shown the closest lines, so that it can correct itself.</p>
+<p>Several changes to one file can go in a single edit. You approve them as one diff, they are made in order, and if one doesn’t fit none of them is made.</p>
+<h3 id="notebooks">Notebooks <a class="anchor" href="#notebooks" aria-label="Link to this section">#</a></h3>
+<p>A Jupyter notebook (<code>.ipynb</code>) is read as its numbered cells, with a little of what each printed and without its pictures. The agent changes it a cell at a time: replace, insert or delete. You see the change to the cell’s text before you approve it. A changed code cell loses its old output, because nothing has run it. venicode never runs a notebook.</p>
 <p>If you change a file while the agent is working, it can’t replace the whole file until it has read your version. Files with Windows line endings keep them.</p>
 <p>You can <a href="/docs/sessions#undo-a-task">undo a task</a>. Still commit before a big one, and look at <code>git diff</code> after it.</p>
 
@@ -135,6 +140,14 @@
   <li>Output longer than 30,000 characters loses its middle. The agent sees the start and, more of it, the end, where a test run says what failed.</li>
   <li>Your Venice key is removed from the command’s environment, along with every variable whose name looks like a secret: names with <code>KEY</code>, <code>TOKEN</code>, <code>SECRET</code>, <code>PASSWORD</code> and similar in them.</li>
   <li>Commands can’t ask questions. A program that waits for input waits until it is stopped.</li>
+</ul>
+<h3 id="commands-that-keep-running">Commands that keep running <a class="anchor" href="#commands-that-keep-running" aria-label="Link to this section">#</a></h3>
+<p>A development server or a file watcher never ends, so the agent can start a command in the background. You approve it like any other command. The agent then reads what it prints and stops it when it is done, without asking again.</p>
+<ul>
+  <li>At most six run at a time in one project.</li>
+  <li>They are stopped when venicode exits. They don’t outlive it.</li>
+  <li>The last 200,000 characters of output are kept for each.</li>
+  <li><a href="/docs/sessions#undo-a-task">Undo</a> doesn’t know what a background command changed.</li>
 </ul>
 
 <h2 id="checking-its-own-work">Checking its own work <a class="anchor" href="#checking-its-own-work" aria-label="Link to this section">#</a></h2>

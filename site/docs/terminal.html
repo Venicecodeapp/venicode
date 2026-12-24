@@ -78,7 +78,7 @@
   <tr><td><code>venicode -i "&lt;task&gt;"</code></td><td>Does the task, then stays open for the next one.</td></tr>
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
   <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task. An ID that doesn’t exist is an error, and nothing is sent.</td></tr>
-  <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
+  <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder, each by the name you gave it or else by its first request.</td></tr>
   <tr><td><code>venicode --delete &lt;id&gt;</code></td><td>Deletes a session for good, after asking. Add <code>--yes</code> to skip the question.</td></tr>
   <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
   <tr><td><code>venicode --export</code></td><td>Prints the latest session as Markdown. Add <code>--resume &lt;id&gt;</code> for another one. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
@@ -127,8 +127,11 @@
   <tr><td><code>/models</code></td><td>Lists models for code with their price and privacy.</td></tr>
   <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to the model’s own setting.</td></tr>
   <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
-  <tr><td><code>/resume</code></td><td>Tells you how to reopen this session later.</td></tr>
-  <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
+  <tr><td><code>/resume [id]</code></td><td>Opens a list of the other sessions in this folder to carry one on. With an ID, it carries on that one. See <a href="/docs/sessions#resume-one">Resume one</a>.</td></tr>
+  <tr><td><code>/rename [title]</code></td><td>Names this session, so that lists show the name in place of its first request. Alone, it takes the name away.</td></tr>
+  <tr><td><code>/fork</code></td><td>Carries on in a copy of this session. The original stays as it was. See <a href="/docs/sessions#go-back-or-make-a-copy">Go back, or make a copy</a>.</td></tr>
+  <tr><td><code>/rewind</code></td><td>Lists your earlier messages. Pick one to carry on in a copy that ends just before it, with that message back in the box. Files are not put back.</td></tr>
+  <tr><td><code>/clear</code></td><td>Starts a fresh conversation, and stops commands the agent left running in the background. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table></div>
 
@@ -175,28 +178,40 @@ venicode "explain this error" &lt; build.log</code></pre></div>
   <tr><th>Key</th><th>What it does</th></tr>
   <tr><td><kbd>Enter</kbd></td><td>Sends the message.</td></tr>
   <tr><td><kbd>\</kbd> then <kbd>Enter</kbd>, or <kbd>Alt</kbd> <kbd>Enter</kbd></td><td>Starts a new line.</td></tr>
-  <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Move between the lines of a message. From its first line, <kbd>↑</kbd> brings back what you typed before.</td></tr>
+  <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Move between the lines of a message. From its first line, <kbd>↑</kbd> brings back what you typed before, in earlier sessions too.</td></tr>
+  <tr><td><kbd>Ctrl</kbd> <kbd>R</kbd></td><td>Searches what you sent before, newest first, as you type. Again for the next older match. <kbd>Enter</kbd> takes the line into the box, and <kbd>Esc</kbd> gives back the line you had.</td></tr>
   <tr><td><kbd>Home</kbd> <kbd>End</kbd>, or <kbd>Ctrl</kbd> <kbd>A</kbd> and <kbd>Ctrl</kbd> <kbd>E</kbd></td><td>Go to the start or the end of the line.</td></tr>
   <tr><td><kbd>Alt</kbd> or <kbd>Ctrl</kbd> with <kbd>←</kbd> <kbd>→</kbd></td><td>Move by one word. On a Mac, <kbd>Alt</kbd> is <kbd>Option</kbd>.</td></tr>
   <tr><td><kbd>Delete</kbd></td><td>Deletes the character under the cursor. <kbd>Backspace</kbd> deletes the one before it.</td></tr>
   <tr><td><kbd>Ctrl</kbd> <kbd>W</kbd>, or <kbd>Alt</kbd> <kbd>Backspace</kbd></td><td>Deletes the word before the cursor. <kbd>Alt</kbd> <kbd>D</kbd> deletes the one after it.</td></tr>
   <tr><td><kbd>Ctrl</kbd> <kbd>U</kbd></td><td>Empties the box. <kbd>Ctrl</kbd> <kbd>K</kbd> deletes from the cursor to the end.</td></tr>
-  <tr><td><kbd>Tab</kbd></td><td>Finishes the command you started typing after a <code>/</code>.</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>Finishes the command you started typing after a <code>/</code>, or the path of a file after an <code>@</code>.</td></tr>
   <tr><td><kbd>Esc</kbd></td><td>Interrupts the task that is running.</td></tr>
   <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>While a task runs: interrupts it, and quits when pressed again. At the prompt: empties the box. On an empty box, press it twice within two seconds to quit.</td></tr>
 </table></div>
 <p>Type <code>/</code> and the commands that fit appear under the box, your own included.</p>
+<p>Type <code>@</code> and the start of a path, and <kbd>Tab</kbd> finishes it from the files of the project, one folder at a time. When several fit, they are listed under the box. A name without its folder works too: <code>@main.ts</code> finds the file wherever it lies. The list holds the files Git knows or would add, so what <code>.gitignore</code> leaves out is not offered. Without Git, <code>node_modules</code> and folders that begin with a dot are passed by. Files that are <a href="/docs/permissions#what-is-never-allowed">never allowed to be read</a>, such as <code>.env</code>, are never offered. The message goes to the model as you typed it. venicode doesn’t read the file for you: the agent reads it with its own tool, under the same rules as always.</p>
+<p>What you send is kept in <code>~/.venicode/history</code>, readable by you alone, so that <kbd>↑</kbd> and <kbd>Ctrl</kbd> <kbd>R</kbd> reach back across sessions. It holds the last 500 lines. A line that begins with a space is not kept, and neither is one that looks as if it holds a key or a token.</p>
 <p>Pasted text never sends itself, however many lines it has. The box shows about ten rows of a long message and says how many more lines there are. All of it is sent.</p>
 <p>You can type while the agent works. What you send then waits, and goes out when the task ends, in the order you sent it. Commands wait the same way. When you interrupt the task, what was waiting comes back into the box instead of being sent.</p>
-<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session. The prompt takes no key for the first moment it is on screen, so a key you pressed just before it appeared can’t answer it, and nothing you were typing can.</p>
+<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session. A capital <kbd>A</kbd> allows it from now on, in this project: the rule is saved in <code>~/.venicode/charter.json</code>, and a line says what was saved, or why it holds for this session only. See <a href="/docs/permissions#approving">Approving</a>. The prompt takes no key for the first moment it is on screen, so a key you pressed just before it appeared can’t answer it, and nothing you were typing can.</p>
 
 <h2 id="the-status-line">The status line <a class="anchor" href="#the-status-line" aria-label="Link to this section">#</a></h2>
 <div class="code output"><pre tabindex="0"><code>◐ private deepseek-v4-pro-0813 · turn 4 · ledger 12% · 31.2k tok · $0.1840 · ridotto 20261222-101500-3fa1</code></pre></div>
+<h2 id="what-you-see-while-it-works">What you see while it works <a class="anchor" href="#what-you-see-while-it-works" aria-label="Link to this section">#</a></h2>
+<p>Each tool call is one row: its name, what it acts on, and <code>✓</code> or <code>✗</code> once it is over. Under a command, the last five lines of what it printed stay on screen, each cut at the edge of the window, with the number of lines when there were more. A write or an edit shows how many lines it added and took out. The agent gets the whole output either way.</p>
+<div class="code output"><pre tabindex="0"><code>✓ bash pnpm test  41 lines, the last:
+  │  Test Files  13 passed (13)
+  │       Tests  227 passed (227)
+  │    Duration  7.82s
+✓ edit src/sum.ts  +1 -1</code></pre></div>
+<p>Answers are drawn rather than printed as typed. Tables have their columns lined up and fitted to the window, with long cells wrapped inside their column. Code between fences is set apart, with keywords, strings and comments told apart for JavaScript, TypeScript, Python, Go, Rust, shell, JSON, YAML and TOML. Lists keep their depth. A link shows its text followed by its address, so you see where it goes. With <code>NO_COLOR</code> set there are no colours, and <code>--plain</code> prints the answer as the model wrote it.</p>
+
 <p>From left to right: the privacy tier, <code>plan</code> when plan mode is on, the model, how many turns this task has taken, how full the model’s window is, about how many tokens each request carries, what the session has cost, and the session’s ID.</p>
 
 <h2 id="scripts-and-ci">Scripts and CI <a class="anchor" href="#scripts-and-ci" aria-label="Link to this section">#</a></h2>
 <p>When its output isn’t a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>
-<p>With <code>--plain</code> at a terminal, an approval is answered by typing <code>y</code>, <code>n</code> or <code>a</code> and pressing <kbd>Enter</kbd>. There is no default: an empty line asks again, and after three of them the call is refused. What you typed before the question appeared is thrown away.</p>
+<p>With <code>--plain</code> at a terminal, an approval is answered by typing <code>y</code>, <code>n</code> or <code>a</code> and pressing <kbd>Enter</kbd>. The word <code>always!</code>, with its mark, allows the same thing from now on, in this project, and saves the rule, as <kbd>A</kbd> does in the full-screen interface. There is no default: an empty line asks again, and after three of them the call is refused. What you typed before the question appeared is thrown away.</p>
 <p>The notice about a newer version goes to standard error, and only when that is a terminal, so it never ends up in piped output.</p>
 <div class="table" tabindex="0"><table>
   <tr><th>Exit code</th><th>Meaning</th></tr>
@@ -229,6 +244,7 @@ venicode "explain this error" &lt; build.log</code></pre></div>
       <li><a href="#pipe-something-in">Pipe something in</a></li>
       <li><a href="#keys">Keys</a></li>
       <li><a href="#the-status-line">The status line</a></li>
+      <li><a href="#what-you-see-while-it-works">What you see while it works</a></li>
       <li><a href="#scripts-and-ci">Scripts and CI</a></li>
     </ul>
   </nav>

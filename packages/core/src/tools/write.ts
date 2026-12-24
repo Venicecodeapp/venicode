@@ -47,7 +47,7 @@ export const writeTool = defineTool({
     ctx.readFiles.add(abs);
     ctx.seen?.set(abs, fingerprint(text));
 
-    const lines = content === "" ? 0 : content.split("\n").length;
+    const lines = content === "" ? 0 : content.replace(/\n$/, "").split("\n").length;
     return existing === null
       ? `Created ${path} (${lines} lines).`
       : `Replaced ${path} (${lines} lines).`;

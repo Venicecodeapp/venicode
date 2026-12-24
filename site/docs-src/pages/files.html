@@ -5,7 +5,8 @@
 <h2>In your home folder</h2>
 <table>
   <tr><th>File</th><th>What it holds</th></tr>
-  <tr><td><code>~/.venicode/charter.json</code></td><td>Your own <a href="/docs/permissions#change-the-rules">permission rules</a>. You create it.</td></tr>
+  <tr><td><code>~/.venicode/charter.json</code></td><td>Your own <a href="/docs/permissions#change-the-rules">permission rules</a>. You create it, or venicode does when you choose to allow something for good.</td></tr>
+  <tr><td><code>~/.venicode/history</code></td><td>The last 500 lines you typed in the terminal, readable only by you. Lines that start with a space or look like they hold a key are left out. Delete it whenever you like.</td></tr>
   <tr><td><code>~/.venicode/commands/</code></td><td>Your own <a href="/docs/terminal#your-own-commands">slash commands</a>. You create them.</td></tr>
   <tr><td><code>~/.venicode/trust.json</code></td><td>The projects whose MCP servers you agreed to start. Delete it to be asked again.</td></tr>
   <tr><td><code>~/.venicode/update-cache.json</code></td><td>The latest version number, and when it was last checked.</td></tr>
@@ -36,6 +37,6 @@
   <tr><th>Variable</th><th>What it does</th></tr>
   <tr><td><code>VENICE_API_KEY</code></td><td>Your Venice API key. Wins over <code>.env.local</code> and over the key in the desktop app.</td></tr>
   <tr><td><code>VENICODE_NO_UPDATE_CHECK</code></td><td>Set to <code>1</code> to turn off the update check. <code>NO_UPDATE_NOTIFIER</code> and <code>CI</code> do the same.</td></tr>
-  <tr><td><code>NO_COLOR</code></td><td>Turns off colours in plain output.</td></tr>
+  <tr><td><code>NO_COLOR</code></td><td>Turns off colours.</td></tr>
 </table>
 <p>The terminal looks for the key in <code>VENICE_API_KEY</code>, then in <code>.env.local</code> in the project folder, then in <code>.env.local</code> in the folder you started from.</p>

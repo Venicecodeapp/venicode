@@ -142,16 +142,16 @@ describe("an MCP server that never answers", () => {
     expect(hub.errors).toEqual([{ server: "slow", message: "stopped before it had started" }]);
     expect(hub.tools()).toEqual([]);
 
+    // Gone by the time connect returns, not some time later.
     const pid = Number(await readFile(join(cwd, "pid"), "utf8"));
-    let alive = true;
-    for (let i = 0; i < 50 && alive; i++) {
-      await new Promise((done) => setTimeout(done, 100));
-      try {
-        process.kill(pid, 0);
-      } catch {
-        alive = false;
-      }
-    }
-    expect(alive).toBe(false);
+    expect(() => process.kill(pid, 0)).toThrow();
+  }, 30_000);
+
+  it("is not left running when its time is up", async () => {
+    const cwd = await tempProject({ "hang.js": "require('fs').writeFileSync('pid', String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);\n" });
+    const hub = await McpHub.connect({ servers: { slow: { command: process.execPath, args: ["hang.js"] } } }, { cwd, timeoutMs: 1_500 });
+    expect(hub.errors).toHaveLength(1);
+    const pid = Number(await readFile(join(cwd, "pid"), "utf8"));
+    expect(() => process.kill(pid, 0)).toThrow();
   }, 30_000);
 });
