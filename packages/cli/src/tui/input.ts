@@ -19,6 +19,20 @@ export interface InputState {
   historyIndex: number | null;
   /** The half-written line parked while browsing history. */
   stash: string;
+  /** Set while Ctrl-R is looking through what was sent before. */
+  search: Search | null;
+}
+
+/** A search backwards through the history. The box shows what it has found. */
+export interface Search {
+  /** What has been typed to look for. */
+  query: string;
+  /** Which line of the history is shown; null while nothing matches. */
+  index: number | null;
+  /** Ctrl-R was pressed and there was nothing older to go to. */
+  oldest: boolean;
+  /** The line as it was, for Esc to give back. */
+  saved: { value: string; cursor: number };
 }
 
 export interface Key {
@@ -50,7 +64,11 @@ export const emptyInput: InputState = {
   history: [],
   historyIndex: null,
   stash: "",
+  search: null,
 };
+
+/** How many lines are kept to go back to, in the session and in the file between sessions. */
+export const HISTORY_SIZE = 500;
 
 /**
  * The commands that begin with what is typed, while what is typed is the start
@@ -72,7 +90,122 @@ function sharedStart(words: string[]): string {
 /** Half of a character that lost its other half. Never sent: an API answers it with an error. */
 const TORN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 
-export function applyKey(state: InputState, input: string, key: Key = {}, commands: readonly string[] = []): KeyResult {
+/**
+ * The `@` word the cursor stands at the end of: where the path begins, and
+ * what has been typed of it. Null when the cursor is somewhere else. An `@`
+ * in the middle of a word is part of that word, as in an e-mail address.
+ */
+export function mentionAt(value: string, cursor: number): { start: number; partial: string } | null {
+  const before = value.slice(0, cursor);
+  const word = /(?:^|\s)@(\S*)$/.exec(before);
+  if (!word) return null;
+  return { start: cursor - word[1]!.length, partial: word[1]! };
+}
+
+/** No more candidates than this are worked out: nobody reads a longer list under the box. */
+const MOST_PATHS = 50;
+
+/**
+ * What a half-typed path can become. Like a shell, one folder at a time: the
+ * candidates are the names that come next, and a folder ends in a slash.
+ * When no path begins that way, the files whose own name does are offered,
+ * so that `@main.ts` finds it wherever it lies.
+ */
+export function completePath(partial: string, files: readonly string[]): string[] {
+  const found = new Set<string>();
+  for (const file of files) {
+    if (!file.startsWith(partial)) continue;
+    const next = file.indexOf("/", partial.length);
+    found.add(next === -1 ? file : file.slice(0, next + 1));
+    if (found.size >= MOST_PATHS) break;
+  }
+  if (found.size > 0 || partial === "") return [...found].sort();
+  const wanted = partial.toLowerCase();
+  for (const file of files) {
+    if (!file.slice(file.lastIndexOf("/") + 1).toLowerCase().startsWith(wanted)) continue;
+    found.add(file);
+    if (found.size >= MOST_PATHS) break;
+  }
+  return [...found].sort();
+}
+
+/** Tab on an `@` word: as far as the candidates agree, and a space after a file that is the only one. */
+function completeMention(state: InputState, files: readonly string[]): InputState {
+  const mention = mentionAt(state.value, state.cursor);
+  if (!mention) return state;
+  const found = completePath(mention.partial, files);
+  if (found.length === 0) return state;
+  const only = found.length === 1 ? found[0]! : null;
+  const shared = only ?? sharedStart(found);
+  // Files found by their own name do not begin with what was typed; then there is nothing to agree on.
+  if (!only && (shared.length <= mention.partial.length || !shared.startsWith(mention.partial))) return state;
+  const text = only && !only.endsWith("/") ? `${only} ` : shared;
+  const value = state.value.slice(0, mention.start) + text + state.value.slice(state.cursor);
+  return withValue(state, value, mention.start + text.length);
+}
+
+/** The newest line at or before `from` that holds the query, whatever its case; null when none does. */
+function findBack(history: readonly string[], query: string, from: number, not?: string): number | null {
+  if (query === "") return null;
+  const wanted = query.toLowerCase();
+  for (let i = Math.min(from, history.length - 1); i >= 0; i--) {
+    if (history[i] !== not && history[i]!.toLowerCase().includes(wanted)) return i;
+  }
+  return null;
+}
+
+/** The box as a search shows it: the line it found, or the line as it was while there is none. */
+function searching(state: InputState, search: Search): InputState {
+  const value = search.index === null ? search.saved.value : state.history[search.index]!;
+  return { ...state, value, cursor: search.index === null ? search.saved.cursor : value.length, historyIndex: null, search };
+}
+
+/**
+ * A key while Ctrl-R is searching. Letters narrow the search, Ctrl-R goes to
+ * the next older line that matches, Enter keeps what was found in the box and
+ * Esc gives back the line as it was. Nothing is sent from here: what was
+ * found is a line to look at first.
+ */
+function searchKey(state: InputState, search: Search, input: string, key: Key, commands: readonly string[], files: readonly string[]): KeyResult {
+  if (key.escape || (key.ctrl && input === "g")) {
+    return { state: { ...state, value: search.saved.value, cursor: search.saved.cursor, search: null } };
+  }
+  if (key.return) return { state: { ...state, search: null } };
+  if (key.ctrl && input === "r") {
+    const older = search.index === null ? null : findBack(state.history, search.query, search.index - 1, state.history[search.index]);
+    if (older === null) return { state: { ...state, search: { ...search, oldest: search.index !== null } } };
+    return { state: searching(state, { ...search, index: older, oldest: false }) };
+  }
+  if (key.backspace || key.delete) {
+    const query = search.query.slice(0, search.query.length - lastGrapheme(search.query).length);
+    return { state: searching(state, { ...search, query, index: findBack(state.history, query, state.history.length - 1), oldest: false }) };
+  }
+  // A letter, or a paste: more to look for, from the line that is shown backwards.
+  if (!key.ctrl && !key.meta && input.length > 0 && !key.tab && !/[\r\n]/.test(input) && !moves(key)) {
+    const query = search.query + input;
+    const from = search.index ?? state.history.length - 1;
+    return { state: searching(state, { ...search, query, index: findBack(state.history, query, from), oldest: false }) };
+  }
+  // Any other key is meant for the line: the search ends with what it found, and the key does its work.
+  return applyKey({ ...state, search: null }, input, key, commands, files);
+}
+
+function moves(key: Key): boolean {
+  return Boolean(key.upArrow || key.downArrow || key.leftArrow || key.rightArrow || key.home || key.end);
+}
+
+export function applyKey(
+  state: InputState,
+  input: string,
+  key: Key = {},
+  commands: readonly string[] = [],
+  files: readonly string[] = [],
+): KeyResult {
+  if (state.search) return searchKey(state, state.search, input, key, commands, files);
+  if (key.ctrl && input === "r") {
+    return { state: { ...state, search: { query: "", index: null, oldest: false, saved: { value: state.value, cursor: state.cursor } } } };
+  }
+
   // A paste arrives as one chunk, newlines and all. It must never submit —
   // pasting a four-line stack trace should put four lines in the box, not fire
   // the first line off to the model and leave the rest behind.
@@ -89,7 +222,7 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
     return {
       state: {
         ...emptyInput,
-        history: [...state.history, line].slice(-200),
+        history: [...state.history, line].slice(-HISTORY_SIZE),
       },
       submit: line,
     };
@@ -155,7 +288,7 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
   if (key.tab) {
     // As far as the candidates agree; all the way, with room for an argument, when there is one.
     const found = suggest(state.value, commands);
-    if (found.length === 0) return { state };
+    if (found.length === 0) return { state: completeMention(state, files) };
     const value = found.length === 1 ? `${found[0]} ` : sharedStart(found);
     return { state: withValue(state, value, value.length) };
   }

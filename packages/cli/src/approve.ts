@@ -16,13 +16,18 @@ export interface ApproverOptions {
    * the one thing this function exists to prevent.
    */
   assume?: "yes";
+  /**
+   * Save an approval for later sessions. Resolves null when it was saved, or
+   * with the reason why it holds for this session only.
+   */
+  allowAlways?: (tool: string, target: string) => Promise<string | null>;
   /** Where the answer is typed and the question printed; the process's own unless a test says otherwise. */
   input?: NodeJS.ReadStream;
   output?: NodeJS.WritableStream;
 }
 
 /** Says what can be typed, and that nothing is taken for granted. */
-const CHOICES = "[y]es / [n]o / [a]lways this session (type one, there is no default): ";
+const CHOICES = "[y]es / [n]o / [a]lways this session / always! from now on, in this project (type one, there is no default): ";
 /** How often the question is put before silence counts as no. */
 const TRIES = 3;
 /** Long enough for everything typed ahead to be handed over, far too short to read a question in. */
@@ -47,11 +52,11 @@ export function makeApprover(opts: ApproverOptions): (req: ApprovalRequest) => P
       // Reading a closed stdin would hang the run with a prompt nobody can
       // answer, which looks like the agent froze. Decide here instead.
       if (opts.assume === "yes") {
-        output.write(dim("[y]es / [n]o / [a]lways this session: y (no terminal)\n"));
+        output.write(dim("[y]es / [n]o / [a]lways this session / always! from now on, in this project: y (no terminal)\n"));
         return true;
       }
       output.write(
-        `${dim("[y]es / [n]o / [a]lways this session: ")}${yellow("refused — no terminal to ask at")}\n` +
+        `${dim("[y]es / [n]o / [a]lways this session / always! from now on, in this project: ")}${yellow("refused — no terminal to ask at")}\n` +
           `${dim("Pass --yes to approve non-interactively.")}\n`,
       );
       return false;
@@ -65,18 +70,38 @@ export function makeApprover(opts: ApproverOptions): (req: ApprovalRequest) => P
       const typed = await question(input, output, dim(CHOICES));
       if (typed === null) break;
       const answer = parseAnswer(typed);
-      if (answer === "always") sessionAllowed.add(key);
+      if (answer === "always" || answer === "forever") sessionAllowed.add(key);
+      if (answer === "forever") output.write(`${dim(await saved(opts, req))}\n`);
       if (answer !== null) return answer !== "no";
-      if (attempt < TRIES) output.write(`${dim("That is not an answer. Type y, n or a, then Enter.")}\n`);
+      if (attempt < TRIES) output.write(`${dim("That is not an answer. Type y, n, a or always!, then Enter.")}\n`);
     }
     output.write(`${yellow("Refused: there was no answer.")}\n`);
     return false;
   };
 }
 
-/** What a typed line says; null when it says nothing, an empty line included. */
-export function parseAnswer(typed: string): "yes" | "no" | "always" | null {
+/**
+ * Write the approval down for later sessions, and say what became of it. A
+ * rule that could not be saved must not be taken for one that was.
+ */
+async function saved(opts: ApproverOptions, req: ApprovalRequest): Promise<string> {
+  const what = visible(`${req.tool} ${req.target}`.trim());
+  if (!opts.allowAlways) return `Allowed for this session only, and not saved: ${what}. Nothing is saved from here.`;
+  const why = await opts.allowAlways(req.tool, req.target).catch((err: Error) => err.message);
+  return why === null
+    ? `Saved in ~/.venicode/charter.json: ${what} is allowed from now on, in this project.`
+    : `Allowed for this session only, and not saved: ${what}. ${visible(why)}`;
+}
+
+/**
+ * What a typed line says; null when it says nothing, an empty line included.
+ * `always!` is the lasting answer. It takes the whole word and the mark, so
+ * that nobody saves a rule with one slip of a finger.
+ */
+export function parseAnswer(typed: string): "yes" | "no" | "always" | "forever" | null {
   switch (typed.trim().toLowerCase()) {
+    case "always!":
+      return "forever";
     case "y":
     case "yes":
       return "yes";

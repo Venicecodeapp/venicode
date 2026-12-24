@@ -1,6 +1,6 @@
 import { visible, type AgentEvent, type Preview, type StopReason } from "@venicode/core";
 import type { RetryNotice } from "@venicode/venice";
-import { clip, hardWrap } from "./width.js";
+import { TAB, clip, hardWrap } from "./width.js";
 
 /**
  * The TUI's model, kept apart from the rendering.
@@ -23,6 +23,19 @@ export interface ToolLine {
   detail?: string;
   /** What a helper has looked at, for the call that sent one. */
   looked?: string[];
+  /** The last lines a command printed, once it is over. */
+  output?: string[];
+  /** How many lines it printed above those. */
+  earlier?: number;
+  /** Lines a write or an edit added and took out. */
+  stats?: ChangeStats;
+  /** While a write runs: what it adds if the file turns out to be new. */
+  ifNew?: ChangeStats;
+}
+
+export interface ChangeStats {
+  added: number;
+  removed: number;
 }
 
 export interface TextLine {
@@ -128,6 +141,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
         target: visible(event.target),
         ...(event.label ? { label: visible(event.label) } : {}),
         status: "running",
+        ...statsAtStart(event.name, event.input),
       };
       return { ...state, thinking: false, streaming: "", held: "", done: [...spoken(state), line] };
     }
@@ -138,10 +152,14 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
       const index = lastRunning(done, visible(event.name), visible(event.target));
       if (index >= 0) {
         const line = done[index] as ToolLine;
+        const { stats: counted, ifNew, ...rest } = line;
+        const stats = event.ok ? statsAtEnd(event.name, event.result, counted, ifNew) : undefined;
         done[index] = {
-          ...line,
+          ...rest,
           status: line.status === "denied" ? "denied" : event.ok ? "ok" : "failed",
           ...(event.ok ? {} : { detail: firstLine(visible(event.result.slice(0, 400))) }),
+          ...(event.ok && event.name === "bash" ? outputTail(event.result) : {}),
+          ...(stats ? { stats } : {}),
         };
       }
       return { ...state, done };
@@ -192,6 +210,113 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
     default:
       return state;
   }
+}
+
+/** How many lines of a command's output stay under its row. */
+export const OUTPUT_ROWS = 5;
+/** No row is kept longer than this; it is cut to the terminal's width when drawn. */
+const OUTPUT_COLUMNS = 240;
+/** As much of one line as is looked at: enough for the row it becomes, whatever it is made of. */
+const OUTPUT_LINE = OUTPUT_COLUMNS * 8;
+
+/**
+ * The end of what a command printed: its last lines that say something, made
+ * safe to show, and how many came before them. A command that printed nothing
+ * gets no rows at all, so that the list of tool calls stays compact.
+ */
+export function outputTail(result: string, most = OUTPUT_ROWS): { output?: string[]; earlier?: number } {
+  const said = (line: string): boolean => line.trim() !== "";
+  // From the end backwards, so that a megabyte of output costs five lines of work.
+  const last: string[] = [];
+  for (let end = result.length; end > 0 && last.length < most; ) {
+    const start = result.lastIndexOf("\n", end - 1) + 1;
+    const line = result.slice(start, Math.min(end, start + OUTPUT_LINE)).replace(/\r$/, "");
+    if (said(line)) last.unshift(line);
+    end = start - 1;
+  }
+  if (last.length === 0 || (last.length === 1 && last[0] === "(no output)")) return {};
+  const output = last.map((line) => clip(visible(line).trimEnd().replaceAll("\t", TAB), OUTPUT_COLUMNS));
+  let all = 0;
+  for (const line of result.split("\n")) if (said(line)) all++;
+  const earlier = Math.max(0, all - output.length);
+  return { output, ...(earlier > 0 ? { earlier } : {}) };
+}
+
+/** Text as lines, whichever line ending it has. A last line break does not begin another line. */
+function linesOf(text: string): string[] {
+  if (text === "") return [];
+  const lines = text.split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
+
+/** Beyond this many pairs of lines the middle of a change is counted as replaced whole. */
+const MOST_COMPARED = 4_000_000;
+
+/**
+ * How many lines a change adds and takes out, as a diff would count them:
+ * what both texts share, in order, is neither.
+ */
+export function countChange(before: string, after: string): ChangeStats {
+  let a = linesOf(before);
+  let b = linesOf(after);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  a = a.slice(start, a.length - end);
+  b = b.slice(start, b.length - end);
+  if (a.length === 0 || b.length === 0 || a.length * b.length > MOST_COMPARED) return { added: b.length, removed: a.length };
+
+  // The longest run of lines the two middles share, one row of the table at a time.
+  let row = new Array<number>(b.length + 1).fill(0);
+  for (const line of a) {
+    const next = new Array<number>(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j++) next[j] = line === b[j - 1] ? row[j - 1]! + 1 : Math.max(row[j]!, next[j - 1]!);
+    row = next;
+  }
+  const shared = row[b.length]!;
+  return { added: b.length - shared, removed: a.length - shared };
+}
+
+/**
+ * What can be counted before the tool runs. An edit says what it takes out
+ * and what it puts in. A write says only what the file will hold, which is
+ * the whole count if there is no such file yet; whether there is, the tool's
+ * answer will tell.
+ */
+function statsAtStart(name: string, input: unknown): { stats?: ChangeStats; ifNew?: ChangeStats } {
+  if (typeof input !== "object" || input === null) return {};
+  const { old_string: before, new_string: after, content } = input as Record<string, unknown>;
+  if (name === "edit" && typeof before === "string" && typeof after === "string") return { stats: countChange(before, after) };
+  if (name === "write" && typeof content === "string") return { ifNew: countChange("", content) };
+  return {};
+}
+
+/**
+ * The count once the tool has answered. Core's own words are read here: a
+ * write that changed nothing has no count, a new file is all added lines, and
+ * an edit made in several places counts once for each.
+ */
+function statsAtEnd(name: string, result: string, counted: ChangeStats | undefined, ifNew: ChangeStats | undefined): ChangeStats | undefined {
+  if (name !== "write" && name !== "edit") return undefined;
+  if (result.startsWith("No change")) return undefined;
+  const places = name === "edit" ? /^Replaced (\d+) occurrence/.exec(result) : null;
+  if (places && counted) return { added: counted.added * Number(places[1]), removed: counted.removed * Number(places[1]) };
+  if (counted) return counted;
+  return name === "write" && result.startsWith("Created ") ? ifNew : undefined;
+}
+
+/**
+ * Give the call that is running its count, from somebody who knows it better
+ * than its input says: the preview that was approved, or the file as it was.
+ */
+export function withStats(state: TuiState, name: string, target: string, stats: ChangeStats): TuiState {
+  const done = [...state.done];
+  const index = lastRunning(done, visible(name), visible(target));
+  if (index < 0) return state;
+  done[index] = { ...(done[index] as ToolLine), stats };
+  return { ...state, done };
 }
 
 /**
@@ -299,7 +424,8 @@ export function ctrlC(now: { busy: boolean; interrupting: boolean; typed: boolea
   return now.armed ? "quit" : "warn";
 }
 
-export type Answer = "yes" | "no" | "always";
+/** `always` holds for the session; `forever` is also saved as a rule of the user's own. */
+export type Answer = "yes" | "no" | "always" | "forever";
 
 /** The answer a key gives to an approval prompt; null for a key that answers nothing. */
 export function answerKey(input: string, key: { ctrl?: boolean; meta?: boolean; return?: boolean; escape?: boolean }): Answer | null {
@@ -307,6 +433,8 @@ export function answerKey(input: string, key: { ctrl?: boolean; meta?: boolean; 
   // Ctrl-C belongs to the app, and a shortcut is not an answer.
   if (key.ctrl || key.meta) return null;
   if (key.return) return "yes";
+  // The one answer where the case of the letter matters: the capital is the lasting one.
+  if (input === "A") return "forever";
   switch (input.toLowerCase()) {
     case "y":
       return "yes";

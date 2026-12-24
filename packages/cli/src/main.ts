@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { stat, writeFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -37,6 +37,7 @@ import {
   readMcpConfig,
   migrateUserDir,
   readOwnCommands,
+  stopBackground,
   describeServers,
   hasServers,
   isProjectTrusted,
@@ -58,6 +59,9 @@ import { COMMANDS, isCommand, runCommand } from "./commands.js";
 import { parseCompactAt, parseCli } from "./args.js";
 import { describeModels } from "./models.js";
 import { describeChecks, examine } from "./doctor.js";
+import { projectFiles } from "./files.js";
+import { readHistory, rememberLine } from "./history.js";
+import { FOREIGN, rewindItems, sessionItems, sessionName, userMessages } from "./sessions.js";
 
 export const VERSION = "0.1.0";
 
@@ -96,9 +100,10 @@ Options
   --help
 
 In an interactive session: /help /plan /go /undo /init /image /charter /ledger /compact /cost /budget /export
-                           /model /models /effort /privacy /resume /clear /exit
+                           /model /models /effort /privacy /resume /rename /fork /rewind /clear /exit
 Your own commands are text files: .venicode/commands/<name>.md
-Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Esc or Ctrl-C interrupts
+Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-R searches it · Esc or Ctrl-C interrupts
+@ and Tab finish the path of a file · at an approval: y, n, a (this session), A (from now on, in this project; with --plain: always!)
 You can type while it works: what you send then goes out when the task ends.
 `;
 
@@ -456,7 +461,7 @@ export async function main(argv: string[]): Promise<number> {
     // The session's lock and the MCP servers are let go first, but only for a
     // moment: somebody who pressed Ctrl-C twice is not kept waiting.
     void Promise.race([
-      Promise.allSettled([held?.close(), mcp.close()]),
+      Promise.allSettled([held?.close(), mcp.close(), stopBackground(cwd)]),
       new Promise((done) => setTimeout(done, QUIT_PATIENCE_MS)),
     ]).then(() => process.exit(130));
   };
@@ -481,6 +486,9 @@ export async function main(argv: string[]): Promise<number> {
         interactive,
         onInterrupt: interrupt,
         onQuit: leave,
+        // The demo is a throwaway project: nothing typed or approved there is kept for later.
+        ...(demo ? {} : { history: await readHistory(), onAlways: (request) => charter.allowAlways(request.tool, request.target) }),
+        before: (path) => textNow(cwd, path, charter),
       })
     : null;
   tuiRef = tui;
@@ -511,7 +519,10 @@ export async function main(argv: string[]): Promise<number> {
         ? async () => true
         : tui
           ? (req) => tui.approve(req)
-          : makeApprover({ autoYes: false, ...(demo ? { assume: "yes" as const } : {}) }),
+          : makeApprover({
+              autoYes: false,
+              ...(demo ? { assume: "yes" as const } : { allowAlways: (tool, target) => charter.allowAlways(tool, target) }),
+            }),
       onEvent: (e) => {
         if (e.type === "turn") turns = e.n;
         if (tui) tui.onEvent(e);
@@ -549,6 +560,7 @@ export async function main(argv: string[]): Promise<number> {
         // The terminal is handed back first, so that the reason is readable.
         await tui?.stop();
         await mcp.close();
+        await stopBackground(cwd);
         throw err;
       }
       if (tui) tui.say({ kind: "warning", text: message });
@@ -590,6 +602,62 @@ export async function main(argv: string[]): Promise<number> {
     tui!.nextTask();
   }
 
+  // Checked long ago; said again for the functions below, which TypeScript reads on their own.
+  const key: string = apiKey;
+
+  /** Leave the session that is open, as it is, and carry on in another. */
+  async function carryOn(next: Daybook): Promise<void> {
+    await daybook?.close();
+    daybook = next;
+    held = next;
+    cacheKey = randomUUID();
+    agent = makeAgent();
+    tui!.setSession(next.id, next.info.costUsd ?? null);
+    tui!.setUsage(agent.wireTokens, contextLimit ?? null);
+  }
+
+  /**
+   * Carry on an earlier session from inside this one. It keeps the tier it
+   * was recorded at, as it does from the command line: carrying it on sends
+   * the whole of it again, and that must not happen at a weaker tier.
+   */
+  async function reopen(id: string): Promise<void> {
+    const left = daybook as Daybook | null;
+    if (left?.id === id) {
+      tui!.say({ kind: "note", text: "That is the session you are in." });
+      return;
+    }
+    const next = /^[\w-]+$/.test(id) ? await Daybook.open(cwd, id).catch(() => null) : null;
+    if (!next) {
+      tui!.say({ kind: "warning", text: `No session "${id}" here. /resume alone lists them.` });
+      return;
+    }
+    const recorded = isTier(next.info.tier) ? next.info.tier : null;
+    if (recorded && weakensTier(recorded, tier)) {
+      try {
+        await new VeniceClient({ apiKey: key, tier: recorded }).verifyTier(model);
+      } catch (err) {
+        tui!.say({ kind: "warning", text: `Not reopened: ${id} was recorded at "${recorded}", and it is not carried on at a weaker tier. ${(err as Error).message}` });
+        return;
+      }
+      tier = recorded;
+      client = new VeniceClient({ apiKey: key, tier });
+      tui!.setTier(tier);
+    } else {
+      await next.raiseTier(tier);
+    }
+    await left?.flush();
+    await carryOn(next);
+    const said = userMessages(next.messages).at(-1);
+    tui!.say({
+      kind: "note",
+      text:
+        `Carrying on ridotto ${next.id}: ${oneLine(sessionName(next.info), 60)} — ${next.messages.length} messages, ${next.info.turns} ${next.info.turns === 1 ? "turn" : "turns"}, with ${model} at ${tier}.` +
+        (said ? `\nThe last thing you said in it: ${oneLine(said.text, 80)}` : "") +
+        (left ? `\nThe session you left is ${left.id}: /resume ${left.id} goes back to it.` : ""),
+    });
+  }
+
   if (interactive) {
     // Interactive session: ask, run, ask again. Commands are answered here and
     // never reach the model.
@@ -598,11 +666,15 @@ export async function main(argv: string[]): Promise<number> {
       const own = demo ? [] : await readOwnCommands(cwd);
       const builtIn = COMMANDS.map(([usage, about]) => ({ name: usage.split(" ")[0]!, about }));
       tui!.setCommands([...builtIn, ...own.filter((c) => !builtIn.some((b) => b.name === c.name)).map((c) => ({ name: c.name, about: c.about }))]);
+      // Read each time as well, and not waited for: a file made a moment ago can
+      // be named, and a large project does not hold up the prompt.
+      void projectFiles(cwd, (path) => charter.isDeniedAlways("read", path)).then((files) => tui!.setFiles(files), () => {});
       const line = await tui!.ask();
       if (line === null) break;
+      if (!demo) void rememberLine(line);
 
       if (isCommand(line)) {
-        if (demo && /^\s*\/(?:plan\b|go\b|init\b|compact\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/i.test(line)) {
+        if (demo && /^\s*\/(?:plan\b|go\b|init\b|compact\b|image\b|models\b|effort\b|resume\b|fork\b|rewind\b|(?:model|privacy)\s+\S)/i.test(line)) {
           // One recorded model and no catalogue. Checking a change would mean a
           // real request to Venice, which the demo must never make.
           tui!.say({ kind: "note", text: "Not in the demo: its model is a recording." });
@@ -640,6 +712,86 @@ export async function main(argv: string[]): Promise<number> {
           await converse(result.say, result.shown);
           continue;
         }
+        if (result.resume !== undefined) {
+          if (result.resume) {
+            await reopen(result.resume);
+            continue;
+          }
+          const open = daybook as Daybook | null;
+          const others = (await Daybook.list(cwd)).filter((session) => session.id !== open?.id);
+          if (others.length === 0) {
+            tui!.say({ kind: "note", text: `${result.text}\nThere is no other session in this folder to carry on.` });
+            continue;
+          }
+          const choice = await tui!.pick(
+            "Carry on which session?",
+            sessionItems(others, new Date()),
+            open ? `You are in ${open.id}, which stays as it is.` : undefined,
+          );
+          if (choice !== null) await reopen(others[choice]!.id);
+          continue;
+        }
+
+        if (result.rename !== undefined && daybook) {
+          await daybook.setTitle(result.rename || undefined);
+          const title = daybook.info.title;
+          tui!.say({
+            kind: "note",
+            text: title ? `This session is now called "${title}".` : "This session has no name now: it shows by its first request again.",
+          });
+          continue;
+        }
+
+        if (result.fork && daybook) {
+          const left = daybook.id;
+          try {
+            await daybook.flush();
+            await carryOn(await Daybook.fork(cwd, left));
+          } catch (err) {
+            tui!.say({ kind: "warning", text: `Not copied: ${(err as Error).message}` });
+            continue;
+          }
+          tui!.say({
+            kind: "note",
+            text:
+              `Now in ridotto ${(daybook as Daybook).id}, a copy of ${left}. What you say from here goes into the copy.\n` +
+              `${left} is left as it was: /resume ${left} goes back to it. The copy has no changes to files of its own yet, so /undo has nothing to take back here.`,
+          });
+          continue;
+        }
+
+        if (result.rewind && daybook) {
+          const said = userMessages(agent.messages);
+          if (said.length === 0) {
+            tui!.say({ kind: "note", text: "You have said nothing in this session yet, so there is nothing to go back to." });
+            continue;
+          }
+          const choice = await tui!.pick(
+            "Go back to just before which of your messages?",
+            rewindItems(said),
+            "Files are not put back: that is /undo. This session stays as it is; you carry on in a copy.",
+          );
+          if (choice === null) continue;
+          const message = said[said.length - 1 - choice]!;
+          const left = daybook.id;
+          try {
+            await daybook.flush();
+            await carryOn(await Daybook.fork(cwd, left, { upTo: message.index }));
+          } catch (err) {
+            tui!.say({ kind: "warning", text: `Not gone back: ${(err as Error).message}` });
+            continue;
+          }
+          tui!.setInput(message.text);
+          tui!.say({
+            kind: "note",
+            text:
+              `Gone back to just before that message, in a new session: ridotto ${(daybook as Daybook).id}. The message is in the box again, to send or to change.\n` +
+              `Files are NOT put back: they are as the later tasks left them. /undo puts files back, in the session that changed them.\n` +
+              `The session you left is ${left}, whole as it was: /resume ${left} goes back to it.`,
+          });
+          continue;
+        }
+
         if (result.text) tui!.say({ kind: "note", text: result.text });
         if (result.exit) break;
 
@@ -783,6 +935,8 @@ export async function main(argv: string[]): Promise<number> {
           // on disk exactly as it was written. The new one begins with the
           // next message, as the first one did.
           await daybook?.close();
+          // A fresh conversation knows nothing of what the old one left running.
+          await stopBackground(cwd);
           daybook = null;
           held = null;
           cacheKey = randomUUID();
@@ -798,6 +952,8 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   await mcp.close();
+  // What the agent left running in the background ends with the session.
+  await stopBackground(cwd);
   await held?.close();
   // Read here because TypeScript cannot see that a task, run inside a function, sets it.
   const recorded = daybook as Daybook | null;
@@ -853,6 +1009,24 @@ function oneLine(text: string, columns: number): string {
   return clip(visible(text).replace(/\s+/g, " ").trim(), columns);
 }
 
+/** A file larger than this is not read for the sake of counting lines. */
+const MOST_COUNTED_BYTES = 2_000_000;
+
+/**
+ * A file's text as it is now, for counting what a write changes. Null when
+ * there is no such file, when it is too large to be worth it, or when it is
+ * one that is never read: then nothing is counted.
+ */
+function textNow(cwd: string, path: string, charter: Charter): string | null {
+  if (charter.isDeniedAlways("read", path)) return null;
+  try {
+    const file = resolve(cwd, path);
+    return statSync(file).size > MOST_COUNTED_BYTES ? null : readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /** Where to turn when the model in use cannot look at pictures. */
 function seeingModel(models: Map<string, ModelInfo>, tier: PrivacyTier, count: number, how: string): string {
   const other = pickCodingModel(models, tier, { images: count });
@@ -880,7 +1054,7 @@ async function listSessions(cwd: string): Promise<number> {
   for (const s of sessions) {
     const when = new Date(s.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
     process.stdout.write(
-      `${bold(visible(s.id))}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${oneLine(s.task, 60)}${s.foreign ? dim("  (not made on this computer)") : ""}\n`,
+      `${bold(visible(s.id))}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${oneLine(sessionName(s), 60)}${s.forkedFrom ? dim(`  (copy of ${visible(s.forkedFrom)})`) : ""}${s.foreign ? dim(`  (${FOREIGN})`) : ""}\n`,
     );
   }
   return 0;
