@@ -6,6 +6,7 @@ import {
   DEFAULT_TOOLS,
   Daybook,
   McpHub,
+  stopBackground,
   ToolRegistry,
   imageProblem,
   readMcpConfig,
@@ -114,16 +115,6 @@ const NO_SERVERS: McpConfig = { servers: {} };
  */
 export function stoppableFetch(signal: AbortSignal): typeof fetch {
   return (input, init) => fetch(input, { ...init, signal: init?.signal ?? signal });
-}
-
-/** How long the MCP client takes at most to end a server that did not answer: two waits of two seconds. */
-const SERVER_END_MS = 4200;
-
-/** A wait that does not keep a process alive on its own. */
-function pause(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms).unref();
-  });
 }
 
 /** The promise's value, or null the moment the run is stopped: Stop does not wait for a slow start. */
@@ -267,6 +258,8 @@ export class DesktopSession {
     // The session of the last task is given up before the next one is opened:
     // it is being replaced, or opened again from its record.
     await this.daybook?.close().catch(() => {});
+    // What a session left running belongs to it, and ends when another begins.
+    if (options.resumeId !== this.daybook?.id) await stopBackground();
     // Continuing resends the whole transcript, so it may not go out at a
     // weaker tier than it was recorded at.
     const reopened = options.resumeId ? await Daybook.open(options.cwd, options.resumeId) : null;
@@ -322,8 +315,7 @@ export class DesktopSession {
     // reported to the window and skipped, never fatal. They come before the
     // record is made: they are the slow part of starting, and a task stopped
     // while they start should leave no empty session behind.
-    const connecting = McpHub.connect(await this.trustedMcpConfig(options.cwd, signal), { cwd: options.cwd });
-    this.waitOutFailures(connecting);
+    const connecting = McpHub.connect(await this.trustedMcpConfig(options.cwd, signal), { cwd: options.cwd, signal });
     const mcp = await unlessStopped(connecting, signal);
     if (!mcp || signal.aborted) {
       this.closeLater(connecting);
@@ -412,20 +404,6 @@ export class DesktopSession {
     })();
 
     return { ok: true, sessionId };
-  }
-
-  /**
-   * A server that did not answer is ended by the MCP client on its own, and
-   * nothing can wait for that: it closes the server's input, then ends the
-   * process, within about four seconds. Until then the app counts as busy, so
-   * quitting in that moment does not leave the process behind.
-   */
-  private waitOutFailures(connecting: Promise<McpHub>): void {
-    const over: Promise<void> = connecting
-      .then((hub) => (hub.errors.length > 0 ? pause(SERVER_END_MS) : undefined))
-      .catch(() => {})
-      .finally(() => this.closing.delete(over));
-    this.closing.add(over);
   }
 
   /** Close a project's servers, now or when they have finished starting, and remember that it is under way. */
@@ -536,7 +514,7 @@ export class DesktopSession {
   async stop(): Promise<void> {
     this.abort();
     await this.ended;
-    await Promise.all([...this.closing]);
+    await Promise.all([...this.closing, stopBackground()]);
     // The session is nobody's now: another venicode may carry it on.
     await this.daybook?.close().catch(() => {});
   }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Daybook } from "@venicode/core";
+import { Daybook, anyInBackground } from "@venicode/core";
 import { replayText, replayToolCalls } from "@venicode/venice";
 import { dialog } from "electron";
 import { DesktopSession, type StartOptions } from "../src/main/session.js";
@@ -285,6 +285,36 @@ describe("a project's MCP servers", () => {
     expect(sent.some((s) => s.channel === "app:notice")).toBe(false);
     expect(await Daybook.list(cwd)).toEqual([]);
   });
+});
+
+describe("a command left running", () => {
+  it("lasts from one message to the next, and ends with its session or the window", async () => {
+    const cwd = await project();
+    await writeFile(join(cwd, "serve.js"), "setInterval(() => {}, 1000);\n");
+    const { window, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    const send = async (resumeId: string | null, starts: boolean): Promise<string> => {
+      const args = { command: `${JSON.stringify(process.execPath)} serve.js`, background: true };
+      replies = starts ? [replayToolCalls([{ name: "bash", args }]), replayText("ok")] : [replayText("ok")];
+      if (starts) void next("approval:request").then((req) => session.respond(req.id, "yes"));
+      const finished = next("agent:finished");
+      const { sessionId } = await session.start({ ...options(cwd), resumeId });
+      await finished;
+      return sessionId!;
+    };
+
+    const first = await send(null, true);
+    expect(anyInBackground()).toBe(true);
+    await send(first, false);
+    expect(anyInBackground()).toBe(true);
+    await send(null, false);
+    expect(anyInBackground()).toBe(false);
+
+    await send(null, true);
+    expect(anyInBackground()).toBe(true);
+    await session.stop();
+    expect(anyInBackground()).toBe(false);
+  }, 30_000);
 });
 
 describe("what the user hears while the window is not in front", () => {

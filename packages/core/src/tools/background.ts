@@ -125,6 +125,11 @@ export async function stopOne(job: Background): Promise<void> {
   job.exit ??= { code: null, at: Date.now() };
 }
 
+/** Something is still running. */
+export function anyInBackground(): boolean {
+  return [...running.values()].some((job) => !job.exit);
+}
+
 /**
  * Stop what was started in the background: everything, or what belongs to
  * one project folder. For the program around the agent, when a session ends.

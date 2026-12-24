@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, she
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Charter, Daybook, INIT_TASK, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
+import { Charter, Daybook, INIT_TASK, anyInBackground, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, keyVerdict, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { keyStoreProblem, loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, resolveKey } from "./config.js";
 import { checkPatch, type AppConfig } from "./settings.js";
@@ -134,7 +134,7 @@ app.on("window-all-closed", () => {
 // A task must not outlive the app: its request would go on being paid for and
 // a command it started would run with nothing left to stop it.
 app.on("before-quit", (event) => {
-  if (quitting || !session.isBusy) return;
+  if (quitting || (!session.isBusy && !anyInBackground())) return;
   event.preventDefault();
   quitting = true;
   const waited = new Promise<void>((resolve) => setTimeout(resolve, QUIT_WAIT_MS));
