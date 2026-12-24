@@ -72,13 +72,16 @@ async function programOfRepository(cwd: string): Promise<string | null> {
  *
  * `read` refuses such a file at any setting, but `git diff`, `git log -p` and
  * `diff -r` print it without ever naming it in the command. A header line
- * says which file follows; everything from there to the next header is left
- * out. Line by line, because the middle of a long output is dropped later and
- * a header may go with it.
+ * says which file follows; the lines of that file's diff are left out, up to
+ * the first line that is not part of a diff, so that what a command prints
+ * after its diffs is still shown. Line by line, because the middle of a long
+ * output is dropped later and a header may go with it.
  */
 export class SecretDiffFilter {
   private rest = "";
   private hiding = false;
+  /** Inside a binary patch, whose lines look like nothing in particular. */
+  private binary = false;
 
   constructor(private readonly isSecretName: (name: string) => boolean) {}
 
@@ -102,13 +105,27 @@ export class SecretDiffFilter {
       const names = header[1]!.split(/\s+/).filter((word) => word !== "" && !word.startsWith("-"));
       const secret = names.map(bare).find((name) => this.isSecretName(name));
       this.hiding = secret !== undefined;
+      this.binary = false;
       return secret === undefined ? raw : `[left out: the diff of ${secret}, a file that holds secrets]`;
     }
-    // In a log, the next commit ends the file's diff.
-    if (this.hiding && /^commit [0-9a-f]{7,64}\b/.test(line)) this.hiding = false;
-    return this.hiding ? null : raw;
+    if (!this.hiding) return raw;
+    if (this.partOfDiff(line)) return null;
+    // The next commit of a log, or whatever the command printed after its diffs.
+    this.hiding = false;
+    return raw;
+  }
+
+  private partOfDiff(line: string): boolean {
+    if (line === "GIT binary patch") this.binary = true;
+    if (this.binary) return line === "" || /^(?:GIT binary patch|(?:literal|delta) \d+)$/.test(line) || !/\s/.test(line);
+    // An empty line too: git can be set to print blank context lines that way.
+    return line === "" || DIFF_LINE.test(line);
   }
 }
+
+/** The lines a unified diff is made of, between one file's header and the next. */
+const DIFF_LINE =
+  /^(?:index |--- |\+\+\+ |@@|[-+ \\]|(?:new|deleted) file mode |old mode |new mode |(?:dis)?similarity index |rename (?:from|to) |copy (?:from|to) |Binary files )/;
 
 /** A name as a diff header writes it: quoted when it has odd characters, behind a/ or b/. */
 function bare(word: string): string {

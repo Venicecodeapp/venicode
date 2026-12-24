@@ -158,6 +158,30 @@ describe("diffs of files that hold secrets", () => {
     }
   });
 
+  it("end where the diff ends, so what a command prints afterwards is shown", () => {
+    const filter = new SecretDiffFilter((name) => name === ".env");
+    const text = [
+      "diff --git a/.env b/.env",
+      "index 1..2 100644",
+      "--- a/.env",
+      "+++ b/.env",
+      "@@ -1,3 +1,3 @@",
+      " KEEP=1",
+      "", // a blank context line, as git prints it with diff.suppressBlankEmpty
+      "-TOKEN=old",
+      "+TOKEN=new",
+      "\\ No newline at end of file",
+      "> project@1.0.0 test",
+      "+ 3 tests passed",
+    ].join("\n");
+    const out = filter.push(text) + filter.end();
+    expect(out).toBe("[left out: the diff of .env, a file that holds secrets]\n> project@1.0.0 test\n+ 3 tests passed");
+
+    const binary = new SecretDiffFilter((name) => name === "certs/server.key");
+    const patch = ["diff --git a/certs/server.key b/certs/server.key", "GIT binary patch", "literal 12", "Tcmb2|=HPb00aE", "", "literal 0", "HcmV?d00001", "", "Done in 2 seconds"].join("\n");
+    expect(binary.push(patch) + binary.end()).toBe("[left out: the diff of certs/server.key, a file that holds secrets]\nDone in 2 seconds");
+  });
+
   it("leave ordinary output alone", () => {
     const filter = new SecretDiffFilter(() => true);
     const text = "the diff of two plans\r\ndifferent words\nno newline at the end";
