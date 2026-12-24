@@ -72,11 +72,13 @@ export class VeniceHttpError extends VeniceError {
     const said = read(this.body);
     if (said.code === "context_length_exceeded") return true;
     if (this.midStream) return said.type === "invalid_request_error" && TOO_LONG.test(said.sentence);
-    return this.status === 400 && TOO_LONG.test(this.body);
+    return this.status === 400 && TOO_LONG.test(this.body) && !NOT_LENGTH.test(this.body);
   }
 }
 
 const TOO_LONG = /context|token|too long/i;
+/** A request with a bad max_tokens names tokens too, and no amount of folding mends it. */
+const NOT_LENGTH = /invalid request parameters|max_(?:completion_)?tokens/i;
 
 export type KeyVerdict = "wrong-key" | "not-allowed";
 

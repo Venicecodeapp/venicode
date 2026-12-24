@@ -25,7 +25,7 @@ export type AgentEvent =
   /** About to try the request again. Text streamed this turn will be sent anew. */
   | ({ type: "retry" } & RetryNotice)
   /** After each request: what the session has cost so far, when that is known. */
-  | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null }
+  | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null; balanceDiem?: number }
   /** `label` is what to show where the target, which the rules go by, says too little. */
   | { type: "tool-start"; name: string; target: string; label?: string; input: unknown }
   | { type: "tool-end"; name: string; target: string; ok: boolean; result: string }
@@ -368,6 +368,9 @@ export class Agent {
         content: turn.content || (turn.toolCalls.length > 0 ? null : "(no answer)"),
         ...(turn.reasoning ? { reasoning_content: turn.reasoning } : {}),
         ...(turn.reasoningDetails ? { reasoning_details: turn.reasoningDetails } : {}),
+        // Some models sign their thinking and want the signature back with the next request.
+        ...(turn.thoughtSignature ? { thought_signature: turn.thoughtSignature } : {}),
+        ...(turn.extraContent ? { extra_content: turn.extraContent } : {}),
         ...(turn.toolCalls.length > 0 ? { tool_calls: turn.toolCalls } : {}),
       });
 
@@ -510,6 +513,7 @@ export class Agent {
         tokens: turn.usage.prompt_tokens,
         costUsd: this.spentUsd,
         balanceUsd: turn.balanceUsd ?? null,
+        ...(turn.balanceDiem !== undefined ? { balanceDiem: turn.balanceDiem } : {}),
       });
     }
   }
