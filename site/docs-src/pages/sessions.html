@@ -9,6 +9,7 @@
   daybook.jsonl   every message, in order
   meta.json       the first task, the model, the tier, the dates, the cost
   ledger.json     the summary that is sent for the older turns, once there is one
+  lock            which venicode has the session open, while it does
   undo/           files as they were before each task changed them
 </pre>
 <div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode puts a <code>.gitignore</code> inside the folder that covers everything in it, so Git leaves it out by itself. If you committed sessions before, or use another version control system, exclude the folder yourself:</p>
@@ -28,17 +29,37 @@ venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"
   <li><b>The tier comes back with it.</b> Resuming sends the earlier conversation again, so venicode refuses to resume at a weaker tier than the strongest one the session has used.</li>
   <li><b>The model comes back with it</b>, unless you name another with <code>--model</code>.</li>
   <li><b>Permissions don't.</b> Anything you allowed “for this session” has to be allowed again, and the agent must read a file again before it may edit it.</li>
+  <li><b>The instructions are written again.</b> venicode's own instructions to the model, and your <a href="/docs/instructions">project instructions</a>, are taken as they are now, not as they were when the session began.</li>
+  <li><b>An answer you stopped is kept</b> as far as it got, with a line that says you stopped it there.</li>
 </ul>
+
+<h3>One session, one program</h3>
+<p>A session can be open for writing in one venicode at a time. If you resume it in a second terminal, or in the desktop app while the terminal still has it, the second one refuses when it would write:</p>
+<pre data-output>
+This session is open in another venicode (process 4312). Carry on there, or start a new session here.
+</pre>
+<p>Reading is always possible: the list, <code>--export</code> and the desktop app's view of an old session work while another program has it. If venicode was killed and left its mark behind, the next one notices that the process is gone and takes over.</p>
+
+<h3>Sessions that came with the project</h3>
+<p>Sessions live in the project folder, so a repository or an archive can bring some that you never had. venicode tells its own sessions apart with a key in your home folder (<code>~/.venicode/sessions.key</code>), and treats the others with care:</p>
+<ul>
+  <li>The list marks them as not made on this computer.</li>
+  <li><code>venicode --resume</code> without an ID never picks one. You have to name it.</li>
+  <li>The privacy tier recorded in one is not believed if it is weaker than <code>private</code>.</li>
+  <li>The instructions stored in one are never sent. They are written again, like for every resumed session.</li>
+</ul>
+<p>What such a session says you asked for is still sent if you resume it, so read it first: <code>venicode --export --resume &lt;id&gt;</code>. Sessions you made on another computer, or with a build from before this check existed, are marked in the same way and are safe to resume.</p>
 
 <h2>Undo a task</h2>
 <p>Before the agent changes a file, venicode keeps a copy of it in the session's folder. To go back to how things were before the last task, type <code>/undo</code>, press <b>Undo changes</b> in the desktop app, or run:</p>
 <pre>
 venicode --undo
 </pre>
-<p>Files the task changed are restored, and files it created are removed. Do it again to undo the task before that. The agent is told with your next message.</p>
+<p>Files the task changed are restored, and files it created are removed, together with the folders that were made for them if those are empty now. Do it again to undo the task before that. The agent is told with your next message.</p>
 <ul>
-  <li><b>What commands did is not undone.</b> If the agent ran an installer, a migration or a script, venicode can't know what that changed. It tells you how many commands the task ran.</li>
-  <li><b>Your own edits are safe.</b> A file that has changed since the task is left as it is, and listed.</li>
+  <li><b>What commands did is not undone.</b> If the agent ran an installer, a migration or a script, venicode can't know what that changed. It tells you how many commands the task ran. One exception: when a command changes a file the agent had just written, such as a formatter, undo still puts that file back.</li>
+  <li><b>Your own edits are safe.</b> A file that you changed after the agent did is left as it is, and listed. That holds when the agent ran a command afterwards too.</li>
+  <li><b>One stubborn file doesn't stop the rest.</b> A file that can't be put back, because its folder became a file or is read-only, is listed with the reason. The others are restored.</li>
   <li>Files outside the project and inside <code>.git</code> are never touched.</li>
 </ul>
 <p>It is a convenience, not a backup. Commit your work before a big task.</p>
@@ -60,6 +81,15 @@ venicode --delete 20261222-101500-3fa1
 <p>A summary loses detail, so when you move on to something unrelated, start fresh with <code>/clear</code>. To see how full the window is, type <code>/ledger</code>.</p>
 <p>You don't have to wait for 75%. <code>/compact</code> makes the summary now, which makes every later request in a long session smaller and cheaper. Making it costs one request, or a few for a very long session.</p>
 <p>The summary is kept with the session. When you resume, venicode carries on from it and doesn't pay for the same summary again.</p>
+<p>Three things keep a long task going when the window is tight:</p>
+<ul>
+  <li><b>Large results are cut to fit together.</b> When one step reads several big files, the largest results are shortened until the whole request fits, and each says how to read the rest.</li>
+  <li><b>A refusal is not the end.</b> If Venice still answers that the request is too long for the model, venicode folds more and sends it again, up to three times in one task.</li>
+  <li><b>A summary that fails is skipped.</b> If the request for the summary fails or comes back empty, the conversation is sent as it is while it fits, and you are told.</li>
+</ul>
+
+<h2>If a session's files are damaged</h2>
+<p>The record is written a line at a time, and the description beside it is replaced in one step, so a crash or a power cut costs at most the message that was being written. If <code>meta.json</code> can't be read, venicode rebuilds it from the record: the session stays in the list, with its first request as the title. The model and the cost are not known then, so name the model when you resume it.</p>
 
 <h2>Save a conversation</h2>
 <p>To keep a conversation, or to show someone what the agent did, save it as a Markdown file. In a session, type <code>/export</code>. In the desktop app, press <b>Save conversation</b>. From a script:</p>
