@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { realpathSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,13 @@ describe("a copy of a session", () => {
     expect(copy.messages.map((m) => m.role)).toEqual(["system", "user"]);
     expect(copy.info).toMatchObject({ forkedFrom: first.id, task: "fix it", tier: "private" });
     expect(copy.info.foreign).toBeUndefined();
+
+    // Cut before the first request, it is listed under what is asked next.
+    const fresh = await Daybook.fork(cwd, first.id, { home, upTo: 1 });
+    await fresh.append({ role: "user", content: "something else" });
+    await fresh.setTurns(1);
+    await fresh.close();
+    expect((await Daybook.open(cwd, fresh.id, { home })).info.task).toBe("something else");
 
     const whole = await Daybook.fork(cwd, first.id, { home, title: "second try" });
     expect(whole.messages).toHaveLength(6);
@@ -54,8 +62,10 @@ describe("a rule saved from an approval", () => {
     const next = await Charter.load(cwd, { home });
     expect(next.decide("bash", "pnpm test")).toBe("allow");
     expect(next.decide("bash", "pnpm test --update")).toBe("ask");
+    // Agreed to here, not in whatever folder is opened next.
+    expect((await Charter.load(await project(), { home })).decide("bash", "pnpm test")).toBe("ask");
     expect(new Charter().decide("bash", "pnpm test")).toBe("ask");
-    expect(JSON.parse(await readFile(join(home, ".venicode", "charter.json"), "utf8")).rules).toEqual([{ tool: "bash", match: "pnpm test", decision: "allow" }]);
+    expect(JSON.parse(await readFile(join(home, ".venicode", "charter.json"), "utf8")).rules).toEqual([{ tool: "bash", match: "pnpm test", decision: "allow", project: realpathSync.native(cwd) }]);
   });
 
   it("is not saved for a chain, a pattern or a secret", async () => {

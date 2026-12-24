@@ -39,7 +39,7 @@ export function asDecision(answer: unknown): ApprovalDecision {
 export function savedRuleNotice(tool: string, target: string, why: string | null): string {
   const aim = target.length > 200 ? `${target.slice(0, 199)}…` : target;
   return why === null
-    ? `Saved in your own charter (.venicode/charter.json in your home folder): ${tool} is allowed for "${aim}" from now on, in this project and every other. Remove the rule there to be asked again.`
+    ? `Saved in your own charter (.venicode/charter.json in your home folder): ${tool} is allowed for "${aim}" from now on, in this project. Remove the rule there to be asked again.`
     : `Allowed for this session only, and not saved as a rule. ${why}`;
 }
 

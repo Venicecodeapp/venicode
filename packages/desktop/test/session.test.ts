@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -101,7 +102,7 @@ describe("continuing a session on the desktop", () => {
     await run("echo from-now-on");
     expect((await saved).text).toContain("Saved in your own charter");
     const charter = JSON.parse(await readFile(join(homedir(), ".venicode", "charter.json"), "utf8"));
-    expect(charter.rules).toContainEqual({ tool: "bash", match: "echo from-now-on", decision: "allow" });
+    expect(charter.rules).toContainEqual({ tool: "bash", match: "echo from-now-on", decision: "allow", project: realpathSync.native(cwd) });
 
     // A new session, with the charter read from disk again: not asked.
     await run("echo from-now-on");
