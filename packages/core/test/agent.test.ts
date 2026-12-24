@@ -54,7 +54,7 @@ describe("agent loop", () => {
     await new Agent({ client, model: "m", cwd }).run("hi");
     const body = requests[0] as { tools: Array<{ function: { name: string } }> };
     expect(body.tools.map((t) => t.function.name).sort()).toEqual(
-      ["bash", "edit", "explore", "fetch", "glob", "grep", "read", "search", "todo", "write"],
+      ["bash", "edit", "explore", "fetch", "glob", "grep", "notebook", "process", "read", "search", "todo", "write"],
     );
   });
 });

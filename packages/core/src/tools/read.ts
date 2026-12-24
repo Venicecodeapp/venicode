@@ -5,6 +5,7 @@ import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
 import { resolvePath } from "./paths.js";
 import { fingerprint, numbered } from "./text.js";
+import { isNotebookPath, parseNotebook, renderNotebook } from "./notebook.js";
 
 const MAX_LINES = 2000;
 const MAX_LINE_CHARS = 2000;
@@ -14,7 +15,8 @@ export const readTool = defineTool({
   name: "read",
   description:
     "Read a file from the filesystem. Returns numbered lines. " +
-    "Use offset/limit for large files. Always read a file before editing it.",
+    "Use offset/limit for large files. Always read a file before editing it. " +
+    "A Jupyter notebook (.ipynb) comes back as its numbered cells.",
   mutates: false,
   schema: z.object({
     path: z.string().describe("File path, absolute or relative to the working directory"),
@@ -58,6 +60,15 @@ export const readTool = defineTool({
     const text = buf.toString("utf8");
     ctx.seen?.set(abs, fingerprint(text));
     if (text === "") return `(${path} is empty)`;
+
+    // A notebook is read as its cells; offset and limit count cells there.
+    const notebook = isNotebookPath(path) ? parseNotebook(text) : null;
+    if (notebook) {
+      if ((offset ?? 1) > Math.max(1, notebook.cells.length)) {
+        throw new ToolError(`offset ${offset} is past the end of ${path} (${notebook.cells.length} cells)`);
+      }
+      return renderNotebook(notebook, offset ?? 1, limit ?? 200);
+    }
 
     const all = text.split(/\r?\n/);
     const start = (offset ?? 1) - 1;

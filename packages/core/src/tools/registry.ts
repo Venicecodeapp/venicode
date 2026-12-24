@@ -11,10 +11,12 @@ import { todoTool } from "./todo.js";
 import { exploreTool } from "./explore.js";
 import { fetchTool } from "./fetch.js";
 import { searchTool } from "./search.js";
+import { processTool } from "./process.js";
+import { notebookTool } from "./notebook.js";
 
 /** What every session has. MCP servers add to it. */
 export const DEFAULT_TOOLS: Tool[] = [
-  readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool,
+  readTool, writeTool, editTool, notebookTool, bashTool, processTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool,
 ];
 
 /** What a helper gets: enough to look, nothing to change or to ask about. */
@@ -60,4 +62,4 @@ function toJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   return { ...rest, additionalProperties: false };
 }
 
-export { readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool };
+export { readTool, writeTool, editTool, notebookTool, bashTool, processTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool };

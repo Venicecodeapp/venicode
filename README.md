@@ -250,7 +250,7 @@ There is no one there. Only the source.
 | Package | What it owns |
 |---|---|
 | [`@venicode/venice`](packages/venice) | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| [`@venicode/core`](packages/core) | Agent loop, the ten tools, charter, system prompt. Headless |
+| [`@venicode/core`](packages/core) | Agent loop, the twelve tools, charter, system prompt. Headless |
 | [`venicode`](packages/cli) | CLI: the interactive ink interface, slash commands, approvals, update check |
 | [`@venicode/desktop`](packages/desktop) | Electron app: window, keychain storage, the same agent over IPC |
 

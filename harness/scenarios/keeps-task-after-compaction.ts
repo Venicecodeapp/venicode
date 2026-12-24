@@ -18,7 +18,7 @@ export const keepsTaskAfterCompaction: Scenario = {
   },
   task: "Read the notes and the file, then make the change they ask for.",
   // A small window, so reading the large file pushes the conversation over it.
-  contextLimit: 2000,
+  contextLimit: 4000,
   script: [
     replayToolCalls([{ name: "read", args: { path: "notes.md" } }]),
     replayToolCalls([{ name: "read", args: { path: "big.ts" } }]),

@@ -96,7 +96,7 @@ describe("buildSystemPrompt", () => {
   it("states the environment and the available tools", () => {
     const prompt = buildSystemPrompt({ cwd: "/work/app", tools: DEFAULT_TOOLS });
     expect(prompt).toContain("/work/app");
-    expect(prompt).toContain("read, write, edit, bash, glob, grep");
+    expect(prompt).toContain("read, write, edit, notebook, bash, process, glob, grep");
   });
 
   it("includes the branch and flags uncommitted work", () => {

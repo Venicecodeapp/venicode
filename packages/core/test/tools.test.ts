@@ -223,7 +223,7 @@ describe("registry", () => {
   it("exposes every tool as JSON Schema definitions", () => {
     const defs = new ToolRegistry().definitions();
     expect(defs.map((d) => d.function.name).sort()).toEqual(
-      ["bash", "edit", "explore", "fetch", "glob", "grep", "read", "search", "todo", "write"],
+      ["bash", "edit", "explore", "fetch", "glob", "grep", "notebook", "process", "read", "search", "todo", "write"],
     );
     const read = defs.find((d) => d.function.name === "read")!;
     expect(read.function.parameters).toHaveProperty("properties.path");

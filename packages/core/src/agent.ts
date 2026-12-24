@@ -831,7 +831,7 @@ export class Agent {
       const changes = this.opts.daybook?.changes;
       const result = await (unknown && changes ? changes.around(execute) : execute());
       if (tool.name === "bash" && !onlyLooks) this.unchecked = false;
-      if (tool.name === "write" || tool.name === "edit") {
+      if (tool.name === "write" || tool.name === "edit" || tool.name === "notebook") {
         if (!PROSE.test(target)) this.unchecked = true;
         // Running the same test after a change is not going round in circles.
         this.repeats.clear();
@@ -859,6 +859,7 @@ export class Agent {
     if (toolName === "fetch") return { target: addressOf(data.url), context: {} };
     if (toolName === "search") return { target: String(data.query ?? "").trim(), context: {} };
     if (toolName === "todo") return { target: progress(data), context: {} };
+    if (toolName === "process") return { target: [data.action, data.id].filter(Boolean).join(" "), context: {} };
     // Somebody else's tool: all we know is what it was asked, so that is what
     // a rule matches and what "always" covers.
     if (!PATH_TOOLS.has(toolName)) return { target: JSON.stringify(data ?? {}), context: {} };

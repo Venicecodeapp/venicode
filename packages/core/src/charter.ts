@@ -41,6 +41,8 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "glob", match: "**", decision: "allow" },
     { tool: "grep", match: "**", decision: "allow" },
     { tool: "todo", match: "**", decision: "allow" },
+    // Reading or stopping a command the agent started itself; starting one is bash, and asks.
+    { tool: "process", match: "*", decision: "allow" },
     { tool: "explore", match: "**", decision: "allow" },
     { tool: "fetch", match: "**", decision: "ask" },
     { tool: "search", match: "**", decision: "ask" },
@@ -57,6 +59,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "bash", match: "**", decision: "ask" },
     { tool: "write", match: "**", decision: "ask" },
     { tool: "edit", match: "**", decision: "ask" },
+    { tool: "notebook", match: "**", decision: "ask" },
   ],
   denyAlways: [
     // Secrets in the project, matched case-insensitively and against the
@@ -75,7 +78,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
 };
 
 /** Tools whose target is a path, and so are subject to path rules. */
-export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "glob", "grep"]);
+export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "notebook", "glob", "grep"]);
 
 /**
  * Shell text that names a secret. Best effort, and documented as such: a
