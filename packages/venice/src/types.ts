@@ -129,6 +129,16 @@ export interface AssistantTurn {
   balanceDiem?: number;
 }
 
+/** One hit of a web search. */
+export interface SearchResult {
+  title: string;
+  url: string;
+  /** A few lines of the page. */
+  content: string;
+  /** When the page is from, where the search engine says. */
+  date: string | null;
+}
+
 /** Raw streaming chunk, as it comes off the wire. */
 export interface ChatChunk {
   id?: string;

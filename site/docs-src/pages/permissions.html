@@ -11,6 +11,7 @@
   <tr><td>Run a command</td><td>Asks, and shows the command</td></tr>
   <tr><td>Run <code>git status</code>, <code>git diff</code>, <code>git log</code> or <code>ls</code> inside the project</td><td>Runs, if it is a <a href="#plain-commands">single plain command</a></td></tr>
   <tr><td>Read a web page</td><td>Asks, and shows the address</td></tr>
+  <tr><td>Search the web</td><td>Asks, and shows the words</td></tr>
   <tr><td>Use a tool from an <a href="/docs/mcp">MCP server</a></td><td>Asks</td></tr>
   <tr><td>Read a file that holds secrets</td><td>Never</td></tr>
 </table>
@@ -27,6 +28,11 @@ unmask edit src/sum.ts  <span class="add">+1</span> <span class="del">-1</span>
 </pre>
 <p>If you refuse, the agent is told and should ask what you want instead. <b>Always this session</b> covers exactly what is on screen: this tool on this file, or this very command. For a file, that means later edits to it go through without showing you the diff. For a tool from an MCP server, it covers that tool with the same arguments.</p>
 <p>A very long diff is cut after 120 lines, and the last line says how many more there are. When you see that, refuse and ask for smaller steps, or look at the result with <code>git diff</code>.</p>
+<p>What you are shown is what will run or be written, character for character. Text that a terminal would act on instead of showing is made visible: an escape code appears as <code>␛</code>, a carriage return as <code>␍</code>, and a mark that reverses the direction of text as its code, such as <code>&lt;U+202E&gt;</code>. If a command or a file name looks odd in this way, refuse it.</p>
+<p>When the path is a link to another file, the question names both, and says so when the real file is outside the project:</p>
+<pre data-output>
+unmask replace docs/notes.txt → /Users/you/.zshrc (outside the project)
+</pre>
 
 <h2>Look, don't touch</h2>
 <p>In <a href="/docs/terminal#plan-first">plan mode</a> the agent can't change anything. It isn't offered the tools that write, and if it tries one anyway it is refused without asking you. Your own <code>allow</code> rules and <code>--yes</code> don't change that.</p>
@@ -34,7 +40,7 @@ unmask edit src/sum.ts  <span class="add">+1</span> <span class="del">-1</span>
 <h2>What is never allowed</h2>
 <p>These can't be approved, and <code>--yes</code> doesn't change them:</p>
 <ul>
-  <li><b>Reading files that hold secrets:</b> <code>.env</code> and anything that starts with <code>.env.</code>, <code>*.pem</code>, <code>*.key</code>, SSH keys and <code>.ssh</code>, <code>.aws</code>, <code>.gnupg</code>, <code>.npmrc</code>, <code>.netrc</code>, <code>.pypirc</code>, <code>.git-credentials</code>, the GitHub CLI, Docker and Kubernetes login files, and the macOS and Windows credential stores. Capital letters and symbolic links don't get around it, and searches skip these files.</li>
+  <li><b>Reading files that hold secrets:</b> <code>.env</code> and anything that starts with <code>.env.</code>, <code>*.pem</code>, <code>*.key</code>, SSH keys and <code>.ssh</code>, <code>.aws</code>, <code>.gnupg</code>, <code>.npmrc</code>, <code>.netrc</code>, <code>.pypirc</code>, <code>.git-credentials</code>, the GitHub CLI, Docker and Kubernetes login files, and the macOS and Windows credential stores. Capital letters, look-alike letters and symbolic links don't get around it, and searches skip these files. When a command prints a diff, such as <code>git diff</code> or <code>git log -p</code>, the part about one of these files is left out and a line says so.</li>
   <li><b>Commands that name one of those files</b>, or that pipe a download straight into a shell, run <code>rm -rf /</code>, or write to a raw disk.</li>
 </ul>
 <p>The rule for files is firm. The rule for commands is a safety net: it reads the text of the command, and a command can put a path together while it runs. That is why commands ask first, and why they run with your Venice key and anything named like a password or token removed from their environment.</p>
@@ -45,6 +51,11 @@ unmask edit src/sum.ts  <span class="add">+1</span> <span class="del">-1</span>
   <li>has more than one part, such as <code>;</code> <code>|</code> <code>&amp;&amp;</code>, a redirect, <code>$(…)</code> or <code>{…}</code>;</li>
   <li>uses an option that writes a file or starts another program, such as <code>--output</code> or <code>--ext-diff</code>;</li>
   <li>points outside the project, for the commands that are allowed from the start.</li>
+</ul>
+<p>The Git commands on that list ask in two more cases, and the question says which:</p>
+<ul>
+  <li>The folder's own Git settings would start a program: a file watcher, a filter, a converter for diffs or a hook. Git runs those during <code>git status</code> and <code>git diff</code>, and a project you downloaded as an archive can bring such settings with it. In <a href="/docs/terminal#plan-first">plan mode</a> the command is refused instead.</li>
+  <li><code>git diff</code> in a folder that is not a Git repository. There it compares any two files it is given and prints them whole.</li>
 </ul>
 
 <h2>Change the rules</h2>

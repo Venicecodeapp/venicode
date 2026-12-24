@@ -4,6 +4,8 @@ import { defineTool, ToolError } from "./types.js";
 import { scrubEnv } from "./env.js";
 import { currentShell, killTree } from "./shell.js";
 import { OutputWindow } from "./output.js";
+import { resolve as resolvePathName } from "node:path";
+import { SecretDiffFilter } from "../gitlook.js";
 
 const DEFAULT_TIMEOUT = 120_000;
 const MAX_TIMEOUT = 600_000;
@@ -44,14 +46,20 @@ export const bashTool = defineTool({
       });
 
       const out = new OutputWindow();
-      for (const stream of [child.stdout, child.stderr]) {
+      const isSecretName = (name: string): boolean => ctx.isSecret?.(resolvePathName(ctx.cwd, name)) ?? false;
+      const filters = [child.stdout, child.stderr].map((stream) => {
+        const filter = new SecretDiffFilter(isSecretName);
         // Decoded by the stream, so a character split across two chunks survives.
-        stream.setEncoding("utf8").on("data", (text: string) => out.push(text));
-      }
+        stream.setEncoding("utf8").on("data", (text: string) => out.push(filter.push(text)));
+        return filter;
+      });
+      /** The last line of each stream, if it ended without a line break. */
+      const settle = (): void => filters.forEach((filter) => out.push(filter.end()));
 
       const limit = Math.min(timeout ?? DEFAULT_TIMEOUT, MAX_TIMEOUT);
       const timer = setTimeout(() => {
         killTree(child);
+        settle();
         resolve(`${out}\n\n[timed out after ${limit}ms]`);
       }, limit);
 
@@ -71,6 +79,7 @@ export const bashTool = defineTool({
       child.on("close", (code) => {
         clearTimeout(timer);
         ctx.signal?.removeEventListener("abort", onAbort);
+        settle();
         const body = out.toString().trim() || "(no output)";
         // Non-zero exit is information for the model, not a failure of the tool.
         resolve(code === 0 ? body : `${body}\n\n[exit code ${code}]`);

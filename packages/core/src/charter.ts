@@ -4,6 +4,7 @@ import { join } from "node:path";
 import picomatch from "picomatch";
 import { projectFile, userDir } from "./appdir.js";
 import { isPlainCommand, staysInProject } from "./command.js";
+import { foldName } from "./tools/paths.js";
 
 export { isPlainCommand };
 
@@ -42,6 +43,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "todo", match: "**", decision: "allow" },
     { tool: "explore", match: "**", decision: "allow" },
     { tool: "fetch", match: "**", decision: "ask" },
+    { tool: "search", match: "**", decision: "ask" },
     // Two rules each, because "git diff*" would also be "git difftool", which
     // runs any program it is given.
     { tool: "bash", match: "git status", decision: "allow" },
@@ -100,9 +102,11 @@ const SECRET_IN_COMMAND = [
 ];
 
 export function mentionsSecret(command: string): boolean {
-  // Also with the quoting taken out: `cat .e"n"v` names .env too.
+  // Also with the quoting taken out: `cat .e"n"v` names .env too. And as the
+  // disk would read it: a long s or a Kelvin sign opens the same file.
   const bare = command.replace(/["'\\]/g, "");
-  return SECRET_IN_COMMAND.some((re) => re.test(command) || re.test(bare));
+  const forms = [command, bare, foldName(command), foldName(bare)];
+  return SECRET_IN_COMMAND.some((re) => forms.some((form) => re.test(form)));
 }
 
 export interface DecideContext {
@@ -110,6 +114,8 @@ export interface DecideContext {
   realTarget?: string;
   /** The real path lies outside the project folder. */
   outsideProject?: boolean;
+  /** Why a command that usually only looks would do more here. It asks, whoever allowed it. */
+  unsafeLook?: string;
 }
 
 export interface CharterLoadOptions {
@@ -181,6 +187,7 @@ export class Charter {
       // The built-in ones also stop at the edge of the project.
       const builtIn = (rule?.source ?? "built-in") === "built-in";
       if (!isPlainCommand(target) || (builtIn && !staysInProject(target))) decision = "ask";
+      if (context.unsafeLook) decision = "ask";
     }
     // "read: **" means the project. Anything outside it is the user's to hand over.
     if (decision === "allow" && PATH_TOOLS.has(tool) && context.outsideProject) decision = "ask";
@@ -243,9 +250,24 @@ function matches(tool: string, pattern: string, target: string): boolean {
   // A search with no folder named has an empty target: the project itself.
   if (pattern === "**") return true;
   // Case-insensitive: macOS and Windows filesystems are, so ".ENV.LOCAL" opens
-  // .env.local. Absolute paths lose their leading slash so "**/.ssh/**" also
-  // covers /Users/me/.ssh/id_ed25519.
-  return picomatch(pattern, { dot: true, nocase: true })(target.replace(/\\/g, "/").replace(/^\/+/, ""));
+  // .env.local, and so does a look-alike letter the disk folds to the same
+  // name. Absolute paths lose their leading slash so "**/.ssh/**" also covers
+  // /Users/me/.ssh/id_ed25519.
+  const name = target.replace(/\\/g, "/").replace(/^\/+/, "");
+  const is = pathMatcher(pattern);
+  return is(name) || is(foldName(name));
+}
+
+/** Compiled once each: a search asks about every file it passes. */
+const matchers = new Map<string, (name: string) => boolean>();
+
+function pathMatcher(pattern: string): (name: string) => boolean {
+  let is = matchers.get(pattern);
+  if (!is) {
+    is = picomatch(pattern, { dot: true, nocase: true });
+    matchers.set(pattern, is);
+  }
+  return is;
 }
 
 /** A charter file that exists but cannot be used. */

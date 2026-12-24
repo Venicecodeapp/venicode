@@ -24,6 +24,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     plan: false,
     attached: [],
     own: [],
+    maxCostUsd: null,
     ...over,
   };
 }
@@ -134,6 +135,37 @@ describe("/cost", () => {
 
   it("does not call an unknown cost zero", () => {
     expect(runCommand("/cost", context()).text).not.toContain("$");
+  });
+});
+
+describe("/budget", () => {
+  it("shows, sets and lifts the limit, and says when it is already passed", () => {
+    expect(runCommand("/budget", context()).text).toContain("no spending limit");
+    expect(runCommand("/budget", context({ maxCostUsd: 2 })).text).toContain("$2.00");
+    expect(runCommand("/budget 2.50", context())).toMatchObject({ setBudget: 2.5 });
+    expect(runCommand("/budget $3", context())).toMatchObject({ setBudget: 3 });
+    expect(runCommand("/budget off", context({ maxCostUsd: 2 }))).toMatchObject({ setBudget: null });
+    expect(runCommand("/budget 1", context({ costUsd: 1.2 })).text).toContain("already cost $1.20");
+    for (const bad of ["/budget x", "/budget 0", "/budget -1"]) {
+      const result = runCommand(bad, context());
+      expect(result.setBudget).toBeUndefined();
+      expect(result.text).toContain("US dollars");
+    }
+    expect(runCommand("/cost", context({ costUsd: 0.5, maxCostUsd: 2 })).text).toContain("Its limit: $2.00");
+  });
+});
+
+describe("/init, /compact and /export", () => {
+  it("ask for the project's instructions without printing the whole request", () => {
+    const result = runCommand("/init", context());
+    expect(result.say).toContain("VENICODE.md");
+    expect(result.shown).toBe("/init");
+  });
+
+  it("hand over to the session, with the file name when one is given", () => {
+    expect(runCommand("/compact", context())).toEqual({ compact: true });
+    expect(runCommand("/export", context())).toEqual({ exportTo: "" });
+    expect(runCommand("/export notes/today.md", context())).toEqual({ exportTo: "notes/today.md" });
   });
 });
 

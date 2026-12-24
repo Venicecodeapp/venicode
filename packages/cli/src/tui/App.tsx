@@ -27,6 +27,8 @@ export interface AppProps {
   onKey?: (input: string, key: Key) => void;
   /** True while the agent is working, so the box stops taking keys. */
   busy?: boolean;
+  /** What can follow a slash. */
+  commands?: ReadonlyArray<{ name: string; about: string }>;
   onInterrupt?: () => void;
 }
 
@@ -78,6 +80,7 @@ export function App(props: AppProps): React.ReactElement {
           state={props.input}
           onKey={props.onKey}
           disabled={props.busy || pending !== null}
+          {...(props.commands ? { commands: props.commands } : {})}
           {...(props.busy ? { placeholder: "working… Ctrl-C to interrupt" } : {})}
         />
       ) : null}

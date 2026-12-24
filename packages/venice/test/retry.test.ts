@@ -255,3 +255,38 @@ describe("checking a key", () => {
     expect(await verdict(status(402, '{"error":"Insufficient USD or Diem balance to complete request."}'))).toBeNull();
   });
 });
+
+describe("searching the web", () => {
+  function searching(...steps: (() => Response)[]) {
+    const waits: number[] = [];
+    let calls = 0;
+    const client = new VeniceClient({
+      apiKey: "k",
+      fetchImpl: (async () => steps[Math.min(calls++, steps.length - 1)]!()) as unknown as typeof fetch,
+      retry: { random: () => 0.5, sleep: async (ms) => void waits.push(ms) },
+    });
+    return { search: () => client.search("q"), waits, calls: () => calls };
+  }
+  const hits = () => Response.json({ results: [{ title: "T", url: "https://example.com", content: "c" }] });
+
+  it("waits for a window to end the way a chat does", async () => {
+    const t = searching(limited({ "x-ratelimit-resets": 30_000 }), limited({ "x-ratelimit-reset-requests": 300_000 }), hits);
+    expect(await t.search()).toHaveLength(1);
+    expect(t.waits[0]).toBeGreaterThan(29_000);
+    expect(t.waits[1]).toBe(65_000);
+  });
+
+  it("words a refusal the same way, and does not repeat it", async () => {
+    const t = searching(status(403, '{"error":"Unauthorized access"}'));
+    const err = await t.search().catch((e: unknown) => e);
+    expect((err as Error).message).toBe("Venice refused this request: Unauthorized access");
+    expect(keyVerdict(err)).toBe("not-allowed");
+    expect(t.calls()).toBe(1);
+  });
+
+  it("names a web page that answered in Venice's place", async () => {
+    const t = searching(() => new Response("<html>Sign in</html>", { headers: { "content-type": "text/html" } }));
+    await expect(t.search()).rejects.toThrow(/^A web page came back instead of an answer from Venice\./);
+    expect(t.calls()).toBe(1);
+  });
+});

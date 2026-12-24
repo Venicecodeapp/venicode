@@ -46,7 +46,24 @@ export const emptyInput: InputState = {
   stash: "",
 };
 
-export function applyKey(state: InputState, input: string, key: Key = {}): KeyResult {
+/**
+ * The commands that begin with what is typed, while what is typed is the start
+ * of a command and nothing more.
+ */
+export function suggest(value: string, commands: readonly string[]): string[] {
+  if (!/^\/[\w-]*$/.test(value)) return [];
+  return commands.filter((name) => name.startsWith(value));
+}
+
+function sharedStart(words: string[]): string {
+  let shared = words[0] ?? "";
+  for (const word of words) {
+    while (!word.startsWith(shared)) shared = shared.slice(0, -1);
+  }
+  return shared;
+}
+
+export function applyKey(state: InputState, input: string, key: Key = {}, commands: readonly string[] = []): KeyResult {
   // A paste arrives as one chunk, newlines and all. It must never submit —
   // pasting a four-line stack trace should put four lines in the box, not fire
   // the first line off to the model and leave the rest behind.
@@ -112,7 +129,15 @@ export function applyKey(state: InputState, input: string, key: Key = {}): KeyRe
     return { state: state.value.includes("\n") ? moveLine(state, 1) : forward(state) };
   }
 
-  if (key.escape || key.tab || input.length === 0) return { state };
+  if (key.tab) {
+    // As far as the candidates agree; all the way, with room for an argument, when there is one.
+    const found = suggest(state.value, commands);
+    if (found.length === 0) return { state };
+    const value = found.length === 1 ? `${found[0]} ` : sharedStart(found);
+    return { state: withValue(state, value, value.length) };
+  }
+
+  if (key.escape || input.length === 0) return { state };
 
   return { state: insert(state, input) };
 }

@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { McpHub, ToolRegistry, loadMcpConfig, mcpToolName, renderContent } from "../src/index.js";
+import { McpHub, ToolRegistry, loadMcpConfig, mcpToolName, readMcpConfig, renderContent } from "../src/index.js";
 import { Charter } from "../src/charter.js";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/mcp-server.mjs", import.meta.url));
@@ -54,6 +54,26 @@ describe("loadMcpConfig", () => {
     const cwd = await projectWith({ servers: { bad: { args: ["x"] }, good: { command: "ls" } } });
     const config = await loadMcpConfig(cwd);
     expect(Object.keys(config.servers)).toEqual(["good"]);
+  });
+});
+
+describe("readMcpConfig", () => {
+  it("says what is wrong with a file it cannot use", async () => {
+    expect((await readMcpConfig(await projectWith("{ not json"))).problems[0]).toMatch(/^it is not valid JSON \(.+\), so none of its servers start$/);
+    expect(await readMcpConfig(await projectWith({ mcpServers: {} }))).toEqual({ config: { servers: {} }, problems: ['it has no "servers" object, so nothing starts'] });
+    expect(await readMcpConfig(await projectWith({ servers: [] }))).toMatchObject({ problems: ['it has no "servers" object, so nothing starts'] });
+    expect(await readMcpConfig(await projectWith("null"))).toMatchObject({ config: { servers: {} }, problems: [expect.stringContaining('no "servers" object')] });
+  });
+
+  it("names the server it skips and keeps the others", async () => {
+    const read = await readMcpConfig(await projectWith({ servers: { good: { command: "node" }, bad: { args: ["x"] }, worse: null } }));
+    expect(Object.keys(read.config.servers)).toEqual(["good"]);
+    expect(read.problems).toEqual(['server "bad" has no "command" and is skipped', 'server "worse" has no "command" and is skipped']);
+  });
+
+  it("has nothing to say about a file that is fine, or not there", async () => {
+    expect((await readMcpConfig(await projectWith({ servers: { a: { command: "node" } } }))).problems).toEqual([]);
+    expect(await readMcpConfig(await mkdtemp(join(tmpdir(), "venicode-mcp-")))).toEqual({ config: { servers: {} }, problems: [] });
   });
 });
 

@@ -1,4 +1,4 @@
-import type { AssistantTurn, ChatRequest, Message, ModelInfo, ModelPrice, PrivacyTier } from "./types.js";
+import type { AssistantTurn, ChatRequest, Message, ModelInfo, ModelPrice, PrivacyTier, SearchResult } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
 import { amount, collectStream } from "./stream.js";
 import { withRetry, type RetryOptions } from "./retry.js";
@@ -105,6 +105,29 @@ export class VeniceClient {
     return info;
   }
 
+  /**
+   * Search the web through Venice, which passes the query to Brave Search.
+   * A search engine cannot answer what it cannot read, so the query travels
+   * as plain text at every tier; the caller asks the user first.
+   */
+  async search(query: string, opts: { limit?: number; signal?: AbortSignal } = {}): Promise<SearchResult[]> {
+    if (this.tier === "sealed" && !SEALED_AVAILABLE) {
+      throw new PrivacyUnavailableError("sealed", "search", "end-to-end encryption is not built into venicode yet");
+    }
+    const payload = JSON.stringify({ query, limit: opts.limit ?? 8, search_provider: "brave" });
+    const json = await withRetry(async () => {
+      const res = await this.doFetch(`${this.baseUrl}/augment/search`, {
+        method: "POST",
+        headers: this.headers(),
+        body: payload,
+        signal: opts.signal ?? null,
+      });
+      if (!res.ok) throw await VeniceHttpError.from(res);
+      return jsonOf(res);
+    }, { ...this.opts.retry, signal: opts.signal });
+    return parseResults(json);
+  }
+
   async chat(req: ChatRequest): Promise<AssistantTurn> {
     // Second lock behind verifyTier: a caller that skipped verification must
     // still not get a plaintext request out of a "sealed" client.
@@ -157,6 +180,34 @@ export class VeniceClient {
       };
     }, { ...this.opts.retry, signal: req.signal, onRetry: req.onRetry });
   }
+}
+
+/** What a search answer holds, whatever else is in it. */
+/**
+ * The JSON of a 200. A sign-in page that answered in Venice's place is a 200
+ * too, and is reported as what it is rather than as JSON that will not parse.
+ */
+async function jsonOf(res: Response): Promise<unknown> {
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new VeniceHttpError(res.status, text);
+  }
+}
+
+function parseResults(json: unknown): SearchResult[] {
+  const results = (json as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) return [];
+  return results.flatMap((entry: Record<string, unknown> | null) => {
+    if (typeof entry?.url !== "string" || !/^https?:\/\//i.test(entry.url)) return [];
+    return [{
+      url: entry.url,
+      title: typeof entry.title === "string" ? entry.title : "",
+      content: typeof entry.content === "string" ? entry.content : "",
+      date: typeof entry.date === "string" && entry.date !== "" ? entry.date : null,
+    }];
+  });
 }
 
 /** A message as the API takes it: pictures become parts of the content. */

@@ -131,15 +131,21 @@ venicode "fix the failing test in src/auth.ts"
 
 ## What it can do
 
-- **Nine tools:** read, write, edit, bash, glob, grep, a to-do list, `explore` (a read-only
-  helper for large codebases) and `fetch` (reads a web page, and asks first). Plus any
-  [MCP server](https://venicode.com/docs/mcp) you trust.
+- **Ten tools:** read, write, edit, bash, glob, grep, a to-do list, `explore` (a read-only
+  helper for large codebases), `fetch` (reads a web page) and `search` (searches the web).
+  The last two ask first, every time. Plus any [MCP server](https://venicode.com/docs/mcp)
+  you trust.
 - **Plan first.** `/plan` looks around and changes nothing; `/go` does the work.
 - **Any model that fits the mask.** `venicode --models` lists them with price and privacy.
 - **Sessions that last.** Each one is kept on your disk and can be resumed. Long ones are
   summarised, but your task stays word for word.
+- **A spending limit.** `--max-cost 2.50` or `/budget 2.50`, and the session stops asking
+  the model once it has cost that much.
 - **Pictures, costs, your own commands.** `/image`, `/cost`, and a text file in
-  `.venicode/commands/` for anything you type often.
+  `.venicode/commands/` for anything you type often. `/init` writes the project's
+  instruction file, `/export` saves the conversation as Markdown.
+- **A check of its own setup.** `venicode --doctor` says what is missing before the first
+  task finds out.
 
 <details>
 <summary><b>Every command and option</b></summary>
@@ -152,6 +158,8 @@ venicode --resume <id> "…"   continue a specific session
 venicode --sessions          list sessions recorded in this directory
 venicode --delete <id>       delete a session
 venicode --undo              undo the last task's changes to files
+venicode --export            print the last session as Markdown
+venicode --doctor            check that everything a task needs is in place
 venicode --models            list the models for code, with price and privacy
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
@@ -162,14 +170,16 @@ venicode --models            list the models for code, with price and privacy
   --unbound               use the uncensored model
   --yes                   approve every call (hard denials still apply)
   --max-turns <n>         default 50
+  --max-cost <usd>        stop once the session has cost this much
   --cwd <path>            working directory
   --interactive, -i       keep the session open after the task
   --plain                 stream to stdout instead of the full-screen interface
   --no-update-check       skip the version check
 ```
 
-In a session: `/help` `/plan` `/go` `/undo` `/image` `/charter` `/ledger` `/cost` `/model`
-`/models` `/effort` `/privacy` `/resume` `/clear` `/exit`. The
+In a session: `/help` `/plan` `/go` `/undo` `/init` `/image` `/charter` `/ledger` `/compact`
+`/cost` `/budget` `/export` `/model` `/models` `/effort` `/privacy` `/resume` `/clear`
+`/exit`. Tab finishes a command. The
 [documentation](https://venicode.com/docs/terminal) explains each one.
 
 Enter sends. `\` or Alt-Enter starts another line, the up arrow walks history, and a paste
@@ -240,7 +250,7 @@ There is no one there. Only the source.
 | Package | What it owns |
 |---|---|
 | [`@venicode/venice`](packages/venice) | Transport: streaming chat completions, tool-call assembly, model catalogue, privacy tiers |
-| [`@venicode/core`](packages/core) | Agent loop, the nine tools, charter, system prompt. Headless |
+| [`@venicode/core`](packages/core) | Agent loop, the ten tools, charter, system prompt. Headless |
 | [`venicode`](packages/cli) | CLI: the interactive ink interface, slash commands, approvals, update check |
 | [`@venicode/desktop`](packages/desktop) | Electron app: window, keychain storage, the same agent over IPC |
 

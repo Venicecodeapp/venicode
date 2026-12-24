@@ -95,6 +95,19 @@ export interface CompactResult {
   summarised: number;
   /** Tool results that were too large to keep whole. */
   elided: number;
+  /** How many of the last messages were kept as they are; 0 when nothing was summarised. */
+  kept: number;
+  /** The model answered the request for a summary with nothing, so nothing was folded. */
+  emptySummary?: true;
+}
+
+/**
+ * Where the part that is never folded ends: the system prompt and the first
+ * request. Losing the sentence that said what to do cannot be made up for.
+ */
+export function headLength(messages: Message[]): number {
+  const start = messages[0]?.role === "system" ? 1 : 0;
+  return messages[start]?.role === "user" ? start + 1 : start;
 }
 
 /**
@@ -121,16 +134,68 @@ export function elideHugeToolResults(
     elided++;
     const keepChars = cap * 4;
     const dropped = Math.round((message.content.length - keepChars) / 4);
-    return {
-      ...message,
-      content:
-        `${message.content.slice(0, keepChars)}\n\n` +
-        `[... ${dropped.toLocaleString()} tokens of this output were dropped by the ledger. ` +
-        `Read it again with offset and limit if you need the rest.]`,
-    };
+    return { ...message, content: `${message.content.slice(0, keepChars)}\n\n${cutNote(dropped)}` };
   });
 
   return { messages: out, elided };
+}
+
+/** Below this a result is left alone: cutting it saves nothing worth the loss. */
+const SMALLEST_CUT = 400;
+
+/**
+ * Make the whole conversation fit `budget` tokens by cutting its largest
+ * tool results, largest first.
+ *
+ * The cap on one result is not enough: four results of 30% of the window
+ * each pass it and together are more than the window. A request above the
+ * window is refused, and so is every request after it, so the sum is what
+ * has to fit. Results go first because they can be had again by asking;
+ * what was said cannot.
+ */
+export function fitWithin(messages: Message[], budget: number): { messages: Message[]; elided: number } {
+  let total = estimateTokens(messages);
+  if (total <= budget) return { messages, elided: 0 };
+
+  const out = [...messages];
+  const cut = new Set<number>();
+  for (;;) {
+    let largest = -1;
+    let size = SMALLEST_CUT;
+    for (const [i, message] of out.entries()) {
+      if (message.role !== "tool" || !message.content) continue;
+      const tokens = estimateTokens([message]);
+      if (tokens > size) [largest, size] = [i, tokens];
+    }
+    if (largest === -1 || total <= budget) break;
+
+    // Take what is over off the largest, but leave it half: the next largest
+    // takes its share, so no one result is emptied to spare the others.
+    const keepTokens = Math.max(SMALLEST_CUT / 2, size - Math.max(total - budget, 0) - 60, Math.floor(size / 2));
+    const message = out[largest]!;
+    const text = withoutCutNote(message.content!);
+    const kept = text.slice(0, keepTokens * 4);
+    out[largest] = { ...message, content: `${kept}\n\n${cutNote(Math.round((text.length - kept.length) / 4))}` };
+    cut.add(largest);
+    const after = estimateTokens([out[largest]!]);
+    if (after >= size) break; // nothing more to gain
+    total -= size - after;
+  }
+  return { messages: cut.size > 0 ? out : messages, elided: cut.size };
+}
+
+const CUT_NOTE = /\n\n\[\.\.\. [\d.,\u00a0\u202f\s]+ tokens of this output were dropped by the ledger\. [^\]]*\]$/;
+
+function cutNote(dropped: number): string {
+  return (
+    `[... ${dropped.toLocaleString("en-US")} tokens of this output were dropped by the ledger. ` +
+    `Read it again with offset and limit if you need the rest.]`
+  );
+}
+
+/** A result cut twice says so once. */
+function withoutCutNote(content: string): string {
+  return content.replace(CUT_NOTE, "");
 }
 
 /** Prefix that marks a message the ledger wrote, so it is never taken for the user's own words. */
@@ -142,13 +207,21 @@ export const SUMMARY_MARK = "[Earlier in this session, summarised]";
  * paraphrase of "rename it to fooBar, not foo_bar" is how the wrong thing
  * gets built.
  */
-function latestRequest(messages: Message[], from: number, to: number): number {
+function latestRequest(messages: Message[], from: number, to: number): string | null {
   for (let i = to - 1; i >= from; i--) {
     const m = messages[i]!;
-    if (m.role === "user" && !isOnlyNote(m.content) && !(m.content ?? "").startsWith(SUMMARY_MARK)) return i;
+    if (m.role !== "user" || isOnlyNote(m.content)) continue;
+    const content = m.content ?? "";
+    if (!content.startsWith(SUMMARY_MARK)) return content;
+    // An earlier summary. The request pinned to it is still the latest one,
+    // and it has to outlive this folding too, or it survives one and not two.
+    const at = content.lastIndexOf(PIN_MARK);
+    if (at !== -1) return content.slice(at + PIN_MARK.length).replace(/^\n+/, "");
   }
-  return -1;
+  return null;
 }
+
+const PIN_MARK = "[What the user asked for most recently, word for word]";
 
 /**
  * One summarising request may hold this share of the window, leaving room for
@@ -204,6 +277,15 @@ export function chunkForSummary(messages: Message[], contextLimit: number): stri
   return chunks;
 }
 
+/** No one result over its share, and all of them together under the trigger. */
+function fitAll(messages: Message[], opts: LedgerOptions): { messages: Message[]; elided: number } {
+  const each = elideHugeToolResults(messages, opts.contextLimit);
+  const all = fitWithin(each.messages, Math.floor(opts.contextLimit * (opts.triggerRatio ?? DEFAULTS.triggerRatio)));
+  // A result cut by both is one result.
+  const elided = all.messages.filter((message, i) => message !== messages[i]).length;
+  return { messages: all.messages, elided };
+}
+
 const SUMMARY_PROMPT = [
   "Summarise the conversation so far for your own future reference.",
   "You are about to lose the detail, so keep what you would need to continue.",
@@ -229,13 +311,9 @@ export async function compact(
   opts: LedgerOptions,
 ): Promise<CompactResult> {
   const before = estimateTokens(messages);
-  const hasSystem = messages[0]?.role === "system";
-  const start = hasSystem ? 1 : 0;
-
   // The task itself is never folded away. Everything else can be summarised
-  // and still leave the agent able to continue; losing the sentence that said
-  // what to do cannot.
-  const anchor = messages[start]?.role === "user" ? start + 1 : start;
+  // and still leave the agent able to continue.
+  const anchor = headLength(messages);
 
   let keepRecent = opts.keepRecent ?? DEFAULTS.keepRecent;
   let cut = findCutPoint(messages, keepRecent, anchor);
@@ -255,15 +333,16 @@ export async function compact(
   const tail = messages.slice(cut);
 
   if (middle.length === 0) {
-    // Nothing old enough to summarise, but a single huge result may still be
-    // what is filling the window.
-    const trimmed = elideHugeToolResults(messages, opts.contextLimit);
+    // Nothing old enough to summarise, but the results of one turn may still
+    // be what is filling the window.
+    const trimmed = fitAll(messages, opts);
     return {
       messages: trimmed.elided > 0 ? trimmed.messages : messages,
       before,
       after: trimmed.elided > 0 ? estimateTokens(trimmed.messages) : before,
       summarised: 0,
       elided: trimmed.elided,
+      kept: 0,
     };
   }
 
@@ -282,21 +361,33 @@ export async function compact(
       ...(opts.onRetry ? { onRetry: opts.onRetry } : {}),
     });
     await opts.onTurn?.(turn);
+    // A summary that says nothing, or that a filter withheld, would stand in
+    // for everything it was made of. The conversation stays as it is instead;
+    // it can be tried again later.
+    if (!turn.content.trim() || turn.finishReason === "content_filter") {
+      const trimmed = fitAll(messages, opts);
+      return {
+        messages: trimmed.elided > 0 ? trimmed.messages : messages,
+        before,
+        after: trimmed.elided > 0 ? estimateTokens(trimmed.messages) : before,
+        summarised: 0,
+        elided: trimmed.elided,
+        kept: 0,
+        emptySummary: true,
+      };
+    }
     summaryText = turn.content;
   }
 
   const request = latestRequest(messages, anchor, cut);
-  const pinned =
-    request >= 0
-      ? `\n\n[What the user asked for most recently, word for word]\n\n${messages[request]!.content ?? ""}`
-      : "";
+  const pinned = request !== null ? `\n\n${PIN_MARK}\n\n${request}` : "";
   const summary: Message = {
     role: "user",
     content: `${SUMMARY_MARK}\n\n${summaryText}${pinned}`,
   };
-  // The tail is kept verbatim, so a huge result inside it is trimmed rather
+  // The tail is kept verbatim, so what is huge inside it is trimmed rather
   // than left to defeat the whole exercise.
-  const trimmed = elideHugeToolResults([...head, summary, ...tail], opts.contextLimit);
+  const trimmed = fitAll([...head, summary, ...tail], opts);
 
   return {
     messages: trimmed.messages,
@@ -304,5 +395,6 @@ export async function compact(
     after: estimateTokens(trimmed.messages),
     summarised: middle.length,
     elided: trimmed.elided,
+    kept: tail.length,
   };
 }

@@ -35,27 +35,50 @@ function sanitise(name: string): string {
  * missing or broken file means no MCP servers.
  */
 export async function loadMcpConfig(cwd: string): Promise<McpConfig> {
-  try {
-    const raw = await readFile(await projectFile(cwd, "mcp.json"), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    const servers = (parsed as Partial<McpConfig>)?.servers;
-    if (typeof servers !== "object" || servers === null) return { servers: {} };
+  return (await readMcpConfig(cwd)).config;
+}
 
-    const out: Record<string, McpServerConfig> = {};
-    for (const [name, value] of Object.entries(servers)) {
-      const config = value as Partial<McpServerConfig>;
-      if (typeof config?.command !== "string" || config.command.length === 0) continue;
-      out[name] = {
-        command: config.command,
-        ...(Array.isArray(config.args) ? { args: config.args.map(String) } : {}),
-        ...(config.env && typeof config.env === "object" ? { env: config.env } : {}),
-        ...(typeof config.cwd === "string" ? { cwd: config.cwd } : {}),
-      };
-    }
-    return { servers: out };
+/**
+ * The same, with what is wrong with the file in words. A file that cannot be
+ * used starts nothing, and a session that says nothing about it leaves the
+ * user wondering where their tools went.
+ */
+export async function readMcpConfig(cwd: string): Promise<{ config: McpConfig; problems: string[] }> {
+  const none: McpConfig = { servers: {} };
+  let raw: string;
+  try {
+    raw = await readFile(await projectFile(cwd, "mcp.json"), "utf8");
   } catch {
-    return { servers: {} };
+    return { config: none, problems: [] };
   }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    return { config: none, problems: [`it is not valid JSON (${(err as Error).message.replace(/\s+/g, " ")}), so none of its servers start`] };
+  }
+  const servers = (parsed as Partial<McpConfig> | null)?.servers;
+  if (typeof servers !== "object" || servers === null || Array.isArray(servers)) {
+    return { config: none, problems: ['it has no "servers" object, so nothing starts'] };
+  }
+
+  const out: Record<string, McpServerConfig> = {};
+  const problems: string[] = [];
+  for (const [name, value] of Object.entries(servers)) {
+    const config = value as Partial<McpServerConfig> | null;
+    if (typeof config?.command !== "string" || config.command.length === 0) {
+      problems.push(`server "${name}" has no "command" and is skipped`);
+      continue;
+    }
+    out[name] = {
+      command: config.command,
+      ...(Array.isArray(config.args) ? { args: config.args.map(String) } : {}),
+      ...(config.env && typeof config.env === "object" ? { env: config.env } : {}),
+      ...(typeof config.cwd === "string" ? { cwd: config.cwd } : {}),
+    };
+  }
+  return { config: { servers: out }, problems };
 }
 
 export interface McpConnectionError {

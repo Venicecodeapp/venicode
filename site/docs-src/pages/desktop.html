@@ -13,7 +13,7 @@
 <p>Then describe the change and press <b>Send</b>, or <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac). The app uses Venice's own pick for code. To use another model or privacy tier, open <b>Settings</b>. See <a href="/docs/models">Choose a model</a>.</p>
 
 <h2>Approvals</h2>
-<p>When the agent wants to change a file, run a command or read a web page, the app shows the diff, the command or the address and waits. There is no time limit and no default answer.</p>
+<p>When the agent wants to change a file, run a command, read a web page or search the web, the app shows the diff, the command, the address or the words and waits. There is no time limit and no default answer.</p>
 <ul>
   <li><b>Allow</b> lets it happen once.</li>
   <li><b>Always this session</b> also allows the same tool on the same file, or the same command, for the rest of the session.</li>
@@ -26,18 +26,23 @@
   <li><b>Plan first</b> makes the agent look around and answer with a plan, without changing anything. When you agree with it, press <b>Go ahead</b>. <a href="/docs/terminal#plan-first">More about plan mode</a>.</li>
   <li><b>Attach picture</b> sends a screenshot or a sketch with your message. You can also paste or drop one. The model has to be able to look at pictures.</li>
   <li><b>Undo changes</b> puts files back as they were before the last task that changed them. <a href="/docs/sessions#undo-a-task">What it covers</a>.</li>
+  <li><b>Save conversation</b> writes the session to a Markdown file you choose. <a href="/docs/sessions#save-a-conversation">What is in it</a>.</li>
 </ul>
 
 <h2>Sessions</h2>
 <p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one. To delete one for good, point at it and press <b>×</b>. Your project's files stay as they are.</p>
 <p>Continuing sends the earlier conversation again, with the model and tier in Settings now. If that tier is weaker than the one the session was recorded at, the app says so and sends nothing.</p>
 
+<h2>A spending limit</h2>
+<p>In <b>Settings</b>, type an amount in US dollars under <b>Spending limit for one session</b>. A session that has cost that much sends no further request. Empty means no limit. <a href="/docs/models#set-a-spending-limit">What it counts</a>.</p>
+
 <h2>Your key</h2>
 <p><b>Forget stored key</b> in <b>Settings</b> removes it again. The key is encrypted by your operating system before it is saved. If your system can't encrypt it, the app refuses to save it, and you can set <code>VENICE_API_KEY</code> instead.</p>
 
 <h2>What only the terminal has</h2>
 <ul>
-  <li>The built-in slash commands, such as <code>/charter</code> and <code>/ledger</code>. <a href="/docs/terminal#your-own-commands">Your own commands</a> work here too: type <code>/</code> to see them.</li>
+  <li>Most built-in slash commands, such as <code>/charter</code>, <code>/ledger</code> and <code>/compact</code>. <code>/init</code> and <a href="/docs/terminal#your-own-commands">your own commands</a> work here too: type <code>/</code> to see them.</li>
   <li>The <code>--yes</code>, <code>--unbound</code> and <code>--max-turns</code> options. A task in the app stops after 50 turns.</li>
+  <li><code>venicode --doctor</code>, which checks the setup.</li>
   <li>The update check. The app doesn't look for new versions.</li>
 </ul>
