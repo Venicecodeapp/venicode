@@ -72,7 +72,12 @@ venicode --delete 20261222-101500-3fa1
 <p>Its record is removed for good, and with it the copies that undo needs. Your project's files stay as they are.</p>
 
 <h2>When a conversation gets long</h2>
-<p>A model can only hold so much text at once. At about 75% of its window, venicode asks the model to summarise the older turns and sends that summary from then on. This is the <i>ledger</i>.</p>
+<p>A model can only hold so much text at once, and every request sends the whole conversation again. So venicode asks the model to summarise the older turns, and sends that summary from then on, when the conversation reaches about 75% of the model's window or 200,000 tokens, whichever comes first. This is the <i>ledger</i>.</p>
+<p>The second limit is about cost. Some models take a million tokens. Without it, nothing would be summarised before 750,000, and at that size a single step can cost more than a dollar. To choose another size, or to leave it to the window alone:</p>
+<pre>
+venicode --compact-at 400000
+venicode --compact-at window
+</pre>
 <ul>
   <li>Your first task and your latest request are kept word for word.</li>
   <li>The most recent turns are kept as they were.</li>
