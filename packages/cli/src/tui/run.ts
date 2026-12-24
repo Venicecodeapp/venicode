@@ -2,26 +2,33 @@ import React from "react";
 import { render, type RenderOptions } from "ink";
 import type { PrivacyTier } from "@venicode/venice";
 import { tierRank } from "@venicode/venice";
-import type { AgentEvent, ApprovalRequest } from "@venicode/core";
+import { visible, type AgentEvent, type ApprovalRequest } from "@venicode/core";
 import { App } from "./App.js";
-import { append, initialState, readyForNext, reduce, showChange, type Line, type TuiState } from "./render.js";
-import { applyKey, emptyInput, type InputState, type Key } from "./input.js";
+import { append, ctrlC, initialState, readyForNext, reduce, showChange, type Answer, type Line, type TuiState } from "./render.js";
+import { applyKey, emptyInput, paste, type InputState, type Key } from "./input.js";
 
 export interface TuiHandle {
   onEvent: (event: AgentEvent) => void;
   approve: (request: ApprovalRequest) => Promise<boolean>;
   setInterrupting: (value: boolean) => void;
-  /** Waits for the next thing the user types. Resolves null when they leave. */
+  /**
+   * Waits for the next thing the user sends. What was sent while the agent
+   * worked comes first, in the order it was typed. Resolves null when they leave.
+   */
   ask: () => Promise<string | null>;
-  /** The agent is working: the input box stops accepting keys. */
+  /** The agent is working: what is sent now waits until it is done. */
   setBusy: (value: boolean) => void;
+  /** Ctrl-C, from the keyboard or as a signal. */
+  ctrlC: () => void;
+  /** End a pending `ask` with null. False when nobody was asking. */
+  leave: () => boolean;
   say: (line: Line) => void;
   setModel: (model: string) => void;
   setTier: (tier: PrivacyTier) => void;
   setUsage: (wireTokens: number, contextLimit: number | null) => void;
   setPlan: (on: boolean) => void;
-  /** A new session, with nothing spent yet. */
-  setSession: (id: string) => void;
+  /** A new session, with nothing spent yet; null while there is none on record. */
+  setSession: (id: string | null) => void;
   /** What can follow a slash: suggested under the box, and finished by Tab. */
   setCommands: (commands: ReadonlyArray<{ name: string; about: string }>) => void;
   readonly balanceUsd: number | null;
@@ -41,10 +48,18 @@ export interface TuiOptions {
   plan?: boolean;
   /** Show an input box and let the user keep going. */
   interactive?: boolean;
+  /** Stop the task that is running. */
   onInterrupt?: () => void;
+  /** Leave: Ctrl-C a second time. */
+  onQuit?: () => void;
+  /** How long an approval prompt must be left alone before a key answers it. */
+  approvalQuietMs?: number;
   /** Streams to draw on instead of the process's own, for tests. */
   render?: Pick<RenderOptions, "stdout" | "stdin" | "patchConsole">;
 }
+
+/** How long after Ctrl-C at an empty prompt a second one leaves. */
+const QUIT_WINDOW_MS = 2000;
 
 /**
  * Mounts the ink app and hands back what the agent and the loop need.
@@ -57,12 +72,18 @@ export function startTui(opts: TuiOptions): TuiHandle {
   let state: TuiState = { ...initialState, costUsd: opts.costUsd ?? null };
   let input: InputState = emptyInput;
   let pending: ApprovalRequest | null = null;
-  let answer: ((value: "yes" | "no" | "always") => void) | null = null;
+  let answer: ((value: Answer) => void) | null = null;
   let waiting: ((value: string | null) => void) | null = null;
+  /** Sent while the agent was working, oldest first. */
+  let queue: string[] = [];
   let interrupting = false;
+  let quitHint: ReturnType<typeof setTimeout> | null = null;
+  /** The wait for a second Ctrl-C began with one that stopped a task. */
+  let afterInterrupt = false;
   let busy = false;
   let tier = opts.tier;
-  let model = opts.model;
+  // Names from the command line and from Venice's list are drawn like any other text from outside.
+  let model = visible(opts.model);
   let contextLimit = opts.contextLimit ?? null;
   let wireTokens: number | undefined;
   let ridotto = opts.ridotto;
@@ -82,16 +103,19 @@ export function startTui(opts: TuiOptions): TuiHandle {
       model,
       pending,
       interrupting,
+      quitHint: quitHint !== null,
       busy,
+      queued: queue.length,
       contextLimit,
       ...(opts.version ? { version: opts.version } : {}),
       ...(wireTokens !== undefined ? { wireTokens } : {}),
       ...(ridotto ? { ridotto } : {}),
       plan,
       commands,
-      ...(opts.interactive ? { input, onKey: handleKey } : {}),
-      ...(opts.onInterrupt ? { onInterrupt: opts.onInterrupt } : {}),
-      onAnswer: (value: "yes" | "no" | "always") => answer?.(value),
+      ...(opts.interactive ? { input, onKey: handleKey, onPaste: handlePaste } : {}),
+      ...(opts.onInterrupt ? { onInterrupt: handleCtrlC, onEscape: interrupt } : {}),
+      ...(opts.approvalQuietMs !== undefined ? { approvalQuietMs: opts.approvalQuietMs } : {}),
+      onAnswer: (value: Answer) => answer?.(value),
     });
   }
 
@@ -106,14 +130,80 @@ export function startTui(opts: TuiOptions): TuiHandle {
       waiting = null;
       return;
     }
+    // Ctrl-C is the session's, and is handled where the app catches it.
+    if (key.ctrl && text === "c") return;
     const result = applyKey(input, text, key, commands.map((command) => command.name));
     input = result.state;
-    if (result.submit !== undefined && waiting) {
-      const resolve = waiting;
-      waiting = null;
-      resolve(result.submit);
+    if (result.submit !== undefined) send(result.submit);
+    paint();
+  }
+
+  function handlePaste(text: string): void {
+    input = paste(input, text);
+    paint();
+  }
+
+  /** To whoever is waiting for a message; with the agent at work, onto the queue. */
+  function send(line: string): void {
+    if (!waiting) {
+      queue.push(line);
+      return;
+    }
+    const resolve = waiting;
+    waiting = null;
+    resolve(line);
+  }
+
+  /**
+   * Stop the task. What was queued behind it goes back into the box: somebody
+   * who stops the work wants to look, not to have the next message go out.
+   */
+  function interrupt(): void {
+    if (queue.length > 0) {
+      const back = [...queue, input.value].filter((text) => text !== "").join("\n");
+      input = { ...input, value: back, cursor: back.length, historyIndex: null };
+      queue = [];
+    }
+    opts.onInterrupt?.();
+    paint();
+  }
+
+  function handleCtrlC(): void {
+    const armed = quitHint !== null;
+    // Pressed twice to get out of a task: the task may have stopped between
+    // the two, and the second press still means what it meant. It does not
+    // turn into clearing a line that was typed while the task ran.
+    const typed = input.value !== "" && !(armed && afterInterrupt);
+    if (quitHint) clearTimeout(quitHint);
+    quitHint = null;
+
+    switch (ctrlC({ busy, interrupting, typed, armed })) {
+      case "interrupt":
+        interrupt();
+        arm(true);
+        return;
+      case "quit":
+        opts.onQuit?.();
+        return;
+      case "clear":
+        input = { ...input, value: "", cursor: 0, historyIndex: null };
+        break;
+      case "warn":
+        arm(false);
+        break;
     }
     paint();
+  }
+
+  /** For two seconds from now, one more Ctrl-C leaves. */
+  function arm(interrupted: boolean): void {
+    afterInterrupt = interrupted;
+    quitHint = setTimeout(() => {
+      quitHint = null;
+      paint();
+    }, QUIT_WINDOW_MS);
+    // The hint must not keep a finished process alive for its two seconds.
+    quitHint.unref();
   }
 
   return {
@@ -126,10 +216,12 @@ export function startTui(opts: TuiOptions): TuiHandle {
       const key = `${request.tool}:${request.target}`;
       if (sessionAllowed.has(key)) return true;
 
-      pending = request;
+      // The preview comes clean from core. The tool and its target are drawn
+      // next to it, so they are made visible on the same footing.
+      pending = { ...request, tool: visible(request.tool), target: visible(request.target) };
       state = showChange(state, request.preview);
       paint();
-      const choice = await new Promise<"yes" | "no" | "always">((resolve) => {
+      const choice = await new Promise<Answer>((resolve) => {
         answer = resolve;
       });
       pending = null;
@@ -141,10 +233,25 @@ export function startTui(opts: TuiOptions): TuiHandle {
     },
 
     ask() {
+      const next = queue.shift();
+      if (next !== undefined) {
+        paint();
+        return Promise.resolve(next);
+      }
       return new Promise<string | null>((resolve) => {
         waiting = resolve;
         paint();
       });
+    },
+
+    ctrlC: handleCtrlC,
+
+    leave() {
+      if (!waiting) return false;
+      const resolve = waiting;
+      waiting = null;
+      resolve(null);
+      return true;
     },
 
     setBusy(value) {
@@ -158,7 +265,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
     },
 
     setModel(next) {
-      model = next;
+      model = visible(next);
       paint();
     },
 
@@ -187,12 +294,13 @@ export function startTui(opts: TuiOptions): TuiHandle {
     },
 
     setCommands(next) {
-      commands = next;
+      // The line about a command comes from a file in the project.
+      commands = next.map((command) => ({ name: visible(command.name), about: visible(command.about) }));
       paint();
     },
 
     setSession(id) {
-      ridotto = id;
+      ridotto = id ?? undefined;
       state = { ...state, costUsd: null };
       paint();
     },
@@ -202,10 +310,9 @@ export function startTui(opts: TuiOptions): TuiHandle {
     },
 
     nextTask() {
+      // The box is left as it is: what was typed while the agent worked is
+      // still being written.
       state = readyForNext(state);
-      // The box is cleared but the history is not: pressing up should still
-      // reach what was typed two tasks ago.
-      input = { ...emptyInput, history: input.history };
       paint();
     },
 
@@ -219,6 +326,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
 
     async stop() {
       waiting?.(null);
+      if (quitHint) clearTimeout(quitHint);
       instance.unmount();
       await instance.waitUntilExit();
     },

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { userDir } from "@venicode/core";
+import { userDir, visible } from "@venicode/core";
 
 /**
  * Update check — the whole design in one place, because this is the only
@@ -101,7 +101,23 @@ export function formatNotice(notice: UpdateNotice): string {
     notice.kind === "new season"
       ? `A new season is out: venicode ${notice.latest} (you have ${notice.current}).`
       : `Errata available: venicode ${notice.latest} (you have ${notice.current}).`;
-  return notice.url ? `${headline}\n${notice.url}` : headline;
+  // Both were checked when they were read. This is the line that reaches the
+  // terminal, so it does not rely on that.
+  return visible(notice.url ? `${headline}\n${notice.url}` : headline);
+}
+
+/**
+ * A version is three numbers and nothing else. The manifest is text from the
+ * network, printed on a terminal: anything after the numbers could be an
+ * escape code, and a looser pattern would let it through.
+ */
+function versionOf(value: unknown): string | null {
+  return typeof value === "string" && /^v?\d+\.\d+\.\d+$/.test(value) ? value.replace(/^v/, "") : null;
+}
+
+/** A link is shown only if it is an https address made of printable characters. */
+function linkOf(value: unknown): string | undefined {
+  return typeof value === "string" && /^https:\/\/[\x21-\x7e]+$/.test(value) && URL.canParse(value) ? value : undefined;
 }
 
 /**
@@ -147,8 +163,9 @@ async function fetchManifest(
     const body: unknown = await response.json();
     if (typeof body !== "object" || body === null) return null;
     const { version, url } = body as { version?: unknown; url?: unknown };
-    if (typeof version !== "string" || !/^v?\d+\.\d+/.test(version)) return null;
-    return { latest: version.replace(/^v/, ""), ...(typeof url === "string" ? { url } : {}) };
+    const latest = versionOf(version);
+    const link = linkOf(url);
+    return latest === null ? null : { latest, ...(link ? { url: link } : {}) };
   } catch {
     return null; // offline, blocked, slow, malformed — all mean "no notice"
   } finally {
@@ -160,9 +177,13 @@ async function readCache(path: string): Promise<Cache | null> {
   try {
     const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { checkedAt, latest, url } = parsed as Partial<Cache>;
-    if (typeof checkedAt !== "number" || typeof latest !== "string") return null;
-    return { checkedAt, latest, ...(typeof url === "string" ? { url } : {}) };
+    // The cache is a file anyone can have written, an older venicode included:
+    // it is held to the same rules as the manifest it came from.
+    const { checkedAt, latest, url } = parsed as { checkedAt?: unknown; latest?: unknown; url?: unknown };
+    const version = versionOf(latest);
+    const link = linkOf(url);
+    if (typeof checkedAt !== "number" || version === null) return null;
+    return { checkedAt, latest: version, ...(link ? { url: link } : {}) };
   } catch {
     return null;
   }

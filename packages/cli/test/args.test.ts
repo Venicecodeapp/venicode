@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normaliseResume, parseCli } from "../src/args.js";
+import { normaliseResume, parseCli, parseCompactAt } from "../src/args.js";
 
 describe("parseCli", () => {
   it("accepts --no-update-check as documented", () => {
@@ -35,5 +35,33 @@ describe("parseCli", () => {
 
   it("leaves --resume=<id> alone", () => {
     expect(normaliseResume(["--resume=abc"])).toEqual(["--resume=abc"]);
+  });
+
+  it("takes a mistyped or shortened id as an id, so that it can be refused", () => {
+    for (const id of ["20261220-025634-ab1", "20261220-0256", "20261220", "025634-ab12", "20261220-025634-ab12x", "99999999-999999-zzzz"]) {
+      const parsed = parseCli(["--resume", id, "carry on"]);
+      expect(parsed.resumeId).toBe(id);
+      expect(parsed.positionals).toEqual(["carry on"]);
+    }
+  });
+
+  it("still reads words after a bare --resume as the task", () => {
+    for (const word of ["fix", "3 tests fail", "2fa", "12345", "v2-plan"]) {
+      const parsed = parseCli(["--resume", word]);
+      expect(parsed.resumeId).toBe("latest");
+      expect(parsed.positionals).toEqual([word]);
+    }
+  });
+});
+
+describe("--compact-at", () => {
+  it("takes a number of tokens, or the window alone", () => {
+    expect(parseCompactAt("400000")).toBe(400000);
+    expect(parseCompactAt("window")).toBe(Infinity);
+    expect(parseCli(["--compact-at", "window", "task"]).values["compact-at"]).toBe("window");
+  });
+
+  it("refuses everything else", () => {
+    for (const bad of ["", "0", "-5", "1.5", "200k", "abc", "1e6", "Infinity"]) expect(parseCompactAt(bad)).toBeNull();
   });
 });
