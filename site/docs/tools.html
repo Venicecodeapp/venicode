@@ -82,12 +82,13 @@
   <tr><td><code>search</code></td><td>Searches the web</td><td>Asks</td></tr>
 </table></div>
 <p>It can’t open a picture by itself. You can <a href="/docs/terminal#send-a-picture">send it a picture</a>. You can add tools with <a href="/docs/mcp">MCP servers</a>.</p>
+<p>A model may ask for several tools in one step. They run in the order it asked for them. Requests that only look, such as three reads in a row, run at the same time. Anything that changes something runs alone, in its place, so a read that comes after an edit sees the edited file.</p>
 
 <h2 id="reading-and-searching">Reading and searching <a class="anchor" href="#reading-and-searching" aria-label="Link to this section">#</a></h2>
 <ul>
   <li><code>read</code> returns up to 2,000 lines at a time, and long lines are cut at 2,000 characters. Files over 5 MB are read in parts. Binary files are refused.</li>
   <li><code>glob</code> returns up to 500 paths, the most recently changed first.</li>
-  <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines, with the lines around them if the agent asks. It searches a folder or a single file. It skips binary files, files over 2 MB, and files that hold secrets.</li>
+  <li><code>grep</code> takes a JavaScript regular expression and returns up to 200 matching lines, with the lines around them if the agent asks. It searches a folder or a single file. It skips binary files, files over 2 MB, and files that hold secrets. A pattern that takes more than five seconds to match is stopped, and the agent is told to simplify it.</li>
   <li>Both searches skip folders such as <code>node_modules</code>, <code>.git</code>, <code>dist</code>, <code>build</code>, <code>target</code>, <code>vendor</code> and Python environments. They also skip your recorded sessions.</li>
   <li>In a Git repository they also leave out what your <code>.gitignore</code> leaves out. The agent can still search such a folder by naming it, and it is told so when a search finds nothing.</li>
 </ul>

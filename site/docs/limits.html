@@ -86,9 +86,19 @@
 </ul>
 <h3 id="everyday-use">Everyday use <a class="anchor" href="#everyday-use" aria-label="Link to this section">#</a></h3>
 <ul>
+  <li>Commands that keep running, such as a development server. A command ends within ten minutes, or is stopped.</li>
+  <li>Going back to an earlier message in a conversation. <a href="/docs/sessions#undo-a-task">Undo</a> puts files back, a task at a time, and leaves the conversation as it is.</li>
+  <li>Notebooks. The agent sees a <code>.ipynb</code> file as plain JSON.</li>
   <li>Undoing what a command did. <a href="/docs/sessions#undo-a-task">Undo</a> covers the files the agent wrote itself.</li>
   <li>More than one agent changing files at a time. <a href="/docs/tools#sending-a-helper">Helpers</a> only look.</li>
   <li>Plug-ins for code editors.</li>
+</ul>
+
+<h2 id="what-the-safety-rules-can-t-promise">What the safety rules can’t promise <a class="anchor" href="#what-the-safety-rules-can-t-promise" aria-label="Link to this section">#</a></h2>
+<ul>
+  <li>Commands aren’t run in a sandbox. Once you approve one, it can do what you can do.</li>
+  <li>The rule that keeps secrets out of commands reads the text of the command. A script can still open a file the command doesn’t name.</li>
+  <li>What the agent reads goes to the model at the tier you chose, including any secret in a file whose name doesn’t give it away.</li>
 </ul>
 
 <h2 id="help-out">Help out <a class="anchor" href="#help-out" aria-label="Link to this section">#</a></h2>
@@ -109,6 +119,7 @@
     <ul>
       <li><a href="#what-has-been-tested">What has been tested</a></li>
       <li><a href="#not-built-yet">Not built yet</a></li>
+      <li><a href="#what-the-safety-rules-can-t-promise">What the safety rules can’t promise</a></li>
       <li><a href="#help-out">Help out</a></li>
     </ul>
   </nav>

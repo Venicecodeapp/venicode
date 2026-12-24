@@ -556,7 +556,19 @@ export class Agent {
     // single turn to save nothing. So wait until the conversation has grown
     // meaningfully since the last attempt. Unless it no longer fits at all:
     // then waiting means a refused request, and every request after it.
-    if (!force && fits && this.compactedAt !== null && tokens < this.compactedAt * 1.2) return false;
+    if (!force && this.compactedAt !== null && tokens < this.compactedAt * 1.2) {
+      if (fits) return false;
+      // It was folded a moment ago and still does not fit. Another summary
+      // would fold the same turns again to save nothing, so only the largest
+      // results are cut, which costs no request. When even that changes
+      // nothing, what is left is as small as it gets.
+      const trigger = Math.floor(contextLimit * (this.opts.ledger?.triggerRatio ?? 0.75));
+      const cut = fitWithin(this.wire, trigger);
+      if (cut.elided === 0) return false;
+      await this.takeUp({ messages: cut.messages, before: tokens, after: estimateTokens(cut.messages), summarised: 0, elided: cut.elided, kept: 0 }, this.wire);
+      this.emit({ type: "ledger", before: tokens, after: estimateTokens(cut.messages), summarised: 0, elided: cut.elided });
+      return true;
+    }
 
     let result: CompactResult;
     try {

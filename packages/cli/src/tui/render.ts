@@ -67,6 +67,7 @@ export interface TuiState {
   turns: number;
   costUsd: number | null;
   balanceUsd: number | null;
+  balanceDiem: number | null;
   /** Set once the run is over. */
   finished: null | StopReason;
   ledger: null | { before: number; after: number; summarised: number };
@@ -80,6 +81,7 @@ export const initialState: TuiState = {
   turns: 0,
   costUsd: null,
   balanceUsd: null,
+  balanceDiem: null,
   finished: null,
   ledger: null,
 };
@@ -115,7 +117,7 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
       return append(state, { kind: "note", text: event.text });
 
     case "usage":
-      return { ...state, costUsd: event.costUsd, balanceUsd: event.balanceUsd ?? state.balanceUsd };
+      return { ...state, costUsd: event.costUsd, balanceUsd: event.balanceUsd ?? state.balanceUsd, balanceDiem: event.balanceDiem ?? state.balanceDiem };
 
     case "tool-start": {
       // Flush whatever the assistant said before it reached for a tool, so

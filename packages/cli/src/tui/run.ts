@@ -32,6 +32,7 @@ export interface TuiHandle {
   /** What can follow a slash: suggested under the box, and finished by Tab. */
   setCommands: (commands: ReadonlyArray<{ name: string; about: string }>) => void;
   readonly balanceUsd: number | null;
+  readonly balanceDiem: number | null;
   nextTask: () => void;
   stop: () => Promise<void>;
 }
@@ -307,6 +308,9 @@ export function startTui(opts: TuiOptions): TuiHandle {
 
     get balanceUsd() {
       return state.balanceUsd;
+    },
+    get balanceDiem() {
+      return state.balanceDiem;
     },
 
     nextTask() {

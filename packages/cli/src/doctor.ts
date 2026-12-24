@@ -132,8 +132,9 @@ export async function examine(opts: DoctorOptions): Promise<Check[]> {
 
   if (key && models) {
     try {
-      const { balanceUsd } = await client.checkKey();
-      checks.push(ok("Account", balanceUsd === null ? "the key works" : `the key works; balance ${dollars(balanceUsd)}`));
+      const { balanceUsd, balanceDiem } = await client.checkKey();
+      const diem = balanceDiem === undefined ? "" : `, DIEM ${balanceDiem.toFixed(2)}`;
+      checks.push(ok("Account", balanceUsd === null ? `the key works${diem}` : `the key works; balance ${dollars(balanceUsd)}${diem}`));
     } catch (err) {
       checks.push(
         err instanceof VeniceHttpError && err.isAuth

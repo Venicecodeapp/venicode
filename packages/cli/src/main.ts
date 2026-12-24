@@ -616,6 +616,7 @@ export async function main(argv: string[]): Promise<number> {
           compacted: agent.compacted,
           costUsd: agent.costUsd,
           balanceUsd: tui!.balanceUsd,
+          balanceDiem: tui!.balanceDiem,
           contextLimit: contextLimit ?? null,
           compactAt,
           model,

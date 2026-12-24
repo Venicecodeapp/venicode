@@ -257,7 +257,7 @@ There is no one there. Only the source.
 `@venicode/core` must be testable with no terminal, `@venicode/venice` with no agent.
 
 ```bash
-pnpm test          # 484 tests, no network, no API key
+pnpm test          # 783 tests, no network, no API key
 pnpm harness       # 10 task scenarios, the whole agent end to end
 ```
 

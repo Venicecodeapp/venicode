@@ -23,6 +23,8 @@ export interface CommandContext {
   costUsd: number | null;
   /** The account's balance when Venice last mentioned it. */
   balanceUsd: number | null;
+  /** What is left of the day's DIEM, when Venice says. */
+  balanceDiem?: number | null;
   contextLimit: number | null;
   /** The size in tokens at which older turns are folded whatever the window; Infinity for the window alone. */
   compactAt: number;
@@ -240,7 +242,7 @@ function describeCharter(charter: Charter): string {
   return lines.join("\n");
 }
 
-function describeCost({ costUsd, balanceUsd, maxCostUsd }: CommandContext): string {
+function describeCost({ costUsd, balanceUsd, balanceDiem, maxCostUsd }: CommandContext): string {
   const lines = [
     costUsd === null
       ? "Nothing has been charged yet, or the model has no listed price."
@@ -248,6 +250,7 @@ function describeCost({ costUsd, balanceUsd, maxCostUsd }: CommandContext): stri
   ];
   if (maxCostUsd !== null) lines.push(`Its limit: ${dollars(maxCostUsd)} (/budget changes it)`);
   if (balanceUsd !== null) lines.push(`Venice balance before the last request: ${dollars(balanceUsd)}`);
+  if (balanceDiem != null) lines.push(`DIEM left before the last request: ${balanceDiem.toFixed(2)}`);
   return lines.join("\n");
 }
 

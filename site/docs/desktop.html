@@ -74,10 +74,10 @@
 <p>Until it is set up, the app shows three steps:</p>
 <ol>
   <li><b>See it work.</b> Press <b>Run the demo</b>. It needs no key and works in a throwaway folder, so you can see an approval before anything of yours is involved.</li>
-  <li><b>Add your Venice API key.</b> Paste it and press <b>Check and save</b>. The app asks Venice whether the key works before it stores it.</li>
-  <li><b>Choose your project.</b> Pick the folder the agent should work in.</li>
+  <li><b>Add your Venice API key.</b> Paste it and press <b>Check and save</b>. The app asks Venice whether the key works before it stores it. A key Venice refuses is not stored. If Venice can’t be reached, the key is stored without the check, and the app says so.</li>
+  <li><b>Choose your project.</b> Pick the folder the agent should work in. If you pick your home folder, or a folder that holds it, the app warns you: the agent works on everything inside.</li>
 </ol>
-<p>Then describe the change and press <b>Send</b>, or <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac). The app uses Venice’s own pick for code. To use another model or privacy tier, open <b>Settings</b>. See <a href="/docs/models">Choose a model</a>.</p>
+<p>Then describe the change and press <kbd>Enter</kbd> or <b>Send</b>. <kbd>Shift</kbd> <kbd>Enter</kbd> starts a new line, and the box grows with what you write. <kbd>Ctrl</kbd> <kbd>Enter</kbd> (<kbd>⌘</kbd> <kbd>Enter</kbd> on a Mac) sends too. A message you send before the key and the folder are there is kept in the box, and the app says what is missing. The app uses Venice’s own pick for code. To use another model or privacy tier, open <b>Settings</b>. See <a href="/docs/models">Choose a model</a>.</p>
 
 <h2 id="approvals">Approvals <a class="anchor" href="#approvals" aria-label="Link to this section">#</a></h2>
 <p>When the agent wants to change a file, run a command, read a web page or search the web, the app shows the diff, the command, the address or the words and waits. There is no time limit and no default answer.</p>
@@ -86,7 +86,12 @@
   <li><b>Always this session</b> also allows the same tool on the same file, or the same command, for the rest of the session.</li>
   <li><b>Deny</b> refuses. The agent is told, and should ask you what to do instead.</li>
 </ul>
-<p><b>Stop</b> ends the task. Changes it already made stay in your files.</p>
+<p>A long command is shown whole. Where it holds a long run of spaces or blank lines, a mark says how many were there, and when it does not fit, a line under it says how much is below. <kbd>Esc</kbd> answers <b>Deny</b>.</p>
+<p><b>Stop</b> ends the task, also while it is still starting. Changes it already made stay in your files. Closing the window or quitting the app stops the task too. What you type while a task runs stays in the box until it has ended.</p>
+<p>If a project brings its own <a href="/docs/mcp">MCP servers</a>, the app asks once whether to start them. <b>Don’t start</b> holds until the project’s <code>.venicode/mcp.json</code> changes or you open the app again.</p>
+
+<h2 id="notifications">Notifications <a class="anchor" href="#notifications" aria-label="Link to this section">#</a></h2>
+<p>When the window is not in front, the app sends a system notification when the agent waits for your answer, and when a task ends. The first names the tool and the file, command or address. Neither shows what is in a file. A task you stopped sends none.</p>
 
 <h2 id="plan-pictures-and-undo">Plan, pictures and undo <a class="anchor" href="#plan-pictures-and-undo" aria-label="Link to this section">#</a></h2>
 <ul>
@@ -97,7 +102,7 @@
 </ul>
 
 <h2 id="sessions">Sessions <a class="anchor" href="#sessions" aria-label="Link to this section">#</a></h2>
-<p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one. To delete one for good, point at it and press <b>×</b>. Your project’s files stay as they are.</p>
+<p>Past sessions for the chosen folder are listed under <b>Ridotti</b>. Click one to read it and carry on. <b>New</b> starts a fresh one. A session that <a href="/docs/sessions#sessions-that-came-with-the-project">came with the project</a> is marked as not made on this computer. To delete one for good, point at it and press <b>×</b>. Your project’s files stay as they are.</p>
 <p>Continuing sends the earlier conversation again, with the model and tier in Settings now. If that tier is weaker than the one the session was recorded at, the app says so and sends nothing.</p>
 
 <h2 id="a-spending-limit">A spending limit <a class="anchor" href="#a-spending-limit" aria-label="Link to this section">#</a></h2>
@@ -129,6 +134,7 @@
     <ul>
       <li><a href="#first-run">First run</a></li>
       <li><a href="#approvals">Approvals</a></li>
+      <li><a href="#notifications">Notifications</a></li>
       <li><a href="#plan-pictures-and-undo">Plan, pictures and undo</a></li>
       <li><a href="#sessions">Sessions</a></li>
       <li><a href="#a-spending-limit">A spending limit</a></li>
