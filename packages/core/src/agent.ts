@@ -6,6 +6,7 @@ import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
+import { gitLookProblem } from "./gitlook.js";
 import { compact, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
@@ -638,10 +639,16 @@ export class Agent {
     }
 
     const { target, context } = this.targetOf(tool.name, parsed.data);
+    if (tool.name === "bash" && this.charter.onlyLooks(target)) {
+      const unsafeLook = await gitLookProblem(this.opts.cwd, target);
+      if (unsafeLook) context.unsafeLook = unsafeLook;
+    }
+    /** A command that looks and changes nothing, here as well as in general. */
+    const onlyLooks = tool.name === "bash" && this.charter.onlyLooks(target) && !context.unsafeLook;
     const label = searchLabel(tool.name, target, parsed.data);
     this.emit({ type: "tool-start", name: tool.name, target, ...(label ? { label } : {}), input: parsed.data });
 
-    if (this.planning && tool.mutates && !(tool.name === "bash" && this.charter.onlyLooks(target))) {
+    if (this.planning && tool.mutates && !onlyLooks) {
       this.emit({ type: "permission", name: tool.name, target, decision: "deny" });
       const msg =
         `Error: plan mode is on, so ${tool.name} did not run.\n` +
@@ -667,6 +674,8 @@ export class Agent {
 
     if (decision === "ask") {
       const preview = await buildPreview(tool.name, parsed.data, this.opts.cwd);
+      // Said with the question, or it would look like venicode forgot its own rules.
+      if (context.unsafeLook) preview.body = `${preview.body}\n\n${context.unsafeLook}`;
       const ok = await this.ask({ tool: tool.name, target, input: parsed.data, preview });
       if (!ok) {
         if (tool.name === "bash") this.commandRefused = true;
@@ -682,10 +691,10 @@ export class Agent {
       const execute = (): Promise<string> => tool.execute(parsed.data, this.ctx);
       // Files are recorded one by one as they are written. What a command or
       // somebody else's tool changes, nobody can say.
-      const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !(tool.name === "bash" && this.charter.onlyLooks(target));
+      const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !onlyLooks;
       const changes = this.opts.daybook?.changes;
       const result = await (unknown && changes ? changes.around(execute) : execute());
-      if (tool.name === "bash" && !this.charter.onlyLooks(target)) this.unchecked = false;
+      if (tool.name === "bash" && !onlyLooks) this.unchecked = false;
       if (tool.name === "write" || tool.name === "edit") {
         if (!PROSE.test(target)) this.unchecked = true;
         // Running the same test after a change is not going round in circles.

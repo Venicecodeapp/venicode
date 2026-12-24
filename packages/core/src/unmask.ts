@@ -3,6 +3,7 @@ import { structuredPatch } from "diff";
 import { resolvePath, displayPath } from "./tools/paths.js";
 import { addressOf } from "./tools/fetch.js";
 import { keepLineEndings, replacePassage } from "./tools/text.js";
+import { visible } from "./visible.js";
 
 export type DiffKind = "add" | "del" | "ctx" | "hunk" | "meta";
 
@@ -31,11 +32,19 @@ const MAX_DIFF_LINES = 120;
  * world should reach them as "write: src/app.ts?" with no visible content:
  * an approval you cannot inspect is not consent.
  */
-export async function buildPreview(
-  tool: string,
-  input: unknown,
-  cwd: string,
-): Promise<Preview> {
+export async function buildPreview(tool: string, input: unknown, cwd: string): Promise<Preview> {
+  const preview = await describe(tool, input, cwd);
+  // Everything in it came from the model or from a file. It is shown as it is
+  // written, never as a terminal would act on it.
+  return {
+    title: visible(preview.title),
+    body: visible(preview.body),
+    diff: preview.diff.map((line) => ({ kind: line.kind, text: visible(line.text) })),
+    stats: preview.stats,
+  };
+}
+
+async function describe(tool: string, input: unknown, cwd: string): Promise<Preview> {
   const data = (input ?? {}) as Record<string, unknown>;
 
   if (tool === "bash") {

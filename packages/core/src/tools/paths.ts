@@ -31,12 +31,38 @@ export function toSlash(p: string): string {
  */
 export function realPath(abs: string): string {
   try {
-    return realpathSync(abs);
+    return onDisk(abs);
   } catch {
     const parent = dirname(abs);
     if (parent === abs) return abs;
     return join(realPath(parent), basename(abs));
   }
+}
+
+/**
+ * Resolved by the system itself, so the name comes back as the disk has it.
+ * Node's own walk keeps the letters that were typed, and on macOS and Windows
+ * more than one spelling opens a file: `server.\u212Aey` (a Kelvin sign) is
+ * server.key, `.\u017Fsh` (a long s) is .ssh. A rule about names has to see
+ * the name that was opened.
+ */
+function onDisk(abs: string): string {
+  try {
+    return realpathSync.native(abs);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") throw err;
+    // A drive the system call cannot name (some network and RAM disks on Windows).
+    return realpathSync(abs);
+  }
+}
+
+/**
+ * A name as a filesystem that ignores case would take it: compatibility
+ * forms and case folded away. For matching rules only, never for opening.
+ */
+export function foldName(path: string): string {
+  return path.normalize("NFKC").toUpperCase().toLowerCase();
 }
 
 /** Is `abs` the project folder or somewhere inside it? Both sides real paths. */

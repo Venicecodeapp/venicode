@@ -30,4 +30,7 @@ export { scrubEnv } from "./tools/env.js";
 export { currentShell, describeShell, findShell } from "./tools/shell.js";
 export type { Shell } from "./tools/shell.js";
 export { git } from "./tools/git.js";
+export { visible } from "./visible.js";
+export type { VisibleOptions } from "./visible.js";
+export { gitLookProblem, SecretDiffFilter } from "./gitlook.js";
 export { APP_NAME, APP_DIR, LEGACY_APP_DIR, userDir, migrateUserDir, projectFile, migrateProjectSessions } from "./appdir.js";
