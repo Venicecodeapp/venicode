@@ -20,6 +20,7 @@ import {
 } from "@venicode/venice";
 import {
   Agent,
+  DEFAULT_COMPACT_AT,
   Charter,
   Daybook,
   DEFAULT_TOOLS,
@@ -54,7 +55,7 @@ import { dollars } from "./tui/render.js";
 import { clip } from "./tui/width.js";
 import { readPiped } from "./stdin.js";
 import { COMMANDS, isCommand, runCommand } from "./commands.js";
-import { parseCli } from "./args.js";
+import { parseCompactAt, parseCli } from "./args.js";
 import { describeModels } from "./models.js";
 import { describeChecks, examine } from "./doctor.js";
 
@@ -83,6 +84,7 @@ Options
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
   --max-cost <usd>   stop once the session has cost this much, for example 2.50
+  --compact-at <n>   fold older turns at n tokens (default: 200000), or "window"
   --plan             plan first: look around, change nothing, answer with a plan
   --image <path>     send a picture with the task (repeat for more)
   --yes              approve every tool call (hard denials still apply)
@@ -172,8 +174,17 @@ export async function main(argv: string[]): Promise<number> {
   // Carrying on with another session instead would be acting on the wrong one.
   const named = resumeId !== null && resumeId !== "latest";
   const reopened = resumeId === null && !values.undo && !values.export ? null : await sessionFor(cwd, resumeId ?? "latest");
+  held = reopened;
   if (named && !reopened) {
     process.stderr.write(`${red(`No session "${visible(resumeId)}" here.`)} ${dim("Try venicode --sessions")}\n`);
+    return 1;
+  }
+  // Sessions that came with the project are never carried on unnamed: they are
+  // somebody else's conversation. Say that they are there, and how to pick one.
+  if (resumeId === "latest" && !reopened && (await Daybook.list(cwd)).some((session) => session.foreign)) {
+    process.stderr.write(
+      `${red("The only sessions here were not made on this computer.")} ${dim("To carry one on, name it: venicode --resume <id>. venicode --sessions lists them.")}\n`,
+    );
     return 1;
   }
 
@@ -198,6 +209,16 @@ export async function main(argv: string[]): Promise<number> {
       process.stderr.write(`${red("--max-cost takes an amount in US dollars, for example 2.50.")}\n`);
       return 2;
     }
+  }
+
+  let compactAt = DEFAULT_COMPACT_AT;
+  if (values["compact-at"] !== undefined) {
+    const size = parseCompactAt(values["compact-at"]);
+    if (size === null) {
+      process.stderr.write(`${red("--compact-at takes a number of tokens above zero, for example 400000, or the word window.")}\n`);
+      return 2;
+    }
+    compactAt = size;
   }
 
   let maxTurns: number | undefined;
@@ -292,7 +313,8 @@ export async function main(argv: string[]): Promise<number> {
   let tier: PrivacyTier = requestedTier ?? recordedTier ?? "private";
   let client = demo ? createReplayClient(demoScript()) : new VeniceClient({ apiKey, tier });
 
-  let chosenModel = values.model ?? reopened?.info.model ?? null;
+  // A session whose description had to be rebuilt has no model on record.
+  let chosenModel = values.model ?? (reopened?.info.model || null);
   let contextLimit: number | undefined;
   let maxImages: number | undefined;
   let effort: string | null = values.effort ?? null;
@@ -388,6 +410,7 @@ export async function main(argv: string[]): Promise<number> {
   } else if (task) {
     daybook = await Daybook.create(cwd, { cwd, model, tier, task: about(task) });
   }
+  held = daybook;
 
   // MCP servers from .venicode/mcp.json. One that will not start is reported and
   // skipped; the session continues with the tools that did come up.
@@ -429,7 +452,13 @@ export async function main(argv: string[]): Promise<number> {
     // At the prompt the session ends the way /exit ends it, and tidies up.
     // In the middle of a task there is nothing to wait for: it was asked to
     // stop once already and has not.
-    if (!tuiRef?.leave()) process.exit(130);
+    if (tuiRef?.leave()) return;
+    // The session's lock and the MCP servers are let go first, but only for a
+    // moment: somebody who pressed Ctrl-C twice is not kept waiting.
+    void Promise.race([
+      Promise.allSettled([held?.close(), mcp.close()]),
+      new Promise((done) => setTimeout(done, QUIT_PATIENCE_MS)),
+    ]).then(() => process.exit(130));
   };
   // In the full-screen interface Ctrl-C arrives as a key and the interface
   // decides what it means. A signal sent from outside is treated the same.
@@ -471,6 +500,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(daybook ? { daybook } : {}),
       cacheKey,
       ...(maxTurns !== undefined ? { maxTurns } : {}),
+      compactAt,
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(maxImages !== undefined ? { maxImages } : {}),
       ...(effort !== null ? { effort } : {}),
@@ -502,6 +532,7 @@ export async function main(argv: string[]): Promise<number> {
       if (!daybook) {
         // The first message of a session: this is where it starts to exist.
         daybook = await Daybook.create(cwd, { cwd, model, tier, task: about(shown) });
+        held = daybook;
         agent = makeAgent();
         tui?.setSession(daybook.id);
       }
@@ -512,6 +543,14 @@ export async function main(argv: string[]): Promise<number> {
       // One failed task must not end the session: say what happened and give
       // the prompt back.
       const message = (err as Error).message;
+      // Another venicode is writing this session. Nothing said here would be
+      // recorded, so the session ends with the reason as it was given.
+      if (message.startsWith(OPEN_ELSEWHERE)) {
+        // The terminal is handed back first, so that the reason is readable.
+        await tui?.stop();
+        await mcp.close();
+        throw err;
+      }
       if (tui) tui.say({ kind: "warning", text: message });
       else process.stderr.write(`\n${red(visible(message))}\n`);
       return { messages: agent.messages, turns, reason: "aborted", finalText: "", usage: null };
@@ -578,6 +617,7 @@ export async function main(argv: string[]): Promise<number> {
           costUsd: agent.costUsd,
           balanceUsd: tui!.balanceUsd,
           contextLimit: contextLimit ?? null,
+          compactAt,
           model,
           tier,
           version: VERSION,
@@ -741,7 +781,9 @@ export async function main(argv: string[]): Promise<number> {
           // A new ridotto rather than a rewritten one: the old daybook stays
           // on disk exactly as it was written. The new one begins with the
           // next message, as the first one did.
+          await daybook?.close();
           daybook = null;
+          held = null;
           cacheKey = randomUUID();
           agent = makeAgent();
           tui!.setUsage(0, contextLimit ?? null);
@@ -755,6 +797,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   await mcp.close();
+  await held?.close();
   // Read here because TypeScript cannot see that a task, run inside a function, sets it.
   const recorded = daybook as Daybook | null;
   if (tui) await tui.stop();
@@ -772,6 +815,15 @@ export async function main(argv: string[]): Promise<number> {
   if (quit) return 130;
   return last === null || last.reason === "stop" ? 0 : 1;
 }
+
+/** The session this process has open, so that every way out can let go of it. */
+let held: Daybook | null = null;
+
+/** How long the second Ctrl-C waits for the session and the MCP servers to close. */
+const QUIT_PATIENCE_MS = 300;
+
+/** How core begins the message for a session that another venicode is writing. */
+const OPEN_ELSEWHERE = "This session is open in another venicode";
 
 async function isFolder(path: string): Promise<boolean> {
   return stat(path).then((found) => found.isDirectory(), () => false);
@@ -827,7 +879,7 @@ async function listSessions(cwd: string): Promise<number> {
   for (const s of sessions) {
     const when = new Date(s.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
     process.stdout.write(
-      `${bold(visible(s.id))}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${oneLine(s.task, 60)}\n`,
+      `${bold(visible(s.id))}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${oneLine(s.task, 60)}${s.foreign ? dim("  (not made on this computer)") : ""}\n`,
     );
   }
   return 0;
@@ -880,10 +932,16 @@ function isEntrypoint(): boolean {
 
 if (isEntrypoint() || process.env.VENICODE_FORCE_MAIN) {
   main(process.argv.slice(2))
-    .then((code) => process.exit(code))
     .catch((err) => {
-      process.stderr.write(`${red("venicode failed:")} ${visible((err as Error).message)}\n`);
-      process.exit(1);
+      const message = visible((err as Error).message);
+      // A session held by another venicode explains itself: it is printed as it is.
+      process.stderr.write(message.startsWith(OPEN_ELSEWHERE) ? `${red(message)}\n` : `${red("venicode failed:")} ${message}\n`);
+      return 1;
+    })
+    // Whichever way it ended, the session is given up before the process goes.
+    .then(async (code) => {
+      await held?.close().catch(() => {});
+      process.exit(code);
     });
 }
 

@@ -110,6 +110,10 @@ export function reduce(state: TuiState, event: AgentEvent): TuiState {
     case "nudge":
       return { ...append(state, { kind: "note", text: nudgeNote(event.why) }), thinking: false };
 
+    // Something the agent did that the user did not ask for, said in passing.
+    case "notice":
+      return append(state, { kind: "note", text: event.text });
+
     case "usage":
       return { ...state, costUsd: event.costUsd, balanceUsd: event.balanceUsd ?? state.balanceUsd };
 

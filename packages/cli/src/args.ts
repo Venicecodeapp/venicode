@@ -16,6 +16,7 @@ export const OPTIONS = {
   cwd: { type: "string" },
   "max-turns": { type: "string" },
   "max-cost": { type: "string" },
+  "compact-at": { type: "string" },
   image: { type: "string", multiple: true },
   plan: { type: "boolean", default: false },
   undo: { type: "boolean", default: false },
@@ -79,4 +80,10 @@ export function parseCli(argv: string[]) {
     resumeId: values.resume === "" ? "latest" : values.resume ?? null,
     updateCheck: !values["no-update-check"],
   };
+}
+
+/** `--compact-at`: a number of tokens, or "window" to fold by the model's window alone. Null for anything else. */
+export function parseCompactAt(value: string): number | null {
+  if (value.trim().toLowerCase() === "window") return Infinity;
+  return /^[1-9]\d*$/.test(value.trim()) ? Number(value.trim()) : null;
 }

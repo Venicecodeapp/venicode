@@ -58,6 +58,9 @@ export function renderEvent(event: AgentEvent): void {
     case "nudge":
       process.stdout.write(`\n${dim(`⎯ ${nudgeNote(event.why)}`)}\n`);
       break;
+    case "notice":
+      process.stdout.write(`\n${dim(`⎯ ${visible(event.text)}`)}\n`);
+      break;
     case "ledger": {
       const what = [
         event.summarised > 0 ? `folded ${event.summarised} older messages` : null,

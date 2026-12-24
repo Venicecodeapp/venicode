@@ -855,6 +855,20 @@ describe("the session at the keyboard", () => {
     await tui.stop();
   });
 
+  it("leaves on a second Ctrl-C even when the task stopped in between", async () => {
+    const { tui, type, press, calls } = session();
+    tui.setBusy(true);
+    await type("typed meanwhile");
+    await press(CTRL_C);
+    // The task ends at once, before the second press arrives.
+    tui.setBusy(false);
+    tui.nextTask();
+    void tui.ask();
+    await press(CTRL_C);
+    expect(calls).toEqual({ interrupts: 1, quits: 1 });
+    await tui.stop();
+  });
+
   it("stops the task on Esc, and never leaves on it", async () => {
     const { tui, press, calls } = session();
     tui.setBusy(true);
@@ -938,6 +952,19 @@ describe("the session at the keyboard", () => {
     await wait(30);
     expect(screen()).not.toContain("ridotto");
     await tui.stop();
+  });
+});
+
+describe("a notice from the agent", () => {
+  it("becomes a dim line in the scrollback, and takes the answer so far with it", () => {
+    const state = fold([
+      { type: "text", text: "Reading." },
+      { type: "notice", text: "older turns were folded\u001b[2J" },
+    ]);
+    expect(state.done).toEqual([
+      { kind: "text", text: "Reading." },
+      { kind: "note", text: "older turns were folded\u241b[2J" },
+    ]);
   });
 });
 

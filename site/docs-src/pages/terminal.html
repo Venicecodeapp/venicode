@@ -7,9 +7,10 @@
   <tr><th>Command</th><th>What happens</th></tr>
   <tr><td><code>venicode</code></td><td>Opens a session and waits for your first task.</td></tr>
   <tr><td><code>venicode "&lt;task&gt;"</code></td><td>Does one task and exits.</td></tr>
+  <tr><td><code>git diff | venicode "&lt;task&gt;"</code></td><td>Does one task, with what is piped in added after it. See <a href="#pipe-something-in">Pipe something in</a>.</td></tr>
   <tr><td><code>venicode -i "&lt;task&gt;"</code></td><td>Does the task, then stays open for the next one.</td></tr>
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
-  <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task.</td></tr>
+  <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task. An ID that doesn't exist is an error, and nothing is sent.</td></tr>
   <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
   <tr><td><code>venicode --delete &lt;id&gt;</code></td><td>Deletes a session for good, after asking. Add <code>--yes</code> to skip the question.</td></tr>
   <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
@@ -25,9 +26,10 @@
   <tr><td><code>--model &lt;id&gt;</code></td><td>The model to use. See <a href="/docs/models">Choose a model</a>.</td></tr>
   <tr><td><code>--effort &lt;level&gt;</code></td><td>How hard the model thinks, for example <code>high</code>. See <a href="/docs/models#how-hard-it-thinks">How hard it thinks</a>.</td></tr>
   <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
-  <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one.</td></tr>
-  <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns. The default is 50.</td></tr>
+  <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one. The folder has to exist.</td></tr>
+  <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns: a whole number above zero. The default is 50.</td></tr>
   <tr><td><code>--max-cost &lt;usd&gt;</code></td><td>Stop once the session has cost this much, for example <code>2.50</code>. See <a href="/docs/models#set-a-spending-limit">Set a spending limit</a>.</td></tr>
+  <tr><td><code>--compact-at &lt;tokens&gt;</code></td><td>Summarise the older turns once the conversation reaches this many tokens. The default is 200,000. <code>--compact-at window</code> leaves it to the model's window alone. See <a href="/docs/sessions#when-a-conversation-gets-long">When a conversation gets long</a>.</td></tr>
   <tr><td><code>--plan</code></td><td>Plan first: the agent looks around, changes nothing and answers with a plan. See <a href="#plan-first">Plan first</a>.</td></tr>
   <tr><td><code>--image &lt;path&gt;</code></td><td>Send a picture with the task. Repeat it for more. See <a href="#send-a-picture">Send a picture</a>.</td></tr>
   <tr><td><code>--yes</code></td><td>Approve everything without asking. The hard denials still apply. See <a href="/docs/permissions#approve-everything">Permissions</a> before you use it.</td></tr>
@@ -49,7 +51,7 @@
   <tr><td><code>/init</code></td><td>Has the agent look at the project and write <code>VENICODE.md</code>, the <a href="/docs/instructions">instructions</a> it reads here from then on.</td></tr>
   <tr><td><code>/image &lt;path&gt;</code></td><td>Sends a picture with your next message. <code>/image clear</code> drops it.</td></tr>
   <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
-  <tr><td><code>/ledger</code></td><td>Shows how full the model's context window is, and whether older turns were summarised.</td></tr>
+  <tr><td><code>/ledger</code></td><td>Shows how full the model's context window is, at which size older turns are summarised, and whether they were.</td></tr>
   <tr><td><code>/compact</code></td><td>Folds the older turns into a summary now. See <a href="/docs/sessions#when-a-conversation-gets-long">When a conversation gets long</a>.</td></tr>
   <tr><td><code>/cost</code></td><td>Shows what this session has cost, the spending limit if there is one, and your Venice balance when Venice sent it.</td></tr>
   <tr><td><code>/budget [usd]</code></td><td>Shows or sets the spending limit for this session. <code>/budget off</code> removes it.</td></tr>
@@ -59,7 +61,7 @@
   <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to the model's own setting.</td></tr>
   <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
   <tr><td><code>/resume</code></td><td>Tells you how to reopen this session later.</td></tr>
-  <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk.</td></tr>
+  <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table>
 
@@ -99,18 +101,35 @@ venicode --image broken.png "the header overlaps the menu, fix it"
 <p>The model has to be able to look at pictures, and many good coding models can't. If yours can't, venicode says so and names one that can. If you didn't choose a model, it picks one that can by itself.</p>
 <p>A picture is sent again with every request after it, which costs tokens. Start a new session when you no longer need it.</p>
 
+<h2>Pipe something in</h2>
+<p>What you pipe into venicode becomes the task. With a task on the command line as well, the piped text is added after it, with an empty line between the two:</p>
+<pre>
+echo "fix the failing test" | venicode
+git diff | venicode "review this change"
+venicode "explain this error" &lt; build.log
+</pre>
+<p>At most 1 MB is taken. With more than that, venicode says so and sends nothing: save it to a file in the project and ask for the file to be read.</p>
+<p>When there is a task on the command line and nothing arrives on the pipe within a second, the task runs without it. That keeps a script from hanging on an input that is open but silent. Add <code>&lt; /dev/null</code> to skip the wait.</p>
+
 <h2>Keys</h2>
 <table>
   <tr><th>Key</th><th>What it does</th></tr>
   <tr><td><kbd>Enter</kbd></td><td>Sends the message.</td></tr>
   <tr><td><kbd>\</kbd> then <kbd>Enter</kbd>, or <kbd>Alt</kbd> <kbd>Enter</kbd></td><td>Starts a new line.</td></tr>
-  <tr><td><kbd>↑</kbd></td><td>Brings back what you typed before.</td></tr>
+  <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Move between the lines of a message. From its first line, <kbd>↑</kbd> brings back what you typed before.</td></tr>
+  <tr><td><kbd>Home</kbd> <kbd>End</kbd>, or <kbd>Ctrl</kbd> <kbd>A</kbd> and <kbd>Ctrl</kbd> <kbd>E</kbd></td><td>Go to the start or the end of the line.</td></tr>
+  <tr><td><kbd>Alt</kbd> or <kbd>Ctrl</kbd> with <kbd>←</kbd> <kbd>→</kbd></td><td>Move by one word. On a Mac, <kbd>Alt</kbd> is <kbd>Option</kbd>.</td></tr>
+  <tr><td><kbd>Delete</kbd></td><td>Deletes the character under the cursor. <kbd>Backspace</kbd> deletes the one before it.</td></tr>
+  <tr><td><kbd>Ctrl</kbd> <kbd>W</kbd>, or <kbd>Alt</kbd> <kbd>Backspace</kbd></td><td>Deletes the word before the cursor. <kbd>Alt</kbd> <kbd>D</kbd> deletes the one after it.</td></tr>
+  <tr><td><kbd>Ctrl</kbd> <kbd>U</kbd></td><td>Empties the box. <kbd>Ctrl</kbd> <kbd>K</kbd> deletes from the cursor to the end.</td></tr>
   <tr><td><kbd>Tab</kbd></td><td>Finishes the command you started typing after a <code>/</code>.</td></tr>
-  <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>Interrupts the task. Press it twice to quit.</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Interrupts the task that is running.</td></tr>
+  <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>While a task runs: interrupts it, and quits when pressed again. At the prompt: empties the box. On an empty box, press it twice within two seconds to quit.</td></tr>
 </table>
 <p>Type <code>/</code> and the commands that fit appear under the box, your own included.</p>
-<p>Pasted text never sends itself, however many lines it has.</p>
-<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session.</p>
+<p>Pasted text never sends itself, however many lines it has. The box shows about ten rows of a long message and says how many more lines there are. All of it is sent.</p>
+<p>You can type while the agent works. What you send then waits, and goes out when the task ends, in the order you sent it. Commands wait the same way. When you interrupt the task, what was waiting comes back into the box instead of being sent.</p>
+<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session. The prompt takes no key for the first moment it is on screen, so a key you pressed just before it appeared can't answer it, and nothing you were typing can.</p>
 
 <h2>The status line</h2>
 <pre data-output>
@@ -120,11 +139,13 @@ venicode --image broken.png "the header overlaps the menu, fix it"
 
 <h2>Scripts and CI</h2>
 <p>When its output isn't a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>
+<p>With <code>--plain</code> at a terminal, an approval is answered by typing <code>y</code>, <code>n</code> or <code>a</code> and pressing <kbd>Enter</kbd>. There is no default: an empty line asks again, and after three of them the call is refused. What you typed before the question appeared is thrown away.</p>
+<p>The notice about a newer version goes to standard error, and only when that is a terminal, so it never ends up in piped output.</p>
 <table>
   <tr><th>Exit code</th><th>Meaning</th></tr>
   <tr><td><code>0</code></td><td>The agent finished.</td></tr>
   <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit, the spending limit or a content filter. Also when <code>--doctor</code> finds something in the way.</td></tr>
-  <tr><td><code>2</code></td><td>An option has a value venicode can't use: a privacy tier that doesn't exist, or a spending limit that isn't an amount.</td></tr>
-  <tr><td><code>130</code></td><td>You pressed <kbd>Ctrl</kbd> <kbd>C</kbd> twice.</td></tr>
+  <tr><td><code>2</code></td><td>An option has a value venicode can't use: a privacy tier that doesn't exist, a spending limit that isn't an amount, a turn limit or <code>--compact-at</code> size that isn't a whole number above zero, or a <code>--cwd</code> folder that isn't there.</td></tr>
+  <tr><td><code>130</code></td><td>You quit with <kbd>Ctrl</kbd> <kbd>C</kbd>.</td></tr>
 </table>
 <p>Code <code>0</code> means the agent considers itself done, not that your tests pass. Run them yourself afterwards.</p>

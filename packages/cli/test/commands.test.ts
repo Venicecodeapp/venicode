@@ -15,6 +15,7 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
     costUsd: null,
     balanceUsd: null,
     contextLimit: null,
+    compactAt: 200_000,
     model: "glm-5-3-flash",
     tier: "private",
     version: "0.1.0",
@@ -94,8 +95,19 @@ describe("/ledger", () => {
   });
 
   it("says plainly when there is no window to compact against", () => {
-    const text = runCommand("/ledger", context({ messages })).text ?? "";
+    const text = runCommand("/ledger", context({ messages, compactAt: Infinity })).text ?? "";
     expect(text).toContain("unknown");
+  });
+
+  it("says at which size older turns are folded", () => {
+    const at = (contextLimit: number | null, compactAt: number) =>
+      runCommand("/ledger", context({ messages, contextLimit, compactAt })).text ?? "";
+    expect(at(8000, 200_000)).toContain("folded at about 6,000 tokens: 75% of the window");
+    expect(at(1_000_000, 200_000)).toContain("folded at about 200,000 tokens");
+    expect(at(1_000_000, 200_000)).toContain("--compact-at");
+    expect(at(1_000_000, Infinity)).toContain("folded at about 750,000 tokens: 75% of the window");
+    expect(at(null, 200_000)).toContain("folded at about 200,000 tokens");
+    expect(at(null, Infinity)).toContain("nothing is being compacted");
   });
 
   it("mentions the summary once older turns are in one", () => {

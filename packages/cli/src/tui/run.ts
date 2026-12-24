@@ -78,6 +78,8 @@ export function startTui(opts: TuiOptions): TuiHandle {
   let queue: string[] = [];
   let interrupting = false;
   let quitHint: ReturnType<typeof setTimeout> | null = null;
+  /** The wait for a second Ctrl-C began with one that stopped a task. */
+  let afterInterrupt = false;
   let busy = false;
   let tier = opts.tier;
   // Names from the command line and from Venice's list are drawn like any other text from outside.
@@ -168,12 +170,17 @@ export function startTui(opts: TuiOptions): TuiHandle {
 
   function handleCtrlC(): void {
     const armed = quitHint !== null;
+    // Pressed twice to get out of a task: the task may have stopped between
+    // the two, and the second press still means what it meant. It does not
+    // turn into clearing a line that was typed while the task ran.
+    const typed = input.value !== "" && !(armed && afterInterrupt);
     if (quitHint) clearTimeout(quitHint);
     quitHint = null;
 
-    switch (ctrlC({ busy, interrupting, typed: input.value !== "", armed })) {
+    switch (ctrlC({ busy, interrupting, typed, armed })) {
       case "interrupt":
         interrupt();
+        arm(true);
         return;
       case "quit":
         opts.onQuit?.();
@@ -182,15 +189,21 @@ export function startTui(opts: TuiOptions): TuiHandle {
         input = { ...input, value: "", cursor: 0, historyIndex: null };
         break;
       case "warn":
-        quitHint = setTimeout(() => {
-          quitHint = null;
-          paint();
-        }, QUIT_WINDOW_MS);
-        // The hint must not keep a finished process alive for its two seconds.
-        quitHint.unref();
+        arm(false);
         break;
     }
     paint();
+  }
+
+  /** For two seconds from now, one more Ctrl-C leaves. */
+  function arm(interrupted: boolean): void {
+    afterInterrupt = interrupted;
+    quitHint = setTimeout(() => {
+      quitHint = null;
+      paint();
+    }, QUIT_WINDOW_MS);
+    // The hint must not keep a finished process alive for its two seconds.
+    quitHint.unref();
   }
 
   return {

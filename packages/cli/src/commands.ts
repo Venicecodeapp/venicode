@@ -24,6 +24,8 @@ export interface CommandContext {
   /** The account's balance when Venice last mentioned it. */
   balanceUsd: number | null;
   contextLimit: number | null;
+  /** The size in tokens at which older turns are folded whatever the window; Infinity for the window alone. */
+  compactAt: number;
   model: string;
   tier: PrivacyTier;
   version: string;
@@ -249,6 +251,18 @@ function describeCost({ costUsd, balanceUsd, maxCostUsd }: CommandContext): stri
   return lines.join("\n");
 }
 
+/**
+ * The size at which older turns are folded into a summary: three quarters of
+ * the model's window, or the size set with --compact-at, whichever comes first.
+ */
+export function foldsAt(contextLimit: number | null, compactAt: number): { tokens: number; why: string } | null {
+  const byWindow = contextLimit ? Math.round(contextLimit * 0.75) : null;
+  const bySize = Number.isFinite(compactAt) && compactAt > 0 ? compactAt : null;
+  if (byWindow !== null && (bySize === null || byWindow <= bySize)) return { tokens: byWindow, why: "75% of the window" };
+  if (bySize !== null) return { tokens: bySize, why: "the size set for this session (--compact-at changes it)" };
+  return null;
+}
+
 function describeLedger(ctx: CommandContext): string {
   const recorded = estimateTokens(ctx.messages);
   const lines = [
@@ -259,10 +273,13 @@ function describeLedger(ctx: CommandContext): string {
   if (ctx.contextLimit) {
     const share = Math.round((ctx.wireTokens / ctx.contextLimit) * 100);
     lines.push(`Context window: ${ctx.contextLimit.toLocaleString()} tokens — ${share}% used.`);
-    lines.push("Compaction happens at 75%.");
-  } else {
-    lines.push("The model's context window is unknown, so nothing is being compacted.");
   }
+  const at = foldsAt(ctx.contextLimit, ctx.compactAt);
+  lines.push(
+    at === null
+      ? "The model's context window is unknown and no size is set, so nothing is being compacted."
+      : `Older turns are folded at about ${at.tokens.toLocaleString()} tokens: ${at.why}.`,
+  );
 
   if (ctx.compacted) {
     lines.push("", "Older turns have been folded into a summary. The daybook still has all of it.");
