@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, readFile, readdir, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import { displayPath, isInside, realPath } from "./tools/paths.js";
 
 /**
@@ -19,6 +19,8 @@ interface FileChange {
   after: string | null;
   /** Somebody else changed it between two of the agent's edits. */
   mixed?: boolean;
+  /** Folders that did not exist before the task created the file, outermost first. */
+  made?: string[];
 }
 
 interface ChangeSet {
@@ -61,7 +63,8 @@ export class Changes {
 
     let file = set.files.find((f) => f.path === path);
     if (!file) {
-      file = { path, existed: before !== null, after: null };
+      const made = before === null && inside ? (await missingFolders(abs)).map((folder) => relative(this.cwd, folder)) : [];
+      file = { path, existed: before !== null, after: null, ...(made.length > 0 ? { made } : {}) };
       if (before !== null) await writeFile(this.copy(n, set.files.length), before);
       set.files.push(file);
     } else if (fingerprint(before) !== file.after) {
@@ -77,12 +80,18 @@ export class Changes {
     const { n, set } = await this.current();
     set.commands++;
     await this.save(n, set);
+    // As the files are now, before the command: one the user has edited in the
+    // meantime is theirs, whatever the command goes on to do to it.
+    const asLeft = await Promise.all(set.files.map(async (file) => (await this.print(file)) === file.after));
     try {
       return await run();
     } finally {
       // A formatter run over a file the agent has just written is part of the
       // same task, not somebody else's change to it.
-      for (const file of set.files) file.after = fingerprint(await contents(resolve(this.cwd, file.path)));
+      for (const [i, file] of set.files.entries()) {
+        if (asLeft[i]) file.after = await this.print(file);
+        else file.mixed = true;
+      }
       if (set.files.length > 0) await this.save(n, set);
     }
   }
@@ -102,32 +111,61 @@ export class Changes {
     for (const [i, file] of set.files.entries()) {
       const abs = resolve(this.cwd, file.path);
       const shown = displayPath(this.cwd, abs);
-      const why = this.offLimits(abs);
-      if (why) {
-        result.kept.push({ path: shown, why });
-        continue;
+      // One file that cannot be put back is said so and passed by. It must not
+      // stop the others, or leave this task in the way of every earlier one.
+      try {
+        await this.putBack(n, i, file, abs, shown, result);
+      } catch (err) {
+        result.kept.push({ path: shown, why: `it could not be put back: ${reason(err)}` });
       }
-      const now = await contents(abs);
-      const before = file.existed ? await contents(this.copy(n, i)) : null;
-      if (file.existed && before === null) {
-        result.kept.push({ path: shown, why: "the copy of it is gone" });
-      } else if (fingerprint(now) === fingerprint(before)) {
-        continue; // the write never happened, or it was put back already
-      } else if (file.mixed || fingerprint(now) !== file.after) {
-        result.kept.push({ path: shown, why: "it has been changed since" });
-      } else if (before === null) {
-        await unlink(abs);
-        result.removed.push(shown);
-      } else {
-        await writeFile(abs, before);
-        result.restored.push(shown);
-      }
+    }
+
+    // The folders made for the files that are gone go too, where they are
+    // empty now: deepest first, since two files may have shared one.
+    const made = new Set(set.files.flatMap((file) => file.made ?? []));
+    for (const folder of [...made].sort((a, b) => b.length - a.length)) {
+      const abs = resolve(this.cwd, folder);
+      if (!this.offLimits(abs)) await rmdir(abs).catch(() => undefined);
     }
 
     await rm(this.manifest(n), { force: true });
     for (const i of set.files.keys()) await rm(this.copy(n, i), { force: true });
     this.open = null;
     return result;
+  }
+
+  private async putBack(n: number, i: number, file: FileChange, abs: string, shown: string, result: UndoResult): Promise<void> {
+    const why = this.offLimits(abs);
+    if (why) {
+      result.kept.push({ path: shown, why });
+      return;
+    }
+    const now = await contents(abs);
+    const before = file.existed ? await contents(this.copy(n, i)) : null;
+    if (file.existed && before === null) {
+      result.kept.push({ path: shown, why: "the copy of it is gone" });
+    } else if (fingerprint(now) === fingerprint(before)) {
+      return; // the write never happened, or it was put back already
+    } else if (file.mixed || fingerprint(now) !== file.after) {
+      result.kept.push({ path: shown, why: "it has been changed since" });
+    } else if (before === null) {
+      await unlink(abs);
+      result.removed.push(shown);
+    } else {
+      // A command may have moved the folder away after the edit.
+      await mkdir(dirname(abs), { recursive: true });
+      await writeFile(abs, before);
+      result.restored.push(shown);
+    }
+  }
+
+  /** The file as it is now, as a fingerprint. Unreadable counts as changed by somebody. */
+  private async print(file: FileChange): Promise<string | null> {
+    try {
+      return fingerprint(await contents(resolve(this.cwd, file.path)));
+    } catch {
+      return "unreadable";
+    }
   }
 
   /**
@@ -173,14 +211,35 @@ export class Changes {
   }
 }
 
-/** Null when there is no such file. */
+/** Null when there is no such file, or the folder it was in is gone or is a file now. */
 async function contents(abs: string): Promise<Buffer | null> {
   try {
     return await readFile(abs);
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
     throw err;
   }
+}
+
+/** The folders on the way to `abs` that are not there yet, outermost first. */
+async function missingFolders(abs: string): Promise<string[]> {
+  const missing: string[] = [];
+  let folder = dirname(abs);
+  while (!(await stat(folder).then(() => true, () => false))) {
+    missing.unshift(folder);
+    const up = dirname(folder);
+    if (up === folder) break;
+    folder = up;
+  }
+  return missing;
+}
+
+function reason(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException).code;
+  if (code === "EACCES" || code === "EPERM") return "no permission to write there";
+  if (code === "EISDIR") return "a folder has taken its place";
+  return (err as Error).message;
 }
 
 function fingerprint(content: Buffer | string | null): string | null {

@@ -1,4 +1,4 @@
-export { Agent } from "./agent.js";
+export { Agent, DEFAULT_COMPACT_AT } from "./agent.js";
 export type { AgentEvent, AgentOptions, AgentResult, ApprovalRequest, RunOptions, StopReason } from "./agent.js";
 export { describeUndo } from "./changes.js";
 export type { UndoResult } from "./changes.js";

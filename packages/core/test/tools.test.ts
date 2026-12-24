@@ -193,6 +193,30 @@ describe("grep", () => {
     const cwd = await tempProject();
     await expect(grepTool.execute({ pattern: "([", path: "." }, ctxFor(cwd))).rejects.toThrow(/Invalid regular/);
   });
+
+  it("stops a pattern that would never finish, and says how to fix it", async () => {
+    const cwd = await tempProject({ "a.txt": `${"a".repeat(40)}!\n`, "b.txt": "plain\n" });
+    const started = Date.now();
+    const failed = await grepTool.execute({ pattern: "(a+)+$" }, ctxFor(cwd)).then(
+      () => null,
+      (err: unknown) => err as Error & { hint?: string },
+    );
+    expect(failed?.message).toMatch(/took more than 5 seconds/);
+    expect(JSON.stringify(failed)).toContain("repeat inside a repeat");
+    expect(Date.now() - started).toBeLessThan(9_000);
+  }, 15_000);
+
+  it("finds the same lines as before, in order, with the limits kept", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => `line ${i} needle`).join("\n");
+    const cwd = await tempProject({ "a.txt": "Needle one\nnothing\nneedle two\n", "b.txt": many });
+    const some = await grepTool.execute({ pattern: "needle", path: "a.txt" }, ctxFor(cwd));
+    expect(some).toContain("a.txt:3: needle two");
+    expect(some).not.toContain("Needle one");
+    const anyCase = await grepTool.execute({ pattern: "needle", path: "a.txt", ignore_case: true }, ctxFor(cwd));
+    expect(anyCase).toContain("a.txt:1: Needle one");
+    const capped = await grepTool.execute({ pattern: "needle" }, ctxFor(cwd));
+    expect(capped.split("\n").filter((line) => /^[ab]\.txt:\d+:/.test(line))).toHaveLength(200);
+  });
 });
 
 describe("registry", () => {
