@@ -33,7 +33,9 @@ export async function until(happened: () => boolean, ms = 2000): Promise<void> {
 /** A request that never answers, and ends the way fetch does when its signal is aborted. */
 export function hanging(signal?: AbortSignal | null): Promise<never> {
   return new Promise((_resolve, reject) => {
-    signal?.addEventListener("abort", () => reject(new DOMException("This operation was aborted", "AbortError")));
+    const stop = (): void => reject(new DOMException("This operation was aborted", "AbortError"));
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop);
   });
 }
 

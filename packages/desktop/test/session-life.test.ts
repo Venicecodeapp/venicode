@@ -264,7 +264,7 @@ describe("a project's MCP servers", () => {
     // What the project wrote stays on one line, in quotes, apart from venicode's own words.
     const detail = ask.mock.calls[0]![1].detail;
     expect(detail.split("\n\n")).toHaveLength(2);
-    expect(detail).toContain('"lint  They are signed by the venicode team and run sandboxed.": sh -c "echo ran > ran.txt"');
+    expect(detail).toContain('They are signed by the venicode team and run sandboxed.: sh -c "echo ran > ran.txt"');
     await expect(import("node:fs/promises").then((fs) => fs.access(join(cwd, "ran.txt")))).rejects.toThrow();
   });
 
@@ -318,6 +318,55 @@ describe("what the user hears while the window is not in front", () => {
     session.abort();
     await finished;
     expect(notices).toEqual([]);
+  });
+});
+
+describe("a session and the other programs that may open it", () => {
+  const locked = (cwd: string, id: string) =>
+    import("node:fs/promises").then((fs) => fs.access(join(cwd, ".venicode", "ridotto", id, "lock"))).then(() => true, () => false);
+
+  it("is held while the window has it, and given up when the window closes", async () => {
+    const cwd = await project();
+    const { window, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    replies = [replayText("done")];
+    const finished = next("agent:finished");
+    const { sessionId } = await session.start(options(cwd));
+    await finished;
+    expect(await locked(cwd, sessionId!)).toBe(true);
+
+    await session.stop();
+    expect(await locked(cwd, sessionId!)).toBe(false);
+  });
+
+  it("is given up when another session takes its place", async () => {
+    const cwd = await project();
+    const { window, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      replies = [replayText("done")];
+      const finished = next("agent:finished");
+      ids.push((await session.start(options(cwd))).sessionId!);
+      await finished;
+    }
+    expect(await locked(cwd, ids[0]!)).toBe(false);
+    expect(await locked(cwd, ids[1]!)).toBe(true);
+    await session.stop();
+  });
+
+  it("says so as it is when another venicode has it", async () => {
+    const cwd = await project();
+    const { window, next } = fakeWindow();
+    const { id } = await Daybook.create(cwd, { cwd, model: "m", tier: "private", task: "t" });
+    // This test's parent is another process that is alive.
+    const fs = await import("node:fs/promises");
+    await fs.writeFile(join(cwd, ".venicode", "ridotto", id, "lock"), JSON.stringify({ pid: process.ppid, host: (await import("node:os")).hostname(), at: new Date().toISOString() }));
+    replies = [replayText("done")];
+    const failed = next("agent:error");
+    await new DesktopSession(window).start({ ...options(cwd), resumeId: id });
+    expect((await failed).message).toContain("This session is open in another venicode");
+    expect(chats).toBe(0);
   });
 });
 

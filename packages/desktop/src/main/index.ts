@@ -11,7 +11,7 @@ import { createDemoProject, DEMO_TASK } from "./demo.js";
 import { folderProblem, holdsHome } from "./folder.js";
 import { menuTemplate } from "./menu.js";
 import type { Notice } from "./notices.js";
-import { listSessions, shownMessages } from "./sessions.js";
+import { shownMessages } from "./sessions.js";
 
 let window: BrowserWindow | null = null;
 let config: AppConfig;
@@ -322,7 +322,12 @@ function registerHandlers(): void {
 
   // Read here, not by the core's own listing: that one trusts every
   // meta.json it finds, and the folder may be somebody else's repository.
-  handle("session:list", async (cwd: unknown) => listSessions(typeof cwd === "string" && cwd ? cwd : config.cwd));
+  // The agent's own listing passes by records that are not records, and marks
+  // the ones that came with the project. A folder that cannot be read has none.
+  handle("session:list", async (cwd: unknown) => {
+    const folder = typeof cwd === "string" && cwd ? cwd : config.cwd;
+    return folder ? Daybook.list(folder).catch(() => []) : [];
+  });
 
   handle("session:load", async (asked: { cwd?: unknown; id?: unknown } | null) => {
     try {

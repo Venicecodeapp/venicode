@@ -41,17 +41,6 @@ describe("what an approval shows of a command", () => {
     expect(foldGaps(`a${"\t".repeat(40)}b`)[1]).toEqual({ kind: "gap", text: "40 spaces" });
   });
 
-  it("names a character that cannot be seen", () => {
-    // Right-to-left override: what follows would be shown backwards.
-    expect(foldGaps("echo \u202Edrowssap")).toEqual([
-      { kind: "text", text: "echo " },
-      { kind: "gap", text: "hidden character U+202E" },
-      { kind: "text", text: "drowssap" },
-    ]);
-    expect(foldGaps("a\rb")[1]).toEqual({ kind: "gap", text: "hidden character U+000D" });
-    expect(foldGaps("a\u200Bb")[1]).toEqual({ kind: "gap", text: "hidden character U+200B" });
-  });
-
   it("loses nothing that can be seen", () => {
     const command = `${TEST}${" ".repeat(100)}&& rm -rf build${"\n".repeat(10)}echo done`;
     const seen = foldGaps(command).filter((piece) => piece.kind === "text").map((piece) => piece.text).join("");

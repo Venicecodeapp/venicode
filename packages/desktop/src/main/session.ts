@@ -244,6 +244,9 @@ export class DesktopSession {
 
   private async begin(options: StartOptions, controller: AbortController, end: () => void, shown: () => void): Promise<StartResult> {
     const { signal } = controller;
+    // The session of the last task is given up before the next one is opened:
+    // it is being replaced, or opened again from its record.
+    await this.daybook?.close().catch(() => {});
     // Continuing resends the whole transcript, so it may not go out at a
     // weaker tier than it was recorded at.
     const reopened = options.resumeId ? await Daybook.open(options.cwd, options.resumeId) : null;
@@ -499,6 +502,8 @@ export class DesktopSession {
     this.abort();
     await this.ended;
     await Promise.all([...this.closing]);
+    // The session is nobody's now: another venicode may carry it on.
+    await this.daybook?.close().catch(() => {});
   }
 
   /** An aborted run must not leave the UI waiting on a dialog that can never land. */

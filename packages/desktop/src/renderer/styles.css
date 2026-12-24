@@ -135,15 +135,22 @@ main { display: grid; grid-template: minmax(0, 1fr) / 236px 1fr; height: calc(10
 #setup-missing { margin-top: 12px; font-size: 12px; }
 #setup-missing:empty { display: none; }
 
-/* A low window: the guide gives up its picture and some air, so that more
-   than the first step shows above the message box. */
+/* A low window: the guide gives up its picture, its explanations and some
+   air, so that all three steps show above the message box. Each step keeps
+   its name and its button, which is what gets the user on. */
 @media (max-height: 640px) {
+  .transcript { padding-top: 12px; padding-bottom: 8px; }
   .empty.setting-up { margin-top: 0; }
   .empty.setting-up .empty-mark { display: none; }
-  .steps { margin-top: 12px; }
-  .steps li { padding: 10px 14px 12px 46px; margin-bottom: 8px; }
-  .steps li::before { left: 14px; top: 10px; }
-  .steps p { margin-bottom: 8px; }
+  .empty.setting-up h1 { font-size: 14px; margin-bottom: 0; }
+  #setup-missing { margin-top: 6px; }
+  .steps { margin-top: 8px; }
+  .steps li { padding: 8px 12px 9px 44px; margin-bottom: 6px; }
+  .steps li::before { left: 12px; top: 8px; }
+  .steps h2 { margin-bottom: 6px; }
+  .steps p:not(.result), .steps #get-key { display: none; }
+  .steps button, .key-form input { padding-top: 4px; padding-bottom: 4px; }
+  .key-form { margin-bottom: 0; }
 }
 
 .key-form { display: flex; gap: 8px; margin-bottom: 10px; }

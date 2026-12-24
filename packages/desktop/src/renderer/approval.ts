@@ -5,8 +5,8 @@
  * read: a harmless-looking command, six hundred spaces, then
  * `; git push --force`. Shown as it is, the end sits far off to the right or
  * below the fold while the dialog looks complete. So a long stretch of
- * nothing is folded into a mark that says how much was there, and a character
- * that cannot be seen is named.
+ * nothing is folded into a mark that says how much was there. Characters that
+ * cannot be seen are already written out by the agent before the text gets here.
  */
 export type Piece =
   | { kind: "text"; text: string }
@@ -16,16 +16,12 @@ export type Piece =
 /** Spaces in a row before they are folded. Indented code stays as it is. */
 const LONG_RUN = 24;
 const SPACE = " \\t\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000";
-/** Control characters, and the marks that hide text or change its direction. */
-const UNSEEN = "\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff";
 
-/** Three or more blank lines, a long run of spaces, or one character nobody can see. */
-const GAP = new RegExp(`(?:\\n[${SPACE}]*){3,}\\n|[${SPACE}]{${LONG_RUN},}|[${UNSEEN}]`, "g");
+/** Three or more blank lines, or a long run of spaces. */
+const GAP = new RegExp(`(?:\\n[${SPACE}]*){3,}\\n|[${SPACE}]{${LONG_RUN},}`, "g");
 
 function describe(gap: string): string {
-  if (gap.includes("\n")) return `${gap.split("\n").length - 2} blank lines`;
-  if (gap.length >= LONG_RUN) return `${gap.length} spaces`;
-  return `hidden character U+${gap.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+  return gap.includes("\n") ? `${gap.split("\n").length - 2} blank lines` : `${gap.length} spaces`;
 }
 
 export function foldGaps(body: string): Piece[] {

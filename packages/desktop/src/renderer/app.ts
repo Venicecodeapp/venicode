@@ -472,6 +472,9 @@ function onAgentEvent(event: AgentEvent): void {
       line("msg note", `⎯ ${event.reason}; trying again in ${seconds} s (${event.attempt} of ${event.of})`);
       break;
     }
+    case "notice":
+      line("msg note", `⎯ ${event.text}`);
+      break;
     case "nudge":
       streamTarget = null;
       line("msg note", `⎯ ${NUDGE[event.why]}`);
@@ -644,7 +647,8 @@ async function refreshSessions(): Promise<void> {
     const sub = document.createElement("span");
     sub.className = "meta";
     const when = new Date(meta.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}`;
+    // A session that came with the project is somebody else's words; say so before it is opened.
+    sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}${meta.foreign ? " · not made on this computer" : ""}`;
     btn.append(sub);
     btn.onclick = () => void openSession(meta);
     const remove = document.createElement("button");
