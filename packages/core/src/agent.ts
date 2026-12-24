@@ -8,7 +8,7 @@ import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charte
 import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
 import { gitLookProblem } from "./gitlook.js";
-import { compact, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
+import { compact, fitWithin, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
 import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
@@ -35,6 +35,8 @@ export type AgentEvent =
   | { type: "helper"; question: string; name: string; target: string }
   /** The model stopped too early, and venicode told it why it should go on. */
   | { type: "nudge"; why: "cut-off" | "empty" | "unchecked" }
+  /** Something the user should know that is neither an answer nor an error. */
+  | { type: "notice"; text: string }
   | { type: "done"; reason: StopReason };
 
 /**
@@ -136,6 +138,11 @@ export class Agent {
   private wire: Message[];
   /** Wire size just after the last compaction, to stop it repeating pointlessly. */
   private compactedAt: number | null = null;
+  /**
+   * What the model takes, in its own tokens. It starts as what the catalogue
+   * says and shrinks when Venice refuses a request that should have fitted.
+   */
+  private window: number | undefined;
   /** Tokens the tool definitions add to every request. */
   private readonly toolTokens: number;
   /** Real tokens per estimated one, learnt from what Venice counted. */
@@ -165,6 +172,7 @@ export class Agent {
     // no replies; the provider would refuse every request after them.
     this.wire = repairExchanges(this.fromSavedLedger() ?? this.messages);
     this.realCwd = realPath(opts.cwd);
+    this.window = opts.contextLimit;
     this.toolTokens = Math.ceil(JSON.stringify(this.registry.definitions()).length / 4);
     this.spentUsd = opts.daybook?.info.costUsd ?? null;
     this.ctx = {
@@ -288,6 +296,8 @@ export class Agent {
     let turns = 0;
     let carriedOn = 0;
     let askedToCheck = false;
+    /** Requests Venice refused as too long, and that were sent again shorter. */
+    let recovered = 0;
 
     while (turns < this.maxTurns) {
       if (signal?.aborted) return this.finish(turns, "aborted", usage);
@@ -295,27 +305,53 @@ export class Agent {
       turns++;
       this.emit({ type: "turn", n: turns });
       await this.opts.daybook?.setTurns(turns);
-      await this.maybeCompact();
+      try {
+        await this.maybeCompact();
+      } catch (err) {
+        if (signal?.aborted) return this.finish(turns, "aborted", usage);
+        throw err;
+      }
 
       const sent = this.outgoing();
       let thinking = false;
-      const turn = await this.opts.client.chat({
-        model: this.opts.model,
-        messages: sent,
-        tools,
-        signal,
-        cacheKey: this.cacheKey,
-        ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
-        onText: (fragment) => this.emit({ type: "text", text: fragment }),
-        onThinking: () => {
-          if (!thinking) this.emit({ type: "thinking" });
-          thinking = true;
-        },
-        onRetry: (notice) => {
-          thinking = false;
-          this.emit({ type: "retry", ...notice });
-        },
-      });
+      /** What has been shown of this answer so far. */
+      let shown = "";
+      let turn: AssistantTurn;
+      try {
+        turn = await this.opts.client.chat({
+          model: this.opts.model,
+          messages: sent,
+          tools,
+          signal,
+          cacheKey: this.cacheKey,
+          ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
+          onText: (fragment) => {
+            shown += fragment;
+            this.emit({ type: "text", text: fragment });
+          },
+          onThinking: () => {
+            if (!thinking) this.emit({ type: "thinking" });
+            thinking = true;
+          },
+          onRetry: (notice) => {
+            thinking = false;
+            shown = "";
+            this.emit({ type: "retry", ...notice });
+          },
+        });
+      } catch (err) {
+        // Stopped by the user while the answer was arriving. That is an end
+        // like any other, and what they saw of the answer is on the record.
+        if (signal?.aborted) {
+          if (shown.trim()) await this.record({ role: "assistant", content: addNote(shown, INTERRUPTED_ANSWER_NOTE) });
+          return this.finish(turns, "aborted", usage);
+        }
+        if (isOverflow(err) && recovered < MAX_RECOVERIES && (await this.shrinkAfterRefusal(estimateTokens(sent) + this.toolTokens))) {
+          recovered++;
+          continue;
+        }
+        throw err;
+      }
       if (turn.usage) usage = turn.usage;
       this.learnRatio(turn.usage, estimateTokens(sent) + this.toolTokens);
       await this.account(turn);
@@ -468,10 +504,13 @@ export class Agent {
     return this.spentUsd;
   }
 
-  /** Fold older turns into a summary once the window is nearly full. */
-  private async maybeCompact(): Promise<void> {
-    const window = this.opts.contextLimit;
-    if (!window) return;
+  /**
+   * Fold older turns into a summary once the window is nearly full. True when
+   * the conversation is shorter afterwards.
+   */
+  private async maybeCompact(force = false): Promise<boolean> {
+    const window = this.window;
+    if (!window) return false;
     // The ledger counts in estimated tokens, so it is given the room there is
     // for those: the window at the learnt ratio, less the tool definitions.
     const contextLimit = Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens);
@@ -483,20 +522,39 @@ export class Agent {
       onTurn: (turn) => this.account(turn),
       onRetry: (notice) => this.emit({ type: "retry", ...notice }),
     };
-    if (!shouldCompact(this.wire, options)) return;
+    if (!force && !shouldCompact(this.wire, options)) return false;
 
     const tokens = estimateTokens(this.wire);
+    const fits = tokens <= contextLimit * STILL_FITS;
     // Compaction cannot shrink the conversation below the size of the recent
     // turns it keeps verbatim. When one of those is a large file, the trigger
     // stays tripped and a naive agent would spend a summarising call every
     // single turn to save nothing. So wait until the conversation has grown
-    // meaningfully since the last attempt.
-    if (this.compactedAt !== null && tokens < this.compactedAt * 1.2) return;
+    // meaningfully since the last attempt. Unless it no longer fits at all:
+    // then waiting means a refused request, and every request after it.
+    if (!force && fits && this.compactedAt !== null && tokens < this.compactedAt * 1.2) return false;
 
-    const result = await compact(this.wire, this.opts.client, this.opts.model, options);
+    let result: CompactResult;
+    try {
+      result = await compact(this.wire, this.opts.client, this.opts.model, options);
+    } catch (err) {
+      if (this.ctx.signal?.aborted) throw err;
+      // The summary is a convenience and the request for it can fail like
+      // any other. The task is not lost with it: it goes on as it is while it
+      // fits, and with its largest results cut down when it does not.
+      const trigger = Math.floor(contextLimit * (this.opts.ledger?.triggerRatio ?? 0.75));
+      const cut = fits && !force ? { messages: this.wire, elided: 0 } : fitWithin(this.wire, trigger);
+      this.emit({
+        type: "notice",
+        text:
+          `The older turns could not be summarised: ${(err as Error).message} ` +
+          (cut.elided > 0 ? "The largest tool results were cut down instead." : "The conversation goes on as it is."),
+      });
+      result = { messages: cut.messages, before: tokens, after: estimateTokens(cut.messages), summarised: 0, elided: cut.elided, kept: 0 };
+    }
     if (result.summarised === 0 && result.elided === 0) {
       this.compactedAt = tokens;
-      return;
+      return false;
     }
 
     await this.takeUp(result, this.wire);
@@ -507,6 +565,21 @@ export class Agent {
       summarised: result.summarised,
       elided: result.elided,
     });
+    return true;
+  }
+
+  /**
+   * Venice refused a request as longer than the model takes, though by our
+   * count it fitted. The count was wrong, or the model takes less than the
+   * catalogue says. Either way the answer is the same: believe in a smaller
+   * window and send less. True when there is now less to send.
+   */
+  private async shrinkAfterRefusal(estimated: number): Promise<boolean> {
+    const sent = Math.round(estimated * this.tokenRatio);
+    this.window = Math.max(1_000, Math.round(Math.min(this.window ?? Infinity, sent) * 0.85));
+    const shorter = await this.maybeCompact(true);
+    if (shorter) this.emit({ type: "notice", text: "Venice refused the request as too long for the model, so older turns were folded and it was sent again." });
+    return shorter;
   }
 
   /**
@@ -516,7 +589,7 @@ export class Agent {
    */
   async compactNow(signal?: AbortSignal): Promise<{ before: number; after: number; summarised: number } | null> {
     // Without a known window, pieces of a size every current model takes.
-    const window = this.opts.contextLimit ?? 64_000;
+    const window = this.window ?? 64_000;
     const result = await compact(this.wire, this.opts.client, this.opts.model, {
       ...this.opts.ledger,
       contextLimit: Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens),
@@ -542,29 +615,40 @@ export class Agent {
   }
 
   /**
-   * Read-only calls run together; anything that mutates runs one at a time.
-   * Two parallel edits to the same file is a corrupted file.
+   * The calls of one turn, in the order the model asked for them.
+   *
+   * Calls that only look run together while they follow one another; anything
+   * that changes something runs alone, in its place. "Edit the file, then read
+   * it back" must read the edited file, and two edits at once is a corrupted
+   * file.
    */
   private async runToolCalls(calls: ToolCall[], cutOff: boolean): Promise<Message[]> {
-    const planned = calls.map((call) => ({ call, tool: this.registry.get(call.function.name) }));
-    const readOnly = planned.filter((p) => p.tool && !p.tool.mutates);
-    const mutating = planned.filter((p) => !p.tool || p.tool.mutates);
-
     const out = new Map<string, Message>();
+    const interrupted = (call: ToolCall): Message => ({ role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
 
-    await Promise.all(
-      readOnly.map(async ({ call, tool }) => {
-        out.set(call.id, await this.runOne(call, tool!, cutOff));
-      }),
-    );
-    for (const { call, tool } of mutating) {
+    for (let i = 0; i < calls.length; ) {
       // Ctrl-C stops the queue, not only the call in progress: the rest are
       // answered as not run, so the record stays a legal conversation.
       if (this.ctx.signal?.aborted) {
-        out.set(call.id, { role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
+        out.set(calls[i]!.id, interrupted(calls[i]!));
+        i++;
         continue;
       }
-      out.set(call.id, await this.runOne(call, tool, cutOff));
+      const tool = this.registry.get(calls[i]!.function.name);
+      if (!tool || tool.mutates) {
+        out.set(calls[i]!.id, await this.runOne(calls[i]!, tool, cutOff));
+        i++;
+        continue;
+      }
+      // A run of calls that only look.
+      let end = i;
+      while (end < calls.length && this.registry.get(calls[end]!.function.name)?.mutates === false) end++;
+      await Promise.all(
+        calls.slice(i, end).map(async (call) => {
+          out.set(call.id, await this.runOne(call, this.registry.get(call.function.name), cutOff));
+        }),
+      );
+      i = end;
     }
 
     // Keep the model's own ordering: it reasons about the sequence it asked for.
@@ -754,6 +838,16 @@ export class Agent {
       usage,
     };
   }
+}
+
+/** Above this share of the window a request is as good as refused. */
+const STILL_FITS = 0.95;
+/** How often one task may be sent again shorter before the refusal is passed on. */
+const MAX_RECOVERIES = 3;
+const INTERRUPTED_ANSWER_NOTE = "The user stopped this answer here.";
+
+function isOverflow(err: unknown): boolean {
+  return (err as { isContextOverflow?: boolean } | null)?.isContextOverflow === true;
 }
 
 /**

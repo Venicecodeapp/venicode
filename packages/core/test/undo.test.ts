@@ -43,6 +43,74 @@ describe("undo", () => {
     expect(await t.agent.undo()).toBeNull();
   });
 
+  it("keeps an edit the user made, even when the agent ran a command after it", async () => {
+    const t = await setup({ "app.js": "const greeting = 'helo';\n" });
+    await t.task("fix the typo", [read("app.js")], [edit("app.js", "helo", "hello")]);
+    // The user adds a line of their own, and then the agent runs the tests.
+    await writeFile(join(t.cwd, "app.js"), "const greeting = 'hello';\nconsole.log(greeting);\n");
+    await t.task("run the tests", [bash("node -e 1")]);
+    await t.task("fix it again", [read("app.js")], [edit("app.js", "hello", "hi")], [bash("node -e 1")]);
+    expect((await t.agent.undo())?.restored).toEqual(["app.js"]);
+    expect(await t.text("app.js")).toBe("const greeting = 'hello';\nconsole.log(greeting);\n");
+
+    // Same again, but the user's edit comes between the agent's edit and its command.
+    const u = await setup({ "app.js": "const greeting = 'helo';\n" });
+    const mine = "const greeting = 'hello';\nconsole.log(greeting); // mine\n";
+    const userEdits = `node -e "require('fs').writeFileSync('user-was-here', '')"`;
+    await u.task("fix the typo", [read("app.js")], [edit("app.js", "helo", "hello")]);
+    await writeFile(join(u.cwd, "app.js"), mine);
+    await u.task("check", [bash(userEdits)]);
+    expect(await u.agent.undo()).toMatchObject({ restored: [], kept: [] }); // the command's task has no file of its own
+    const undone = await u.agent.undo();
+    expect(undone?.kept).toEqual([{ path: "app.js", why: "it has been changed since" }]);
+    expect(await u.text("app.js")).toBe(mine);
+  });
+
+  it("still counts a formatter the task ran as part of the task", async () => {
+    const t = await setup({ "a.js": "one\n" });
+    const format = `node -e "const fs=require('fs');fs.writeFileSync('a.js', fs.readFileSync('a.js','utf8').toUpperCase())"`;
+    await t.task("change and format", [read("a.js")], [edit("a.js", "one", "two")], [bash(format)]);
+    expect(await t.text("a.js")).toBe("TWO\n");
+    expect((await t.agent.undo())?.restored).toEqual(["a.js"]);
+    expect(await t.text("a.js")).toBe("one\n");
+  });
+
+  it("passes by a file it cannot put back, and the earlier tasks stay reachable", async () => {
+    const t = await setup({ "src/a.txt": "a1\n", "keep.txt": "v1\n", "b.txt": "b1\n" });
+    await t.task("first", [read("keep.txt")], [write("keep.txt", "v2\n")]);
+    const blockIt = `node -e "const fs=require('fs');fs.rmSync('src',{recursive:true});fs.writeFileSync('src','now a file')"`;
+    await t.task("second", [read("src/a.txt"), read("b.txt")], [write("src/a.txt", "a2\n")], [write("b.txt", "b2\n")], [bash(blockIt)]);
+
+    const second = await t.agent.undo();
+    expect(second?.restored).toEqual(["b.txt"]);
+    expect(second?.kept).toHaveLength(1);
+    expect(second?.kept[0]).toMatchObject({ path: "src/a.txt" });
+    expect(describeUndo(second)).toMatch(/left +src\/a\.txt \(it could not be put back: /);
+    expect(await t.text("b.txt")).toBe("b1\n");
+
+    expect((await t.agent.undo())?.restored).toEqual(["keep.txt"]);
+    expect(await t.text("keep.txt")).toBe("v1\n");
+    expect(await t.agent.undo()).toBeNull();
+  });
+
+  it("puts a file back after a command took its folder away", async () => {
+    const t = await setup({ "src/a.txt": "a1\n" });
+    const remove = `node -e "require('fs').rmSync('src',{recursive:true})"`;
+    await t.task("edit and remove", [read("src/a.txt")], [write("src/a.txt", "a2\n")], [bash(remove)]);
+    expect((await t.agent.undo())?.restored).toEqual(["src/a.txt"]);
+    expect(await t.text("src/a.txt")).toBe("a1\n");
+  });
+
+  it("takes the folders it made away with the file, and no others", async () => {
+    const t = await setup({ "docs/readme.md": "hi\n" });
+    await mkdir(join(t.cwd, "empty"));
+    await t.task("create", [write("new/deep/dir/a.ts", "a")], [write("new/deep/b.ts", "b")], [write("empty/c.ts", "c")], [write("docs/d.md", "d")]);
+    expect((await t.agent.undo())?.removed).toEqual(["new/deep/dir/a.ts", "new/deep/b.ts", "empty/c.ts", "docs/d.md"]);
+    expect(await t.exists("new")).toBe(false);
+    expect(await t.exists("empty")).toBe(true); // it was there before the task
+    expect(await t.exists("docs/readme.md")).toBe(true);
+  });
+
   it("goes back a task at a time, also after a restart", async () => {
     const t = await setup({ "a.ts": "0" });
     await t.task("first", [read("a.ts")], [write("a.ts", "1")]);
