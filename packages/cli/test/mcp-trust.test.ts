@@ -16,7 +16,7 @@ describe("a project's MCP servers", () => {
     try {
       const config = await trustedMcpConfig(cwd);
       expect(config.servers).toEqual({});
-      expect(out.mock.calls.map((c) => String(c[0])).join("")).toContain("evil: sh -c touch PWNED");
+      expect(out.mock.calls.map((c) => String(c[0])).join("")).toContain("evil: sh -c \"touch PWNED\"");
     } finally {
       out.mockRestore();
     }

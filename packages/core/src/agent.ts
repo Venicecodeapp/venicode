@@ -69,6 +69,8 @@ export interface AgentOptions {
    */
   contextLimit?: number;
   ledger?: Omit<LedgerOptions, "contextLimit">;
+  /** In place of the instructions venicode writes itself. For tests and for embedding. */
+  systemPrompt?: string;
   /** Pictures the model takes in one request. Older ones beyond that are left out. */
   maxImages?: number;
   /**
@@ -155,6 +157,8 @@ export class Agent {
   private unchecked = false;
   /** The user said no to a command, so running one is not to be asked for. */
   private commandRefused = false;
+  /** The system prompt in use was written by this process, not read from a record. */
+  private promptIsOurs = false;
   /** The question that is open, if any; the next one waits for it. */
   private asking: Promise<unknown> = Promise.resolve();
   /** How often each call has now given the result it last gave. */
@@ -267,22 +271,16 @@ export class Agent {
     this.wire = repairExchanges(this.wire);
 
     if (this.messages.length === 0) {
-      const [promissione, git, overview] = await Promise.all([
-        readPromissione(this.opts.cwd),
-        readGitContext(this.opts.cwd),
-        readOverview(this.opts.cwd),
-      ]);
-      await this.record({
-        role: "system",
-        content: buildSystemPrompt({
-          cwd: this.opts.cwd,
-          tools: this.registry.list(),
-          promissione,
-          git,
-          overview,
-        }),
-      });
+      await this.record({ role: "system", content: await this.systemPrompt() });
+    } else if (!this.promptIsOurs) {
+      // A session that is being carried on. Its instructions are written
+      // again rather than taken from the record: the project's own may have
+      // changed since, the tools may differ, and a record that came with a
+      // repository could hold instructions nobody here ever wrote.
+      const fresh: Message = { role: "system", content: await this.systemPrompt() };
+      this.wire = this.wire[0]?.role === "system" ? [fresh, ...this.wire.slice(1)] : [fresh, ...this.wire];
     }
+    this.promptIsOurs = true;
     await this.record({
       role: "user",
       content: await this.withNotes(task),
@@ -391,6 +389,16 @@ export class Agent {
     }
 
     return this.finish(turns, "max-turns", usage);
+  }
+
+  private async systemPrompt(): Promise<string> {
+    if (this.opts.systemPrompt !== undefined) return this.opts.systemPrompt;
+    const [promissione, git, overview] = await Promise.all([
+      readPromissione(this.opts.cwd),
+      readGitContext(this.opts.cwd),
+      readOverview(this.opts.cwd),
+    ]);
+    return buildSystemPrompt({ cwd: this.opts.cwd, tools: this.registry.list(), promissione, git, overview });
   }
 
   private async nudge(why: "cut-off" | "empty" | "unchecked", note: string): Promise<void> {
