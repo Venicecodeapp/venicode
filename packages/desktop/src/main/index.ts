@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Daybook, INIT_TASK, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
-import { VeniceClient, VeniceHttpError, isTier, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
+import { VeniceClient, VeniceHttpError, isTier, keyVerdict, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey } from "./config.js";
 import { checkPatch, type AppConfig } from "./settings.js";
 import { DesktopSession, stoppableFetch, type ApprovalDecision, type StartOptions, type StartResult } from "./session.js";
@@ -255,10 +255,13 @@ function registerHandlers(): void {
     let said = "The key works.";
     let checked = true;
     try {
-      const { balanceUsd } = await new VeniceClient({ apiKey: key, retry: { retries: 1 } }).checkKey();
+      const { balanceUsd, balanceDiem } = await new VeniceClient({ apiKey: key, retry: { retries: 1 } }).checkKey();
       if (balanceUsd !== null) said += ` USD balance: $${balanceUsd.toFixed(2)}.`;
+      if (balanceDiem !== undefined) said += ` DIEM balance: ${balanceDiem.toFixed(2)}.`;
     } catch (err) {
-      if (err instanceof VeniceHttpError && err.isAuth) {
+      // Only a key Venice says is wrong is turned away. A key that is fine but
+      // may not do this one thing is kept, with Venice's own sentence.
+      if (keyVerdict(err) === "wrong-key") {
         return { ok: false, error: "Venice does not accept this key. Check that you copied all of it." };
       }
       checked = false;
