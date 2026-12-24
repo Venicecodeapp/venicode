@@ -319,7 +319,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
           kind: "note",
           text:
             why === null
-              ? `Saved in ~/.venicode/charter.json: ${what} is allowed from now on.`
+              ? `Saved in ~/.venicode/charter.json: ${what} is allowed from now on, in this project.`
               : `Allowed for this session only, and not saved: ${what}. ${why}`,
         });
         paint();

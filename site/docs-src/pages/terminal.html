@@ -64,7 +64,7 @@
   <tr><td><code>/rename [title]</code></td><td>Names this session, so that lists show the name in place of its first request. Alone, it takes the name away.</td></tr>
   <tr><td><code>/fork</code></td><td>Carries on in a copy of this session. The original stays as it was. See <a href="/docs/sessions#go-back-or-make-a-copy">Go back, or make a copy</a>.</td></tr>
   <tr><td><code>/rewind</code></td><td>Lists your earlier messages. Pick one to carry on in a copy that ends just before it, with that message back in the box. Files are not put back.</td></tr>
-  <tr><td><code>/clear</code></td><td>Starts a fresh conversation. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
+  <tr><td><code>/clear</code></td><td>Starts a fresh conversation, and stops commands the agent left running in the background. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table>
 
@@ -135,7 +135,7 @@ venicode "explain this error" &lt; build.log
 <p>What you send is kept in <code>~/.venicode/history</code>, readable by you alone, so that <kbd>↑</kbd> and <kbd>Ctrl</kbd> <kbd>R</kbd> reach back across sessions. It holds the last 500 lines. A line that begins with a space is not kept, and neither is one that looks as if it holds a key or a token.</p>
 <p>Pasted text never sends itself, however many lines it has. The box shows about ten rows of a long message and says how many more lines there are. All of it is sent.</p>
 <p>You can type while the agent works. What you send then waits, and goes out when the task ends, in the order you sent it. Commands wait the same way. When you interrupt the task, what was waiting comes back into the box instead of being sent.</p>
-<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session. A capital <kbd>A</kbd> allows it from now on: the rule is saved in <code>~/.venicode/charter.json</code>, and a line says what was saved, or why it holds for this session only. See <a href="/docs/permissions#approving">Approving</a>. The prompt takes no key for the first moment it is on screen, so a key you pressed just before it appeared can't answer it, and nothing you were typing can.</p>
+<p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session. A capital <kbd>A</kbd> allows it from now on, in this project: the rule is saved in <code>~/.venicode/charter.json</code>, and a line says what was saved, or why it holds for this session only. See <a href="/docs/permissions#approving">Approving</a>. The prompt takes no key for the first moment it is on screen, so a key you pressed just before it appeared can't answer it, and nothing you were typing can.</p>
 
 <h2>The status line</h2>
 <pre data-output>
@@ -156,7 +156,7 @@ venicode "explain this error" &lt; build.log
 
 <h2>Scripts and CI</h2>
 <p>When its output isn't a terminal, venicode prints plain text by itself. With nobody there to answer, anything that needs approval is refused, so an unattended run that has to change files needs <code>--yes</code>. Use that only in a container or a throwaway checkout.</p>
-<p>With <code>--plain</code> at a terminal, an approval is answered by typing <code>y</code>, <code>n</code> or <code>a</code> and pressing <kbd>Enter</kbd>. The word <code>always!</code>, with its mark, allows the same thing from now on and saves the rule, as <kbd>A</kbd> does in the full-screen interface. There is no default: an empty line asks again, and after three of them the call is refused. What you typed before the question appeared is thrown away.</p>
+<p>With <code>--plain</code> at a terminal, an approval is answered by typing <code>y</code>, <code>n</code> or <code>a</code> and pressing <kbd>Enter</kbd>. The word <code>always!</code>, with its mark, allows the same thing from now on, in this project, and saves the rule, as <kbd>A</kbd> does in the full-screen interface. There is no default: an empty line asks again, and after three of them the call is refused. What you typed before the question appeared is thrown away.</p>
 <p>The notice about a newer version goes to standard error, and only when that is a terminal, so it never ends up in piped output.</p>
 <table>
   <tr><th>Exit code</th><th>Meaning</th></tr>

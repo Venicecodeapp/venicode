@@ -37,6 +37,7 @@ import {
   readMcpConfig,
   migrateUserDir,
   readOwnCommands,
+  stopBackground,
   describeServers,
   hasServers,
   isProjectTrusted,
@@ -102,7 +103,7 @@ In an interactive session: /help /plan /go /undo /init /image /charter /ledger /
                            /model /models /effort /privacy /resume /rename /fork /rewind /clear /exit
 Your own commands are text files: .venicode/commands/<name>.md
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-R searches it · Esc or Ctrl-C interrupts
-@ and Tab finish the path of a file · at an approval: y, n, a (this session), A (from now on; with --plain: always!)
+@ and Tab finish the path of a file · at an approval: y, n, a (this session), A (from now on, in this project; with --plain: always!)
 You can type while it works: what you send then goes out when the task ends.
 `;
 
@@ -460,7 +461,7 @@ export async function main(argv: string[]): Promise<number> {
     // The session's lock and the MCP servers are let go first, but only for a
     // moment: somebody who pressed Ctrl-C twice is not kept waiting.
     void Promise.race([
-      Promise.allSettled([held?.close(), mcp.close()]),
+      Promise.allSettled([held?.close(), mcp.close(), stopBackground(cwd)]),
       new Promise((done) => setTimeout(done, QUIT_PATIENCE_MS)),
     ]).then(() => process.exit(130));
   };
@@ -559,6 +560,7 @@ export async function main(argv: string[]): Promise<number> {
         // The terminal is handed back first, so that the reason is readable.
         await tui?.stop();
         await mcp.close();
+        await stopBackground(cwd);
         throw err;
       }
       if (tui) tui.say({ kind: "warning", text: message });
@@ -933,6 +935,8 @@ export async function main(argv: string[]): Promise<number> {
           // on disk exactly as it was written. The new one begins with the
           // next message, as the first one did.
           await daybook?.close();
+          // A fresh conversation knows nothing of what the old one left running.
+          await stopBackground(cwd);
           daybook = null;
           held = null;
           cacheKey = randomUUID();
@@ -948,6 +952,8 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   await mcp.close();
+  // What the agent left running in the background ends with the session.
+  await stopBackground(cwd);
   await held?.close();
   // Read here because TypeScript cannot see that a task, run inside a function, sets it.
   const recorded = daybook as Daybook | null;

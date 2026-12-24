@@ -394,7 +394,7 @@ function Approval({
         <Text bold>{request.tool}</Text> <Text dimColor>{clip(request.target, 60)}</Text>
         {added || removed ? <Text dimColor>{`  +${added} -${removed}`}</Text> : null}
       </Text>
-      <Text dimColor wrap="truncate">{live ? `[y]es · [n]o · [a]lways this session${saves ? " · [A]lways from now on" : ""}` : "one moment…"}</Text>
+      <Text dimColor wrap="truncate">{live ? `[y]es · [n]o · [a]lways this session${saves ? " · [A]lways from now on, in this project" : ""}` : "one moment…"}</Text>
     </Box>
   );
 }

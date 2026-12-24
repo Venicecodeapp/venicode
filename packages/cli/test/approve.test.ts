@@ -187,7 +187,7 @@ describe("approver at a terminal", () => {
     await answer(1, "always!\n");
     await expect(first).resolves.toBe(true);
     expect(saved).toEqual(["edit src/a.ts"]);
-    expect(shown()).toContain("Saved in ~/.venicode/charter.json: edit src/a.ts is allowed from now on.");
+    expect(shown()).toContain("Saved in ~/.venicode/charter.json: edit src/a.ts is allowed from now on, in this project.");
     await expect(approve(request)).resolves.toBe(true);
     expect(questions()).toBe(1);
   });
@@ -222,7 +222,7 @@ describe("approver at a terminal", () => {
     const decided = makeApprover({ autoYes: false, input, output })(request);
     await answer(1, "n\n");
     await decided;
-    expect(shown()).toContain("[a]lways this session / always! from now on");
+    expect(shown()).toContain("[a]lways this session / always! from now on, in this project");
   });
 
   it("refuses when the input ends without an answer", async () => {

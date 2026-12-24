@@ -27,7 +27,7 @@ export interface ApproverOptions {
 }
 
 /** Says what can be typed, and that nothing is taken for granted. */
-const CHOICES = "[y]es / [n]o / [a]lways this session / always! from now on (type one, there is no default): ";
+const CHOICES = "[y]es / [n]o / [a]lways this session / always! from now on, in this project (type one, there is no default): ";
 /** How often the question is put before silence counts as no. */
 const TRIES = 3;
 /** Long enough for everything typed ahead to be handed over, far too short to read a question in. */
@@ -52,11 +52,11 @@ export function makeApprover(opts: ApproverOptions): (req: ApprovalRequest) => P
       // Reading a closed stdin would hang the run with a prompt nobody can
       // answer, which looks like the agent froze. Decide here instead.
       if (opts.assume === "yes") {
-        output.write(dim("[y]es / [n]o / [a]lways this session / always! from now on: y (no terminal)\n"));
+        output.write(dim("[y]es / [n]o / [a]lways this session / always! from now on, in this project: y (no terminal)\n"));
         return true;
       }
       output.write(
-        `${dim("[y]es / [n]o / [a]lways this session / always! from now on: ")}${yellow("refused — no terminal to ask at")}\n` +
+        `${dim("[y]es / [n]o / [a]lways this session / always! from now on, in this project: ")}${yellow("refused — no terminal to ask at")}\n` +
           `${dim("Pass --yes to approve non-interactively.")}\n`,
       );
       return false;
@@ -89,7 +89,7 @@ async function saved(opts: ApproverOptions, req: ApprovalRequest): Promise<strin
   if (!opts.allowAlways) return `Allowed for this session only, and not saved: ${what}. Nothing is saved from here.`;
   const why = await opts.allowAlways(req.tool, req.target).catch((err: Error) => err.message);
   return why === null
-    ? `Saved in ~/.venicode/charter.json: ${what} is allowed from now on.`
+    ? `Saved in ~/.venicode/charter.json: ${what} is allowed from now on, in this project.`
     : `Allowed for this session only, and not saved: ${what}. ${visible(why)}`;
 }
 

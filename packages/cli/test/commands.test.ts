@@ -66,7 +66,7 @@ describe("/help and the keys", () => {
   it("says what the keys at an approval do, and how to search and to name a file", () => {
     const text = runCommand("/help", context()).text ?? "";
     expect(text).toContain("a always, for this session");
-    expect(text).toContain("A always, from now on");
+    expect(text).toContain("A always, from now on, in this project");
     expect(text).toContain("Ctrl-R");
     expect(text).toContain("@ then Tab");
   });

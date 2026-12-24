@@ -1415,12 +1415,12 @@ describe("an approval that lasts", () => {
     });
     const first = tui.approve(request);
     await wait(40);
-    expect(screen()).toContain("[a]lways this session · [A]lways from now on");
+    expect(screen()).toContain("[a]lways this session · [A]lways from now on, in this project");
     await press("A");
     await expect(first).resolves.toBe(true);
     await wait(40);
     expect(saved).toEqual(["bash pnpm test"]);
-    expect(screen()).toContain("Saved in ~/.venicode/charter.json: bash pnpm test is allowed from now on.");
+    expect(screen()).toContain("Saved in ~/.venicode/charter.json: bash pnpm test is allowed from now on, in this project.");
     // And it holds here without another question.
     await expect(tui.approve(request)).resolves.toBe(true);
     await tui.stop();

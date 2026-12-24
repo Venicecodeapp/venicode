@@ -256,7 +256,7 @@ const KEYS = [
   "Keys:",
   "  @ then Tab        finish the path of a file in the project",
   "  Ctrl-R            search what you sent before; again for an older match, Enter takes it, Esc gives the line back",
-  "  At an approval    y yes · n no · a always, for this session · A always, from now on (saved in ~/.venicode/charter.json)",
+  "  At an approval    y yes · n no · a always, for this session · A always, from now on, in this project (saved in ~/.venicode/charter.json)",
 ];
 
 function describeCharter(charter: Charter): string {
