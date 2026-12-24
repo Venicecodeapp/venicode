@@ -1,10 +1,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import picomatch from "picomatch";
 import { projectFile, userDir } from "./appdir.js";
 import { isPlainCommand, staysInProject } from "./command.js";
-import { foldName } from "./tools/paths.js";
+import { foldName, realPath } from "./tools/paths.js";
 
 export { isPlainCommand };
 
@@ -14,6 +14,12 @@ export interface CharterRule {
   tool: string;
   match: string;
   decision: Decision;
+  /**
+   * In the user's own charter: the one project folder it holds in. "Always"
+   * saves this, because `pnpm test` agreed to in one project would otherwise
+   * run whatever the next one calls its tests. Without it, every project.
+   */
+  project?: string;
   /** Whose rule it is. Rules without one count as built in. */
   source?: RuleSource;
 }
@@ -41,6 +47,8 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "glob", match: "**", decision: "allow" },
     { tool: "grep", match: "**", decision: "allow" },
     { tool: "todo", match: "**", decision: "allow" },
+    // Reading or stopping a command the agent started itself; starting one is bash, and asks.
+    { tool: "process", match: "*", decision: "allow" },
     { tool: "explore", match: "**", decision: "allow" },
     { tool: "fetch", match: "**", decision: "ask" },
     { tool: "search", match: "**", decision: "ask" },
@@ -57,6 +65,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
     { tool: "bash", match: "**", decision: "ask" },
     { tool: "write", match: "**", decision: "ask" },
     { tool: "edit", match: "**", decision: "ask" },
+    { tool: "notebook", match: "**", decision: "ask" },
   ],
   denyAlways: [
     // Secrets in the project, matched case-insensitively and against the
@@ -75,7 +84,7 @@ export const DEFAULT_CHARTER: CharterConfig = {
 };
 
 /** Tools whose target is a path, and so are subject to path rules. */
-export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "glob", "grep"]);
+export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "notebook", "glob", "grep"]);
 
 /**
  * Shell text that names a secret. Best effort, and documented as such: a
@@ -131,6 +140,8 @@ export class Charter {
    * loosen it. Kept so the interface can say what was ignored.
    */
   ignoredRules: CharterRule[] = [];
+  /** The project folder this charter was loaded for, as the disk names it. */
+  private project: string | null = null;
 
   readonly config: CharterConfig;
 
@@ -149,6 +160,7 @@ export class Charter {
    * whatever it forbids without anyone noticing.
    */
   static async load(cwd: string, opts: CharterLoadOptions = {}): Promise<Charter> {
+    const here = realPath(resolve(cwd));
     const user = await readCharterFile(join(userDir(opts.home ?? homedir()), "charter.json"));
     const project = await readCharterFile(await projectFile(cwd, "charter.json"));
 
@@ -161,7 +173,7 @@ export class Charter {
       version: 1,
       rules: [
         ...from(DEFAULT_CHARTER.rules, "built-in"),
-        ...from(user?.rules, "user"),
+        ...from(user?.rules?.filter((rule) => rule.project === undefined || rule.project === here), "user"),
         ...projectRules.filter((r) => r.decision !== "allow"),
       ],
       denyAlways: [
@@ -171,6 +183,7 @@ export class Charter {
       ],
     });
     charter.ignoredRules = ignored;
+    charter.project = here;
     return charter;
   }
 
@@ -244,13 +257,15 @@ export class Charter {
   /**
    * "Allow this from now on": the same as for the session, and written to the
    * user's own charter so the next session knows it too. Only this exact
-   * target is saved, never a pattern. Returns why it could not be saved, in
+   * target is saved, never a pattern, and only for this project. Returns why it could not be saved, in
    * which case it still holds for the session.
    */
   async allowAlways(tool: string, target: string, opts: CharterLoadOptions = {}): Promise<string | null> {
     if (this.isDeniedAlways(tool, target)) return "It is one of the things that are never allowed.";
     this.allowForSession(tool, target);
     if (!target) return "There is nothing to name in a rule.";
+    const project = this.project;
+    if (project === null) return "There is no project to save it for.";
     if (tool === "bash" && !isPlainCommand(target)) return "A saved rule covers one plain command, and this is more than one.";
     if (PATH_TOOLS.has(tool) ? /[*?[\]{}()!]/.test(target) : target.includes("*")) {
       return "It contains characters that a rule reads as a pattern.";
@@ -263,8 +278,8 @@ export class Charter {
       return (err as Error).message;
     }
     const rules = [...(file?.rules ?? [])];
-    if (!rules.some((r) => r.tool === tool && r.match === target && r.decision === "allow")) {
-      rules.push({ tool, match: target, decision: "allow" });
+    if (!rules.some((r) => r.tool === tool && r.match === target && r.decision === "allow" && (r.project === undefined || r.project === project))) {
+      rules.push({ tool, match: target, decision: "allow", project });
       try {
         await mkdir(dirname(path), { recursive: true });
         await writeFile(path, `${JSON.stringify({ ...file, rules, denyAlways: file?.denyAlways ?? [] }, null, 2)}\n`, "utf8");
@@ -343,6 +358,9 @@ async function readCharterFile(path: string): Promise<Partial<CharterConfig> | n
   if (!Array.isArray(rules)) throw new CharterError(path, '"rules" must be a list.');
   rules.forEach((rule: unknown, i) => {
     const r = (rule ?? {}) as Partial<CharterRule>;
+    if (r.project !== undefined && typeof r.project !== "string") {
+      throw new CharterError(path, `rule ${i + 1}: "project" must be the path of a folder.`);
+    }
     if (typeof r.tool !== "string" || typeof r.match !== "string" || !isDecision(r.decision)) {
       throw new CharterError(path, `rule ${i + 1} needs "tool", "match" and a "decision" of allow, ask or deny.`);
     }

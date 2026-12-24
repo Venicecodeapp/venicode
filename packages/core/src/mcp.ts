@@ -106,7 +106,7 @@ export class McpHub {
 
   static async connect(
     config: McpConfig,
-    opts: { cwd: string; timeoutMs?: number } = { cwd: process.cwd() },
+    opts: { cwd: string; timeoutMs?: number; signal?: AbortSignal } = { cwd: process.cwd() },
   ): Promise<McpHub> {
     const clients = new Map<string, Client>();
     const tools: Tool[] = [];
@@ -114,8 +114,12 @@ export class McpHub {
 
     await Promise.all(
       Object.entries(config.servers).map(async ([name, server]) => {
+        const client = new Client({ name: APP_NAME, version: "0.1.0" });
+        /** Ends the server's process when the user stops waiting for it. */
+        const giveUp = (): void => void client.close().catch(() => {});
+        opts.signal?.addEventListener("abort", giveUp, { once: true });
         try {
-          const client = new Client({ name: APP_NAME, version: "0.1.0" });
+          if (opts.signal?.aborted) throw new Error("stopped before it started");
           const transport = new StdioClientTransport({
             command: server.command,
             args: server.args ?? [],
@@ -134,7 +138,14 @@ export class McpHub {
             tools.push(wrap(name, client, tool));
           }
         } catch (err) {
-          errors.push({ server: name, message: (err as Error).message });
+          errors.push({ server: name, message: opts.signal?.aborted ? "stopped before it had started" : (err as Error).message });
+          // A server that started and then failed the handshake is still a
+          // running process. It is closed here and waited for, so that
+          // nothing is left behind when the app quits a moment later.
+          clients.delete(name);
+          await client.close().catch(() => {});
+        } finally {
+          opts.signal?.removeEventListener("abort", giveUp);
         }
       }),
     );

@@ -16,6 +16,6 @@ export const followsPromissione: Scenario = {
     assertIncludes(systemPrompt, "take precedence", "the system prompt");
     // The environment block is what stops the model guessing where it is.
     assertIncludes(systemPrompt, "Working directory:", "the system prompt");
-    assert(systemPrompt.includes("read, write, edit, bash, glob, grep"), "tools should be listed");
+    assert(systemPrompt.includes("read, write, edit, notebook, bash, process, glob, grep"), "tools should be listed");
   },
 };

@@ -84,6 +84,7 @@ unmask replace docs/notes.txt → /Users/you/.zshrc (outside the project)
 <p>A pattern is matched as text. <code>ls*</code> also matches <code>lsof</code>, so put a space before the star: <code>ls *</code>. In a web address, write the whole name of the site and the slash after it before you use a star: <code>https://docs.python.org/*</code>. Use <code>denyAlways</code> for anything that must never happen.</p>
 
 <h3>Rules for one project</h3>
+<p>A rule in your own file can carry <code>"project"</code> with the full path of a folder, and then holds in that project only. That is how an approval you give for good is saved: agreeing to <code>pnpm test</code> in one project says nothing about what the next one calls its tests.</p>
 <p>A project can have a <code>.venicode/charter.json</code> of its own, in the same format, that everyone who works on it shares. Because it arrives with the code, it can ask for more care but can't grant permission. Its <code>allow</code> rules are ignored, and venicode tells you so. It can't soften a <code>deny</code> of yours either.</p>
 <pre title=".venicode/charter.json">
 {

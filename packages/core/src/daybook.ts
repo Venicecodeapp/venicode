@@ -129,7 +129,9 @@ export class Daybook {
     while (end > 0 && end < from.messages.length && from.messages[end]!.role === "tool") end--;
     const kept = from.messages.slice(0, end);
     const { id: _id, createdAt: _c, updatedAt: _u, turns: _t, seal: _s, foreign: _f, note: _n, costUsd: _cost, ...rest } = from.info;
-    const copy = await Daybook.create(cwd, { ...rest, forkedFrom: id, ...(opts.title ? { title: opts.title } : {}) }, opts);
+    // Cut before the first request, the copy is about whatever is asked next.
+    const task = kept.some((m) => m.role === "user") ? rest.task : "";
+    const copy = await Daybook.create(cwd, { ...rest, task, forkedFrom: id, ...(opts.title ? { title: opts.title } : {}) }, opts);
     if (kept.length > 0) {
       await writeFile(join(copy.dir, "daybook.jsonl"), kept.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
       copy.messages.push(...kept);
@@ -173,6 +175,11 @@ export class Daybook {
 
   append(message: Message): Promise<void> {
     this.messages.push(message);
+    if (!this.meta.task && message.role === "user" && !isOnlyNote(message.content)) {
+      const asked = withoutNotes(message.content ?? "");
+      // Written with the next save of the description, which every turn makes.
+      if (asked) this.meta = { ...this.meta, task: asked };
+    }
     const written = this.queue.then(async () => {
       await this.hold();
       await appendFile(join(this.dir, "daybook.jsonl"), `${JSON.stringify(message)}\n`, "utf8");

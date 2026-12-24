@@ -22,8 +22,26 @@ import { VeniceClient, pickCodingModel, weakensTier, type ImagePart, type Messag
 import { createDemoClient } from "./demo.js";
 import { mcpQuestion } from "./mcpAsk.js";
 import { approvalNotice, finishedNotice, type Notice } from "./notices.js";
+import { eventForWindow } from "./toolrows.js";
 
-export type ApprovalDecision = "yes" | "no" | "always";
+/** `always` holds for the session; `forever` is also saved as a rule in the user's own charter. */
+export type ApprovalDecision = "yes" | "no" | "always" | "forever";
+
+/** What the window may answer an approval with. Anything else is a "no": silence is not consent. */
+export function asDecision(answer: unknown): ApprovalDecision {
+  return answer === "yes" || answer === "always" || answer === "forever" ? answer : "no";
+}
+
+/**
+ * What is said after "Always, from now on". `why` is the charter's reason
+ * for not saving the rule, or null when it is saved.
+ */
+export function savedRuleNotice(tool: string, target: string, why: string | null): string {
+  const aim = target.length > 200 ? `${target.slice(0, 199)}…` : target;
+  return why === null
+    ? `Saved in your own charter (.venicode/charter.json in your home folder): ${tool} is allowed for "${aim}" from now on, in this project. Remove the rule there to be asked again.`
+    : `Allowed for this session only, and not saved as a rule. ${why}`;
+}
 
 export interface StartOptions {
   task: string;
@@ -34,6 +52,8 @@ export interface StartOptions {
   effort?: string | null;
   /** Stop asking the model once the session has cost this much. */
   maxCostUsd?: number | null;
+  /** Fold the older part of the session once it is this large, in tokens; Infinity for the model's window alone. */
+  compactAt?: number;
   demo: boolean;
   resumeId?: string | null;
   /** Look and think, but change nothing: the answer is a plan. */
@@ -342,6 +362,7 @@ export class DesktopSession {
       ...(maxImages !== undefined ? { maxImages } : {}),
       ...(effort !== undefined ? { effort } : {}),
       ...(!options.demo && typeof options.maxCostUsd === "number" ? { maxCostUsd: options.maxCostUsd } : {}),
+      ...(options.compactAt !== undefined ? { compactAt: options.compactAt } : {}),
       // The demo's model is a recording and has no answer to an extra question.
       checkWork: !options.demo,
       signal,
@@ -353,7 +374,8 @@ export class DesktopSession {
         // An answer starts with a turn, and starts over when a request is tried again.
         if (event.type === "turn" || event.type === "retry") this.streamed = "";
         if (event.type === "text") this.streamed += event.text;
-        this.send("agent:event", event);
+        // Not the event itself: a tool's arguments and output are cut and cleaned for the window.
+        this.send("agent:event", eventForWindow(event));
       },
     });
 
@@ -469,16 +491,29 @@ export class DesktopSession {
       this.pending.set(id, {
         payload,
         answer: (decision) => {
-          if (decision === "always") {
+          if (decision === "always" || decision === "forever") {
             this.charter?.allowForSession(req.tool, req.target);
+            // Kept for the session either way: a rule that could not be saved still holds here.
             if (this.daybook) this.allowed.push({ session: this.daybook.id, tool: req.tool, target: req.target });
           }
+          if (decision === "forever") void this.saveRule(req.tool, req.target);
           resolve(decision !== "no");
         },
       });
       this.send("approval:request", payload);
       this.hooks.notify?.(approvalNotice(req.tool, req.target));
     });
+  }
+
+  /** Write the rule to the user's own charter, and say what came of it: saved, or why not. */
+  private async saveRule(tool: string, target: string): Promise<void> {
+    let why: string | null;
+    try {
+      why = this.charter ? await this.charter.allowAlways(tool, target) : "There is no task to save it for.";
+    } catch (err) {
+      why = (err as Error).message;
+    }
+    this.send("app:notice", { text: savedRuleNotice(tool, target, why) });
   }
 
   respond(id: string, decision: ApprovalDecision): void {

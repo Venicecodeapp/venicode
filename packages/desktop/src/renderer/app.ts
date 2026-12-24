@@ -2,7 +2,22 @@
 import { updateBlocks } from "./markdown.js";
 import { foldGaps, linesBelow } from "./approval.js";
 import { missingSetup, sendsMessage } from "./setup.js";
+import { addToggle, markResult, recordedTool, toolDetail, toolRow } from "./toolrow.js";
+import { mentionAt, step, takeMention, type Mention } from "./mention.js";
+import { copyMark, findSessions, sessionName } from "./sessionlist.js";
 import type { AgentEvent, DiffLine, RidottoMeta } from "@venicode/core";
+import type { ShownMessage } from "../main/sessions.js";
+import type { ShownChange } from "../main/toolrows.js";
+import type { RecentFolder } from "../main/recent.js";
+
+/**
+ * What the main process sends of a running task. A tool's arguments and
+ * output do not come as they are: the main process cuts and cleans them.
+ */
+type WindowEvent =
+  | Exclude<AgentEvent, { type: "tool-start" | "tool-end" }>
+  | { type: "tool-start"; name: string; target: string; label?: string; change?: ShownChange }
+  | { type: "tool-end"; name: string; target: string; ok: boolean; output: string; cut: number };
 
 interface ApprovalPayload {
   id: string;
@@ -20,7 +35,11 @@ interface ConfigPayload {
   tier: string;
   effort: string | null;
   maxCostUsd: number | null;
+  /** Tokens at which a long session is folded, or "window" for the model's window alone. */
+  compactAt: number | "window";
   hasApiKey: boolean;
+  /** Where the key in use comes from; null when there is none. */
+  keySource: "environment" | "stored" | "project" | null;
   /** The app itself holds a key, rather than the environment or .env.local. */
   hasStoredKey: boolean;
   /** The project folder is the home folder, or one that holds it. */
@@ -29,8 +48,6 @@ interface ConfigPayload {
 
 /** `stopped`: Stop was pressed while the task was still starting. */
 interface StartResult { ok: boolean; error?: string; stopped?: boolean; sessionId?: string; tier?: string; model?: string; said?: string }
-/** A message of a session as it is shown: the text, and any pictures that went with it. */
-interface ShownMessage { role: "user" | "assistant"; content: string; images?: { mediaType: string; data: string }[] }
 /** Where a task stands, for a window that was not there when it started. */
 interface SessionState {
   running: boolean; starting: boolean; sessionId: string | null; tier: string | null; model: string | null;
@@ -47,12 +64,18 @@ declare global {
       copyText(text: string): Promise<void>;
       getConfig(): Promise<ConfigPayload>;
       setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean; error?: string }>;
+      recentFolders(): Promise<RecentFolder[]>;
+      openRecentFolder(path: string): Promise<{ ok: boolean; error?: string; cwd?: string }>;
+      forgetRecentFolder(path: string): Promise<RecentFolder[]>;
+      matchFiles(typed: string): Promise<{ files: string[]; capped: boolean }>;
+      renameSession(id: string, title: string): Promise<{ ok: boolean; error?: string; title?: string | null }>;
+      forkSession(id: string, nth: number, text: string): Promise<{ ok: boolean; error?: string; id?: string }>;
       setApiKey(key: string): Promise<{ ok: boolean; error?: string; checked?: boolean; text?: string }>;
       forgetApiKey(): Promise<void>;
       pickFolder(): Promise<string | null>;
       listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
       listSessions(cwd: string): Promise<RidottoMeta[]>;
-      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: ShownMessage[]; undoable?: number }>;
+      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; meta?: RidottoMeta; messages?: ShownMessage[]; undoable?: number }>;
       deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
       exportSession(id: string): Promise<{ ok: boolean; error?: string; saved?: boolean; path?: string }>;
@@ -64,7 +87,7 @@ declare global {
       sessionState(settled: boolean): Promise<SessionState>;
       abort(): Promise<unknown>;
       respondApproval(id: string, decision: string): Promise<unknown>;
-      onEvent(fn: (event: AgentEvent) => void): () => void;
+      onEvent(fn: (event: WindowEvent) => void): () => void;
       onApproval(fn: (req: ApprovalPayload) => void): () => void;
       onFinished(fn: (result: { reason: string; turns: number; sessionId: string; undoable: number }) => void): () => void;
       onError(fn: (err: { message: string; undoable: number }) => void): () => void;
@@ -88,7 +111,10 @@ const turnsLabel = $("turns");
 const approval = $<HTMLDialogElement>("approval");
 const settings = $<HTMLDialogElement>("settings");
 
-let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, maxCostUsd: null, hasApiKey: false, hasStoredKey: false, cwdHoldsHome: false };
+let config: ConfigPayload = {
+  cwd: "", model: null, tier: "private", effort: null, maxCostUsd: null, compactAt: 200_000,
+  hasApiKey: false, keySource: null, hasStoredKey: false, cwdHoldsHome: false,
+};
 let running = false;
 /** The tier and model of the task that is running. Settings may say something else by now. */
 let run: { tier: string; model: string | null } | null = null;
@@ -154,6 +180,7 @@ async function resume(): Promise<void> {
   line("msg system", "The window was loaded again. The task is still running.");
   // The answer goes on where it was: what comes next is added to this.
   if (state.arriving) streamTarget = assistantLine(state.arriving);
+  decorate();
   toEnd();
   if (state.approval) showApproval(state.approval);
 }
@@ -198,13 +225,24 @@ function renderConfig(): void {
   $<HTMLInputElement>("max-cost").value = config.maxCostUsd === null ? "" : String(config.maxCostUsd);
   $("forget-key").hidden = !config.hasStoredKey;
   $("key-state").className = "note";
-  $("key-state").textContent = !config.hasApiKey
-    ? "No key yet. Paste one here, or set VENICE_API_KEY."
-    : config.hasStoredKey
-      ? "A key is stored, encrypted by your system. VENICE_API_KEY and .env.local are used before it."
-      : "A key comes from VENICE_API_KEY or .env.local.";
+  $("key-state").textContent = "A key pasted here is checked with Venice, then stored encrypted by your system.";
+  // Its own line: the one above it is also where a key that was just pasted is answered.
+  $("key-source").textContent = KEY_IN_USE[config.keySource ?? "none"]!(config.hasStoredKey);
+  const window_ = config.compactAt === "window";
+  $<HTMLInputElement>("fold-window").checked = window_;
+  $<HTMLInputElement>("fold-at").disabled = window_;
+  $<HTMLInputElement>("fold-at").value = window_ ? "" : String(config.compactAt);
   renderSetup();
 }
+
+/** Which key a task is sent with, said in Settings. The order is the main process's. */
+const KEY_IN_USE: Record<string, (stored: boolean) => string> = {
+  none: () => "No key yet. Paste one here, or set VENICE_API_KEY.",
+  stored: () => "In use: the key stored here, encrypted by your system. It is used before a key in the project's .env.local.",
+  environment: (stored) =>
+    `In use: VENICE_API_KEY from the environment the app was started in.${stored ? " The key stored here is used when that is not set." : ""}`,
+  project: () => "In use: VENICE_API_KEY from this project's .env.local. A key stored here is used in place of it.",
+};
 
 /** Until there is a key and a folder, the empty window says how to get them. */
 function renderSetup(): void {
@@ -241,12 +279,97 @@ async function pickFolder(): Promise<void> {
   if (running) return;
   const picked = await window.venicode.pickFolder();
   if (!picked) return;
-  config = { ...config, cwd: picked };
-  // A project can bring its own key in .env.local.
+  await folderChanged();
+}
+
+/** The project folder is another one now: an empty window, and the settings as they are for it. */
+async function folderChanged(): Promise<void> {
+  // A project can bring its own key in .env.local, used when no other is set.
   config = await window.venicode.getConfig();
+  $<HTMLInputElement>("session-search").value = "";
   newSession();
   renderConfig();
   if (config.hasApiKey) input.focus();
+}
+
+const recentBtn = $<HTMLButtonElement>("recent-btn");
+const recentMenu = $("recent-menu");
+
+function closeRecent(): void {
+  recentMenu.hidden = true;
+  recentBtn.setAttribute("aria-expanded", "false");
+}
+
+/** The menu of folders used last. Asked for each time it opens: a folder may be gone by now. */
+async function openRecent(): Promise<void> {
+  drawRecent(await window.venicode.recentFolders());
+  recentMenu.hidden = false;
+  recentBtn.setAttribute("aria-expanded", "true");
+  (recentMenu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? recentBtn).focus();
+}
+
+function drawRecent(folders: RecentFolder[]): void {
+  if (folders.length === 0) {
+    const none = document.createElement("p");
+    none.className = "hint";
+    none.textContent = "No folders yet. The ones you choose are listed here.";
+    recentMenu.replaceChildren(none);
+    return;
+  }
+  recentMenu.replaceChildren(...folders.map((folder) => {
+    const item = document.createElement("div");
+    item.className = "recent-item";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "recent-open";
+    open.title = folder.path;
+    // The folder's own name first: it is what tells one project from another.
+    // The path it stands in goes under it, cut from the left when it is long.
+    const cut = Math.max(folder.path.lastIndexOf("/"), folder.path.lastIndexOf("\\"));
+    const name = document.createElement("span");
+    name.className = "recent-name";
+    name.textContent = folder.path.slice(cut + 1) || folder.path;
+    const path = document.createElement("span");
+    path.className = "recent-path";
+    const whole = document.createElement("span");
+    whole.textContent = folder.path;
+    path.append(whole);
+    open.append(name, path);
+    if (folder.gone) {
+      // Shown, so it can be taken off the list, but there is nothing to open.
+      open.disabled = true;
+      item.classList.add("gone");
+      const gone = document.createElement("span");
+      gone.className = "recent-gone";
+      gone.textContent = "not there any more";
+      open.append(gone);
+    } else if (folder.path === config.cwd) {
+      open.setAttribute("aria-current", "true");
+    }
+    open.onclick = async () => {
+      if (running) return;
+      closeRecent();
+      if (folder.path === config.cwd) return;
+      const opened = await window.venicode.openRecentFolder(folder.path);
+      if (!opened.ok) {
+        line("msg error", opened.error ?? "That folder could not be opened.");
+        return;
+      }
+      await folderChanged();
+    };
+    const forget = document.createElement("button");
+    forget.type = "button";
+    forget.className = "recent-forget";
+    forget.textContent = "×";
+    forget.title = "Take it off this list. The folder itself is not touched.";
+    forget.setAttribute("aria-label", `Remove from the list: ${folder.path}`);
+    forget.onclick = async () => {
+      drawRecent(await window.venicode.forgetRecentFolder(folder.path));
+      (recentMenu.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? recentBtn).focus();
+    };
+    item.append(open, forget);
+    return item;
+  }));
 }
 
 /** An empty window, ready for a new session. */
@@ -300,8 +423,12 @@ function line(cls: string, text: string): HTMLElement {
   return el;
 }
 
-function userLine(text: string, urls: string[] = []): void {
+/** What each of the user's messages said, to put it back in the box or to send it again. */
+const said = new WeakMap<HTMLElement, { text: string; urls: string[] }>();
+
+function userLine(text: string, urls: string[] = []): HTMLElement {
   const el = line("msg user", text);
+  said.set(el, { text, urls });
   if (urls.length > 0) {
     const row = document.createElement("div");
     row.className = "pictures";
@@ -315,14 +442,117 @@ function userLine(text: string, urls: string[] = []): void {
   }
   // What the user just said is always brought into view.
   toEnd();
+  return el;
 }
 
 /** A session's messages, as they were said. */
 function showMessages(messages: ShownMessage[]): void {
   for (const message of messages) {
-    if (message.role === "assistant") assistantLine(message.content);
+    if (message.role === "tool") transcript.append(...recordedTool(document, message, following));
+    else if (message.role === "assistant") assistantLine(message.content);
     else userLine(message.content, (message.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`));
   }
+}
+
+/** A small button under a message. `idle`: it cannot be used while a task runs. */
+function actionButton(label: string, title: string, idle: boolean, act: (button: HTMLButtonElement) => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = idle ? "msg-action needs-idle" : "msg-action";
+  button.textContent = label;
+  button.title = title;
+  button.disabled = idle && running;
+  button.onclick = () => act(button);
+  return button;
+}
+
+/**
+ * The buttons under the messages, made anew for the transcript as it is now:
+ * Copy under each answer, "Edit and send again" under each of the user's
+ * messages the record holds, "Try again" under the last answer. The user's
+ * messages are counted here the way the main process counts them in the
+ * record, which is how it finds the one that is meant.
+ */
+function decorate(): void {
+  following(() => {
+    for (const old of transcript.querySelectorAll(".msg-actions")) old.remove();
+    const bar = (after: HTMLElement, buttons: HTMLButtonElement[], latest: boolean): void => {
+      const row = document.createElement("div");
+      row.className = latest ? "msg-actions latest" : "msg-actions";
+      row.append(...buttons);
+      after.after(row);
+    };
+    // A message that was not sent, or a command as it was typed, is not in the record.
+    const asked = [...transcript.querySelectorAll<HTMLElement>(".msg.user:not(.unsent):not(.typed)")];
+    const answers = [...transcript.querySelectorAll<HTMLElement>(".msg.assistant")];
+    // The demo's session is thrown away with its folder: there is nothing to copy.
+    const canGoBack = activeSessionId !== null && !demoRunning;
+    const lastAsked = asked.at(-1);
+    const lastAnswer = answers.at(-1);
+    if (canGoBack) {
+      asked.forEach((el, nth) => bar(el, [
+        actionButton("Edit and send again", GO_BACK_TITLE, true, () => void goBack(el, nth, false)),
+      ], el === lastAsked));
+    }
+    for (const el of answers) {
+      const buttons = [actionButton("Copy", "Copy this answer as it was written, in Markdown.", false, (button) => {
+        void window.venicode.copyText(rawText.get(el) ?? el.textContent ?? "");
+        button.textContent = "Copied";
+        setTimeout(() => (button.textContent = "Copy"), 1200);
+      })];
+      const answersLast = lastAsked !== undefined && (lastAsked.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      if (canGoBack && el === lastAnswer && answersLast) {
+        buttons.push(actionButton("Try again", `Send your last message once more. ${GO_BACK_TITLE}`, true, () => void goBack(lastAsked, asked.length - 1, true)));
+      }
+      bar(el, buttons, el === lastAnswer);
+    }
+  });
+}
+
+const GO_BACK_TITLE = "Starts a copy of this session that ends just before the message. Files are not put back, and the session as it is now stays in the list.";
+
+/** A picture that was shown in the transcript, as one that waits to be sent. */
+function pictureAgain(url: string, n: number): Picture | null {
+  const found = /^data:(image\/(png|jpeg|webp));base64,(.*)$/s.exec(url);
+  if (!found) return null;
+  try {
+    const bytes = Uint8Array.from(atob(found[3]!), (ch) => ch.charCodeAt(0));
+    return { name: `picture-${n + 1}.${found[2] === "jpeg" ? "jpg" : found[2]}`, bytes, url };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Go back to one of the user's messages: a copy of the session that ends just
+ * before it, with the message back in the box, or sent again as it was. The
+ * record is never rewritten, so the session as it was is still in the list;
+ * and files are not part of a record, so they stay as they are now.
+ */
+async function goBack(el: HTMLElement, nth: number, sendAgain: boolean): Promise<void> {
+  const message = said.get(el);
+  if (running || !activeSessionId || !message) return;
+  const copied = await window.venicode.forkSession(activeSessionId, nth, message.text);
+  if (!copied.ok || !copied.id) {
+    line("msg error", copied.error ?? "The session could not be copied.");
+    return;
+  }
+  if (!(await showSession(copied.id))) return;
+  line(
+    "msg system",
+    "This is a copy of the session that ends just before that message. The earlier session is still in the list, unchanged. " +
+      "Files are not put back: the project is as the later messages left it. To put files back, open the earlier session and use Undo changes.",
+  );
+  pictures = message.urls.map(pictureAgain).filter((picture) => picture !== null);
+  renderPictures();
+  if (sendAgain) {
+    void send(message.text);
+    return;
+  }
+  input.value = message.text;
+  fitInput();
+  input.focus();
+  toEnd();
 }
 
 function setPlan(on: boolean): void {
@@ -406,19 +636,7 @@ function appendStreamed(el: HTMLElement, fragment: string): void {
 }
 
 function toolLine(name: string, target: string): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "tool";
-  const dot = document.createElement("span");
-  dot.textContent = "⏺";
-  const nameEl = document.createElement("span");
-  nameEl.className = "name";
-  nameEl.textContent = name;
-  const targetEl = document.createElement("span");
-  targetEl.className = "target";
-  targetEl.textContent = target;
-  const mark = document.createElement("span");
-  mark.className = "mark";
-  row.append(dot, nameEl, targetEl, mark);
+  const row = toolRow(document, name, target);
   following(() => transcript.append(row));
   return row;
 }
@@ -443,7 +661,8 @@ function renderTurns(): void {
   turnsLabel.textContent = [turn > 0 ? `turn ${turn}` : "", cost].filter(Boolean).join(" · ") || "idle";
 }
 
-const pendingTools = new Map<string, HTMLElement>();
+/** The calls that have started and not ended: each one's row, and the change it asked for. */
+const pendingTools = new Map<string, { row: HTMLElement; change?: ShownChange }>();
 
 const NUDGE = {
   "cut-off": "the answer was cut off at the length limit; carrying on",
@@ -451,7 +670,7 @@ const NUDGE = {
   unchecked: "code changed but nothing was run; asking for a check",
 };
 
-function onAgentEvent(event: AgentEvent): void {
+function onAgentEvent(event: WindowEvent): void {
   if (empty.isConnected) empty.remove();
 
   switch (event.type) {
@@ -489,11 +708,14 @@ function onAgentEvent(event: AgentEvent): void {
       break;
     case "tool-start": {
       streamTarget = null;
-      pendingTools.set(`${event.name}:${event.target}`, toolLine(event.name, event.label ?? event.target));
+      pendingTools.set(`${event.name}:${event.target}`, {
+        row: toolLine(event.name, event.label ?? event.target),
+        ...(event.change ? { change: event.change } : {}),
+      });
       break;
     }
     case "helper": {
-      const row = pendingTools.get(`explore:${event.question}`);
+      const row = pendingTools.get(`explore:${event.question}`)?.row;
       if (!row) break;
       following(() => {
         let looked = row.nextElementSibling;
@@ -510,20 +732,30 @@ function onAgentEvent(event: AgentEvent): void {
     }
     case "tool-end": {
       const key = `${event.name}:${event.target}`;
-      const row = pendingTools.get(key);
+      const pending = pendingTools.get(key);
       pendingTools.delete(key);
-      const mark = row?.querySelector(".mark");
-      if (mark) {
-        mark.textContent = event.ok ? "✓" : "✗";
-        mark.className = event.ok ? "mark mark-ok" : "mark mark-fail";
-      }
-      if (!event.ok) {
-        const err = document.createElement("div");
-        err.className = "tool-error";
-        err.textContent = event.result.split("\n")[0] ?? "";
-        // Under the call that failed, not at the end where another call's row may be.
-        following(() => (row ? under(row).after(err) : transcript.append(err)));
-      }
+      const row = pending?.row;
+      if (row) markResult(row, event.ok);
+      following(() => {
+        // Under the call they belong to, not at the end where another call's row may be.
+        let last: Element | null = row ? under(row) : null;
+        const put = (el: HTMLElement): void => {
+          if (last) last.after(el);
+          else transcript.append(el);
+          last = el;
+        };
+        if (!event.ok) {
+          const err = document.createElement("div");
+          err.className = "tool-error";
+          err.textContent = event.output.split("\n")[0] ?? "";
+          put(err);
+        }
+        const detail = row ? toolDetail(document, pending?.change, event) : null;
+        if (row && detail) {
+          addToggle(document, row, detail, event.name, following);
+          put(detail);
+        }
+      });
       break;
     }
     case "ledger": {
@@ -604,7 +836,7 @@ function renderMore(): void {
   more.textContent = below === 0 ? "" : `${below} more ${below === 1 ? "line" : "lines"} below. Scroll down to read all of it.`;
 }
 
-function answer(decision: "yes" | "no" | "always"): void {
+function answer(decision: "yes" | "no" | "always" | "forever"): void {
   const req = asked;
   if (!req) return;
   closeApproval();
@@ -623,39 +855,81 @@ function closeApproval(): void {
 function setRunning(next: boolean): void {
   running = next;
   sendBtn.disabled = next;
+  for (const button of transcript.querySelectorAll<HTMLButtonElement>(".msg-action.needs-idle")) button.disabled = next;
   stopBtn.hidden = !next;
   hint(next ? "working…" : "");
   renderStatus();
 }
 
+/** The folder's sessions as last listed; the search box picks from these. */
+let sessions: RidottoMeta[] = [];
+
 async function refreshSessions(): Promise<void> {
-  const list = $("sessions");
   let metas: RidottoMeta[] = [];
   try {
     if (config.cwd) metas = await window.venicode.listSessions(config.cwd);
   } catch {
     // A folder whose records cannot be read has no sessions to show; the app goes on.
   }
+  sessions = metas;
+  renderSessions();
+}
+
+function renderSessions(): void {
+  const list = $("sessions");
+  const search = $<HTMLInputElement>("session-search");
+  search.hidden = sessions.length === 0 && search.value === "";
+  const found = findSessions(sessions, search.value);
+  if (found.length === 0 && sessions.length > 0) {
+    const none = document.createElement("li");
+    none.className = "hint";
+    none.textContent = "No session has that in its name or its first request.";
+    list.replaceChildren(none);
+    return;
+  }
 
   // Built first and put in at once: two refreshes at the same time must not list everything twice.
-  list.replaceChildren(...metas.map((meta) => {
+  list.replaceChildren(...found.map((meta) => {
+    const name = sessionName(meta);
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
+    btn.className = "open";
     if (meta.id === activeSessionId) btn.classList.add("active");
-    btn.append(document.createTextNode(meta.task || meta.id));
+    // The whole name on hover: the row shows one line of it.
+    btn.title = meta.title && meta.task ? `${name}\nFirst request: ${meta.task}` : name;
+    btn.append(document.createTextNode(name));
     const sub = document.createElement("span");
     sub.className = "meta";
     const when = new Date(meta.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
     // A session that came with the project is somebody else's words; say so before it is opened.
     sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}${meta.foreign ? " · not made on this computer" : ""}`;
     btn.append(sub);
+    const copy = copyMark(meta, sessions);
+    if (copy) {
+      const mark = document.createElement("span");
+      mark.className = "meta copy-mark";
+      mark.textContent = copy;
+      btn.append(mark);
+    }
     btn.onclick = () => void openSession(meta);
+    const rename = document.createElement("button");
+    rename.type = "button";
+    rename.className = "row-action rename";
+    rename.textContent = "✎";
+    rename.title = "Rename (F2)";
+    rename.setAttribute("aria-label", `Rename session: ${name}`);
+    rename.onclick = () => renameInPlace(li, meta);
+    btn.onkeydown = (e) => {
+      if (e.key !== "F2") return;
+      e.preventDefault();
+      renameInPlace(li, meta);
+    };
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "delete";
+    remove.className = "row-action delete";
     remove.textContent = "×";
-    remove.setAttribute("aria-label", `Delete session: ${meta.task || meta.id}`);
+    remove.setAttribute("aria-label", `Delete session: ${name}`);
     remove.onclick = async () => {
       const result = await window.venicode.deleteSession(meta.id);
       if (!result.ok) line("msg error", result.error ?? "The session could not be deleted.");
@@ -663,36 +937,84 @@ async function refreshSessions(): Promise<void> {
       if (meta.id === activeSessionId) newSession();
       else await refreshSessions();
     };
-    li.append(btn, remove);
+    li.append(btn, rename, remove);
     return li;
   }));
 }
 
+/**
+ * The row becomes a box with the session's name in it. Enter keeps what was
+ * typed, Esc or leaving the box keeps the old name, and an empty name goes
+ * back to showing the first request.
+ */
+function renameInPlace(li: HTMLElement, meta: RidottoMeta): void {
+  const field = document.createElement("input");
+  field.type = "text";
+  field.className = "rename-field";
+  field.value = meta.title ?? "";
+  field.placeholder = meta.task || meta.id;
+  field.maxLength = 120;
+  field.setAttribute("aria-label", `Name for session: ${sessionName(meta)}. Enter to save, Escape to leave it.`);
+  let over = false;
+  const finish = async (save: boolean): Promise<void> => {
+    if (over) return;
+    over = true;
+    if (save && field.value.trim() !== (meta.title ?? "")) {
+      const renamed = await window.venicode.renameSession(meta.id, field.value);
+      if (!renamed.ok) line("msg error", renamed.error ?? "The session could not be renamed.");
+    }
+    await refreshSessions();
+    // Back on the row that was renamed, so the keyboard goes on from there.
+    const rows = [...$("sessions").querySelectorAll<HTMLButtonElement>("button.open")];
+    rows[findSessions(sessions, $<HTMLInputElement>("session-search").value).findIndex((other) => other.id === meta.id)]?.focus();
+  };
+  field.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      void finish(true);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      void finish(false);
+    }
+  };
+  field.onblur = () => void finish(false);
+  li.replaceChildren(field);
+  field.focus();
+  field.select();
+}
+
 async function openSession(meta: RidottoMeta): Promise<void> {
+  if (await showSession(meta.id)) line("msg system", `— resumed ridotto ${meta.id} —`);
+  toEnd();
+}
+
+/** Put a session of this folder on screen, as its record has it. False when it could not be read. */
+async function showSession(id: string): Promise<boolean> {
   // The transcript on screen belongs to the task that is running.
-  if (running) return;
-  const loaded = await window.venicode.loadSession(config.cwd, meta.id);
+  if (running) return false;
+  const loaded = await window.venicode.loadSession(config.cwd, id);
   if (!loaded.ok) {
     line("msg error", loaded.error ?? "This session could not be opened.");
-    return;
+    return false;
   }
-  activeSessionId = meta.id;
+  activeSessionId = id;
   setUndoable(loaded.undoable ?? 0);
   turn = 0;
-  costUsd = meta.costUsd ?? null;
+  costUsd = loaded.meta?.costUsd ?? null;
   renderTurns();
   clearTranscript();
   showMessages(loaded.messages ?? []);
-  line("msg system", `— resumed ridotto ${meta.id} —`);
+  decorate();
   toEnd();
   await refreshSessions();
+  return true;
 }
 
 async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> {
   if (running || (!task && !opts.demo)) return;
   if (empty.isConnected) empty.remove();
   const attached = opts.demo ? [] : pictures;
-  if (task) userLine(task, attached.map((picture) => picture.url));
+  const shown = task ? userLine(task, attached.map((picture) => picture.url)) : null;
 
   demoRunning = opts.demo === true;
   planned = plan && !demoRunning;
@@ -721,6 +1043,8 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
       input.value = task;
       fitInput();
     }
+    // It is on screen but not in the record: no going back to it.
+    shown?.classList.add("unsent");
     // Stop, pressed while the task was still starting, is not an error.
     if (result.stopped) line("msg system", "Interrupted.");
     else line("msg error", result.error ?? "Could not start.");
@@ -728,7 +1052,11 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
     return;
   }
   // The model hears the text of the command, so it is on screen too.
-  if (result.said) userLine(result.said, []);
+  // The record holds that text, and not the command as it was typed.
+  if (result.said) {
+    shown?.classList.add("typed");
+    userLine(result.said, []);
+  }
   pictures = pictures.filter((picture) => !attached.includes(picture));
   renderPictures();
   activeSessionId = result.sessionId ?? null;
@@ -761,10 +1089,12 @@ function endRun(): void {
   run = null;
   setRunning(false);
   closeApproval();
+  decorate();
   if (demo) {
     demoSeen = true;
     activeSessionId = null;
     renderConfig();
+    decorate();
     if (!config.hasApiKey || !config.cwd) offer("That was the demo. Next, set it up for your own project.", "Continue", newSession);
   }
 }
@@ -797,6 +1127,7 @@ function wire(): void {
   $("approve-yes").onclick = () => answer("yes");
   $("approve-no").onclick = () => answer("no");
   $("approve-always").onclick = () => answer("always");
+  $("approve-forever").onclick = () => answer("forever");
   // Esc closes a dialog. Here that can only mean no.
   approval.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -898,9 +1229,10 @@ function wire(): void {
     void attach([...(e.dataTransfer?.files ?? [])]);
   };
 
-  input.placeholder = "Describe the change… (Enter to send, Shift+Enter for a new line)";
+  input.placeholder = "Describe the change… (Enter to send, Shift+Enter for a new line, @ to name a file)";
   input.oninput = async () => {
     fitInput();
+    void offerFiles();
     if (running) return;
     // One word that starts with a slash: show which commands it could become.
     const start = /^\/[\w-]*$/.exec(input.value)?.[0].toLowerCase();
@@ -908,10 +1240,52 @@ function wire(): void {
     if (!running) hint(fitting.slice(0, 4).map(({ name, about }) => `${name}  ${about}`).join("   ·   "));
   };
   input.onkeydown = (e) => {
+    // While file names are offered, the keys that would send or move belong to the list.
+    if (offered && !e.isComposing) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        markOffered(step(offered.marked, e.key === "ArrowDown" ? 1 : -1, offered.files.length));
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && offered.files[offered.marked] !== undefined) {
+        e.preventDefault();
+        takeOffered(offered.files[offered.marked]!);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeOffered();
+        return;
+      }
+    }
     if (!sendsMessage(e)) return;
     e.preventDefault();
     $<HTMLFormElement>("composer").requestSubmit();
   };
+  // The caret moved without typing: the list may belong to another word now.
+  input.onclick = () => void offerFiles();
+  input.onblur = closeOffered;
+
+  $<HTMLInputElement>("session-search").oninput = renderSessions;
+  $<HTMLInputElement>("session-search").onkeydown = (e) => {
+    if (e.key !== "Escape") return;
+    (e.target as HTMLInputElement).value = "";
+    renderSessions();
+  };
+
+  recentBtn.onclick = () => {
+    if (recentMenu.hidden) void openRecent();
+    else closeRecent();
+  };
+  recentMenu.onkeydown = (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    closeRecent();
+    recentBtn.focus();
+  };
+  document.addEventListener("click", (e) => {
+    if (!recentMenu.hidden && !recentMenu.contains(e.target as Node) && !recentBtn.contains(e.target as Node)) closeRecent();
+  });
 
   stopBtn.onclick = () => {
     hint("stopping…");
@@ -997,6 +1371,105 @@ function wire(): void {
   };
 
   $("refresh-models").onclick = () => void refreshModels();
+
+  const saveFold = async (): Promise<void> => {
+    const field = $<HTMLInputElement>("fold-at");
+    const typed = field.value.replace(/[\s,._]/g, "");
+    const compactAt = $<HTMLInputElement>("fold-window").checked ? "window" : typed === "" ? 200_000 : Number(typed);
+    const saved = await window.venicode.setConfig({ compactAt });
+    $("fold-state").textContent = saved.ok
+      ? compactAt === "window"
+        ? "A session is folded only when the model's own window is full. Until then every request carries all of it, and costs accordingly."
+        : `Once a session is larger than ${compactAt.toLocaleString("en-US")} tokens, its older part is summed up. The record on disk stays whole.`
+      : saved.error ?? "That is not a number of tokens.";
+    if (saved.ok) config = { ...config, compactAt };
+    renderConfig();
+  };
+  $<HTMLInputElement>("fold-at").onchange = () => void saveFold();
+  $<HTMLInputElement>("fold-window").onchange = () => void saveFold();
+}
+
+/** The file names on offer for the mention the caret is in, and which is marked. */
+let offered: { mention: Mention; files: string[]; marked: number } | null = null;
+/** Counts the questions, so an answer that comes late is not shown over a newer one. */
+let offers = 0;
+const offeredList = $("mentions");
+
+function closeOffered(): void {
+  offers++;
+  offered = null;
+  offeredList.hidden = true;
+  offeredList.replaceChildren();
+  input.removeAttribute("aria-activedescendant");
+  input.setAttribute("aria-expanded", "false");
+}
+
+/** After an `@` and part of a name: ask the main process which of the project's files fit. */
+async function offerFiles(): Promise<void> {
+  const mention = input.selectionStart === input.selectionEnd ? mentionAt(input.value, input.selectionStart) : null;
+  if (!mention || !config.cwd) {
+    if (offered) closeOffered();
+    return;
+  }
+  const asked = ++offers;
+  let found: { files: string[]; capped: boolean };
+  try {
+    found = await window.venicode.matchFiles(mention.query);
+  } catch {
+    found = { files: [], capped: false };
+  }
+  if (asked !== offers) return;
+  if (found.files.length === 0) {
+    closeOffered();
+    return;
+  }
+  offered = { mention, files: found.files, marked: 0 };
+  offeredList.replaceChildren(...found.files.map((path, n) => {
+    const option = document.createElement("div");
+    option.className = "mention";
+    option.id = `mention-${n}`;
+    option.setAttribute("role", "option");
+    const cut = path.lastIndexOf("/") + 1;
+    const folder = document.createElement("span");
+    folder.className = "mention-folder";
+    folder.textContent = path.slice(0, cut);
+    option.append(folder, path.slice(cut));
+    // The message box keeps the focus, so the caret is still where the name goes.
+    option.onmousedown = (e) => {
+      e.preventDefault();
+      takeOffered(path);
+    };
+    return option;
+  }));
+  if (found.capped) {
+    const more = document.createElement("div");
+    more.className = "mention-note";
+    more.textContent = "The project has more files than are searched here. A path typed in full works all the same.";
+    offeredList.append(more);
+  }
+  offeredList.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  markOffered(0);
+}
+
+function markOffered(index: number): void {
+  if (!offered) return;
+  offered.marked = index;
+  [...offeredList.querySelectorAll(".mention")].forEach((option, n) => {
+    option.setAttribute("aria-selected", String(n === index));
+    if (n === index) option.scrollIntoView({ block: "nearest" });
+  });
+  input.setAttribute("aria-activedescendant", `mention-${index}`);
+}
+
+/** The name goes into the message as `@path`: text for the model, which reads the file itself if it wants it. */
+function takeOffered(path: string): void {
+  if (!offered) return;
+  const taken = takeMention(input.value, input.selectionStart, offered.mention, path);
+  closeOffered();
+  input.value = taken.text;
+  input.setSelectionRange(taken.caret, taken.caret);
+  fitInput();
 }
 
 /** The catalogue has been fetched since the app opened. */

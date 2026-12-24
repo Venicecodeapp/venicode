@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { structuredPatch } from "diff";
 import { resolvePath, displayPath } from "./tools/paths.js";
 import { addressOf } from "./tools/fetch.js";
-import { keepLineEndings, replacePassage } from "./tools/text.js";
+import { keepLineEndings } from "./tools/text.js";
+import { applyEdits, editsOf } from "./tools/edit.js";
+import { changeNotebook, notebookView, type NotebookChange } from "./tools/notebook.js";
 import { visible } from "./visible.js";
 
 export type DiffKind = "add" | "del" | "ctx" | "hunk" | "meta";
@@ -76,20 +78,36 @@ async function describe(tool: string, input: unknown, cwd: string): Promise<Prev
     };
   }
 
-  if (
-    tool === "edit" &&
-    typeof data.path === "string" &&
-    typeof data.old_string === "string" &&
-    typeof data.new_string === "string"
-  ) {
+  if (tool === "edit" && typeof data.path === "string" && editsOf(data).length > 0) {
     const abs = resolvePath(cwd, data.path);
     const rel = displayPath(cwd, abs);
     const before = await readIfExists(abs);
     if (before === null) {
       return { title: `edit ${rel}`, diff: [], body: "(file not found)", stats: { added: 0, removed: 0 } };
     }
-    const after = replacePassage(before, data.old_string, data.new_string, data.replace_all === true).text;
-    return { title: `edit ${rel}`, ...render(rel, before, after) };
+    const edits = editsOf(data);
+    let after: string;
+    try {
+      after = applyEdits(before, rel, edits).text;
+    } catch (err) {
+      // The call will fail the same way and change nothing; say so in place of a diff.
+      return { title: `edit ${rel}`, diff: [], body: `(no change: ${(err as Error).message})`, stats: { added: 0, removed: 0 } };
+    }
+    return { title: edits.length > 1 ? `edit ${rel} (${edits.length} changes)` : `edit ${rel}`, ...render(rel, before, after) };
+  }
+
+  if (tool === "notebook" && typeof data.path === "string") {
+    const abs = resolvePath(cwd, data.path);
+    const rel = displayPath(cwd, abs);
+    const before = await readIfExists(abs);
+    const title = `${String(data.action ?? "change")} cell ${String(data.cell ?? "?")} of ${rel}`;
+    if (before === null) return { title, diff: [], body: "(file not found)", stats: { added: 0, removed: 0 } };
+    try {
+      const after = changeNotebook(before, rel, data as unknown as NotebookChange).text;
+      return { title, ...render(rel, notebookView(before), notebookView(after)) };
+    } catch (err) {
+      return { title, diff: [], body: `(no change: ${(err as Error).message})`, stats: { added: 0, removed: 0 } };
+    }
   }
 
   return {

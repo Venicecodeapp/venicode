@@ -61,11 +61,38 @@ export class FakeElement extends FakeNode {
     if (text) this.appendChild(new FakeText(text));
   }
   set className(value: string) { this.attributes.set("class", value); }
+  get className(): string { return this.attributes.get("class") ?? ""; }
+  /** Only what the drawing code uses of it. */
+  get classList(): { add(name: string): void; contains(name: string): boolean } {
+    return {
+      add: (name) => { if (!this.className.split(" ").includes(name)) this.className = [this.className, name].filter(Boolean).join(" "); },
+      contains: (name) => this.className.split(" ").includes(name),
+    };
+  }
+  set hidden(value: boolean) { if (value) this.attributes.set("hidden", ""); else this.attributes.delete("hidden"); }
+  get hidden(): boolean { return this.attributes.has("hidden"); }
+  getAttribute(name: string): string | null { return this.attributes.get(name) ?? null; }
+  /** The first element inside with this class or tag name: `.mark`, `code`. */
+  querySelector(selector: string): FakeElement | null {
+    for (const child of this.children) {
+      const fits = selector.startsWith(".") ? child.classList.contains(selector.slice(1)) : child.tagName === selector.toUpperCase();
+      const found = fits ? child : child.querySelector(selector);
+      if (found) return found;
+    }
+    return null;
+  }
+  readonly listeners = new Map<string, ((event: unknown) => void)[]>();
+  /** Call what listens for `type`, as a click would. */
+  fire(type: string): void {
+    for (const listener of this.listeners.get(type) ?? []) listener({ stopPropagation() {}, preventDefault() {} });
+  }
   set type(value: string) { this.attributes.set("type", value); }
   set href(value: string) { this.attributes.set("href", value); }
   set title(value: string) { this.attributes.set("title", value); }
   setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
-  addEventListener(): void {}
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
 
   appendChild(node: FakeNode): void {
     node.remove();

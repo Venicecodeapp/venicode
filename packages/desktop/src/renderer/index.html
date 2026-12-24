@@ -29,13 +29,18 @@
     <aside class="sidebar">
       <div class="folder">
         <div class="label">Project</div>
-        <button id="folder-btn" class="folder-btn" type="button"><span id="folder-path">Choose a folder…</span></button>
+        <div class="folder-row">
+          <button id="folder-btn" class="folder-btn" type="button" title="Choose the project folder"><span id="folder-path">Choose a folder…</span></button>
+          <button id="recent-btn" class="folder-btn recent-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="recent-menu" aria-label="Folders used lately" title="Folders used lately">▾</button>
+        </div>
+        <div class="recent-menu" id="recent-menu" role="group" aria-label="Folders used lately" hidden></div>
         <p class="hint caution" id="folder-caution" role="status" hidden>This is your home folder, or a folder that holds it. The agent works on everything inside. A folder with only the project in it is safer.</p>
       </div>
       <div class="sessions-head">
         <span class="label">Ridotti</span>
         <button id="new-btn" class="ghost small" type="button">New</button>
       </div>
+      <input id="session-search" class="session-search" type="search" placeholder="Search sessions" aria-label="Search sessions by name or first request" autocomplete="off" hidden>
       <ul class="sessions" id="sessions"></ul>
       <button id="demo-btn" class="demo" type="button">Run the demo</button>
       <p class="hint">No API key needed. Real files, scripted model.</p>
@@ -80,7 +85,8 @@
 
       <form class="composer" id="composer">
         <div class="attachments" id="attachments" hidden></div>
-        <textarea id="input" rows="3" placeholder="Describe the change…" aria-label="Message to the agent"></textarea>
+        <div class="mentions" id="mentions" role="listbox" aria-label="Project files that match" hidden></div>
+        <textarea id="input" rows="3" placeholder="Describe the change…" aria-label="Message to the agent" aria-controls="mentions" aria-expanded="false" aria-autocomplete="list"></textarea>
         <div class="composer-actions">
           <button id="attach-btn" class="ghost small" type="button" title="PNG, JPEG or WebP. You can also paste or drop a picture.">Attach picture</button>
           <input id="attach-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
@@ -105,7 +111,8 @@
     <p class="more" id="approval-more" role="status" hidden></p>
     <div class="dialog-actions">
       <button id="approve-no" class="ghost" type="button">Deny</button>
-      <button id="approve-always" class="ghost" type="button">Always this session</button>
+      <button id="approve-always" class="ghost" type="button" title="Do not ask about exactly this again until the session ends.">Always this session</button>
+      <button id="approve-forever" class="ghost" type="button" title="Save a rule for exactly this in your own charter, so no session asks about it again. If it cannot be saved as a rule, it holds for this session and you are told why.">Always, from now on</button>
       <button id="approve-yes" class="primary" type="button">Allow</button>
     </div>
   </dialog>
@@ -142,6 +149,15 @@
       </label>
       <p class="note" id="max-cost-state" role="status">Empty for no limit. The request that crosses the limit still finishes; no further one is sent.</p>
 
+      <div class="field">
+        <label for="fold-at">Fold long sessions at this many tokens</label>
+        <span class="fold-row">
+          <input id="fold-at" type="text" inputmode="numeric" placeholder="200000" autocomplete="off">
+          <label class="check"><input id="fold-window" type="checkbox"> only at the model's window</label>
+        </span>
+      </div>
+      <p class="note" id="fold-state" role="status">When a session grows past this, its older part is summed up for the model. 200,000 unless you say otherwise. The record on disk stays whole.</p>
+
       <form class="field" id="key-form">
         <label for="api-key">Venice API key</label>
         <span class="key-form">
@@ -150,7 +166,8 @@
           <button id="forget-key" class="ghost" type="button" hidden>Forget stored key</button>
         </span>
       </form>
-      <p class="note" id="key-state" role="status">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
+      <p class="note" id="key-state" role="status">A key pasted here is checked with Venice, then stored encrypted by your system.</p>
+      <p class="note" id="key-source" role="status"></p>
     </div>
     <div class="dialog-actions">
       <button id="settings-close" class="primary" type="button">Done</button>

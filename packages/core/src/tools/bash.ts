@@ -4,6 +4,7 @@ import { defineTool, ToolError } from "./types.js";
 import { scrubEnv } from "./env.js";
 import { currentShell, killTree } from "./shell.js";
 import { OutputWindow } from "./output.js";
+import { describeState, newOutput, startBackground } from "./background.js";
 import { resolve as resolvePathName } from "node:path";
 import { SecretDiffFilter } from "../gitlook.js";
 
@@ -16,13 +17,31 @@ export const bashTool = defineTool({
     "Run a shell command in the working directory. Returns combined stdout and stderr. " +
     "Use for builds, tests and git. Every command starts in the working directory: a cd does not carry over " +
     "to the next one. Nobody can answer a prompt, so pass flags such as --yes. " +
-    "The system prompt says which shell it is.",
+    "The system prompt says which shell it is. " +
+    "For something that keeps running, such as a development server or a watcher, set background: true: " +
+    "it returns at once with an id, and the process tool reads its output and stops it.",
   mutates: true,
   schema: z.object({
     command: z.string().describe("The shell command to run"),
     timeout: z.number().int().min(1000).max(MAX_TIMEOUT).optional().describe("Milliseconds"),
+    background: z.boolean().optional().describe("Start it and return at once, for a server or a watcher"),
   }),
-  execute({ command, timeout }, ctx) {
+  async execute({ command, timeout, background }, ctx) {
+    if (background) {
+      if (ctx.signal?.aborted) throw new ToolError("Interrupted before it started");
+      const job = startBackground(command, ctx);
+      // A moment, so a command that fails at once says so here and not a turn later.
+      await new Promise((done) => setTimeout(done, 400));
+      const first = newOutput(job).trim();
+      return (
+        `Started in the background as ${job.id}: ${describeState(job)}.` +
+        (first ? `
+So far it printed:
+${first}` : "") +
+        (job.exit ? "" : `
+Read more with process (action "output", id "${job.id}"), and stop it with action "stop" when you are done.`)
+      );
+    }
     return new Promise<string>((resolve, reject) => {
       if (ctx.signal?.aborted) {
         reject(new ToolError("Interrupted before it started"));

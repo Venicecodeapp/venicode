@@ -8,7 +8,7 @@ export { Charter, CharterError, DEFAULT_CHARTER, isPlainCommand, mentionsSecret 
 export type { CharterConfig, CharterRule, RuleSource, Decision, DecideContext, CharterLoadOptions } from "./charter.js";
 export { buildSystemPrompt, readPromissione, readGitContext, readOverview } from "./prompt.js";
 export type { PromptContext, GitContext, Overview } from "./prompt.js";
-export { ToolRegistry, DEFAULT_TOOLS, readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool } from "./tools/registry.js";
+export { ToolRegistry, DEFAULT_TOOLS, readTool, writeTool, editTool, bashTool, globTool, grepTool, todoTool, exploreTool, fetchTool, searchTool, processTool, notebookTool } from "./tools/registry.js";
 export { ToolError, defineTool } from "./tools/types.js";
 export type { Tool, ToolContext } from "./tools/types.js";
 export { buildPreview, formatPreview } from "./unmask.js";
@@ -27,6 +27,7 @@ export { createDemoProject, demoScript, DEMO_TASK } from "./demo.js";
 export { isProjectTrusted, trustProject, describeServers, mcpFingerprint, hasServers } from "./trust.js";
 export type { TrustOptions } from "./trust.js";
 export { scrubEnv } from "./tools/env.js";
+export { stopBackground, listBackground } from "./tools/background.js";
 export { currentShell, describeShell, findShell } from "./tools/shell.js";
 export type { Shell } from "./tools/shell.js";
 export { git } from "./tools/git.js";
