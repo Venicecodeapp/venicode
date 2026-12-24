@@ -41,7 +41,7 @@ export function describeModels(
   return lines.join("\n");
 }
 
-function window(tokens: number | null): string {
+export function window(tokens: number | null): string {
   if (tokens === null) return "?";
   return tokens >= 1_000_000 ? `${+(tokens / 1_000_000).toFixed(1)}M` : `${Math.round(tokens / 1000)}k`;
 }

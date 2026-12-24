@@ -56,4 +56,18 @@ venicode --effort high "find the race in the job queue"
 
 <h2>What it costs</h2>
 <p>Venice charges your account. The status line shows what the session has cost so far in US dollars, and <code>/cost</code> shows it with your balance. The amount is the one Venice reports for each request. If it reports none, venicode works it out from the prices in Venice's list, so check your Venice account for the exact figure.</p>
-<p>An agent sends the whole conversation again on every turn, so long sessions cost more than short ones. Start a new session for a new task.</p>
+<p>An agent sends the whole conversation again on every turn, so long sessions cost more than short ones. Start a new session for a new task, or shorten a long one with <a href="/docs/sessions#when-a-conversation-gets-long"><code>/compact</code></a>.</p>
+
+<h2>Set a spending limit</h2>
+<p>To keep a task from costing more than you meant, give the session a limit in US dollars:</p>
+<pre>
+venicode --max-cost 2.50 "upgrade the date library and fix what breaks"
+</pre>
+<p>In a session, <code>/budget 2.50</code> sets it, <code>/budget</code> shows it and <code>/budget off</code> removes it. In the desktop app it is in <b>Settings</b> and applies to every session.</p>
+<ul>
+  <li>The limit is for the whole session, including what it cost before you resumed it.</li>
+  <li>venicode checks before each request. The request that crosses the limit still finishes, and what it asked for is done. No further request is sent, so a session can end a little over the limit.</li>
+  <li>It counts what venicode knows: the cost of the model's answers, <a href="/docs/tools#sending-a-helper">helpers</a> and summaries. It doesn't count <a href="/docs/tools#searching-the-web">web searches</a>, which Venice charges separately.</li>
+  <li>To carry on after it stopped, raise the limit and type <code>continue</code>.</li>
+</ul>
+<p>This is venicode stopping itself. For a limit that Venice enforces, set one on the API key in your Venice account.</p>

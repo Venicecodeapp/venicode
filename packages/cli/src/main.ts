@@ -1,4 +1,6 @@
 import { realpathSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
@@ -28,9 +30,10 @@ import {
   demoScript,
   describeUndo,
   expandCommand,
+  transcriptMarkdown,
   imageProblem,
   loadImage,
-  loadMcpConfig,
+  readMcpConfig,
   migrateUserDir,
   readOwnCommands,
   describeServers,
@@ -47,9 +50,10 @@ import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
 import { checkForUpdate, formatNotice } from "./update.js";
 import { startTui, type TuiHandle } from "./tui/run.js";
 import { dollars } from "./tui/render.js";
-import { isCommand, runCommand } from "./commands.js";
+import { COMMANDS, isCommand, runCommand } from "./commands.js";
 import { parseCli } from "./args.js";
 import { describeModels } from "./models.js";
+import { describeChecks, examine } from "./doctor.js";
 
 export const VERSION = "0.1.0";
 
@@ -64,6 +68,8 @@ ${bold("venicode")} — masked coding agent
   venicode --delete <id>         delete a session
   venicode --models              list the models for code, no API key needed
   venicode --undo                undo the last task's changes to files
+  venicode --export              print the last session as Markdown (with --resume <id>: that one)
+  venicode --doctor              check that everything a task needs is in place
   venicode --demo                run the agent on a throwaway project, no API key needed
 
 Options
@@ -72,6 +78,7 @@ Options
   --privacy <tier>   open | private | tee | sealed   (default: private)
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
+  --max-cost <usd>   stop once the session has cost this much, for example 2.50
   --plan             plan first: look around, change nothing, answer with a plan
   --image <path>     send a picture with the task (repeat for more)
   --yes              approve every tool call (hard denials still apply)
@@ -82,7 +89,8 @@ Options
   --version
   --help
 
-In an interactive session: /help /plan /go /undo /image /charter /ledger /cost /model /models /effort /privacy /resume /clear /exit
+In an interactive session: /help /plan /go /undo /init /image /charter /ledger /compact /cost /budget /export
+                           /model /models /effort /privacy /resume /clear /exit
 Your own commands are text files: .venicode/commands/<name>.md
 Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
 `;
@@ -117,6 +125,18 @@ export async function main(argv: string[]): Promise<number> {
   if (values.sessions) return listSessions(cwd);
   if (values.delete !== undefined) return deleteSession(cwd, values.delete, values.yes);
   if (values.models) return listModels(values.privacy);
+  if (values.doctor) {
+    let tier: PrivacyTier;
+    try {
+      tier = values.privacy === undefined ? "private" : parseTier(values.privacy);
+    } catch (err) {
+      process.stderr.write(`${red((err as Error).message)}\n`);
+      return 2;
+    }
+    const checks = await examine({ cwd, tier, ...(values.model ? { model: values.model } : {}) });
+    process.stdout.write(`${describeChecks(checks, VERSION, cwd)}\n`);
+    return checks.some((check) => check.state === "fail") ? 1 : 0;
+  }
   if (demo && (values.plan || values.image)) {
     process.stderr.write(`${red("Not in the demo.")} ${dim("Its model is a recording: it cannot plan or look at pictures.")}\n`);
     return 1;
@@ -126,6 +146,25 @@ export async function main(argv: string[]): Promise<number> {
     const session = resumeId && resumeId !== "latest" ? await Daybook.open(cwd, resumeId).catch(() => null) : await Daybook.latest(cwd);
     process.stdout.write(`${session ? describeUndo(await session.undo()) : "No session here, so nothing to undo."}\n`);
     return 0;
+  }
+
+  if (values.export) {
+    const session = resumeId && resumeId !== "latest" ? await Daybook.open(cwd, resumeId).catch(() => null) : await Daybook.latest(cwd);
+    if (!session) {
+      process.stderr.write(`${red("No session to export here.")} ${dim("Try venicode --sessions")}\n`);
+      return 1;
+    }
+    process.stdout.write(transcriptMarkdown(session.messages, session.info));
+    return 0;
+  }
+
+  let maxCostUsd: number | null = null;
+  if (values["max-cost"] !== undefined) {
+    maxCostUsd = Number(values["max-cost"].replace(/^\$/, ""));
+    if (!Number.isFinite(maxCostUsd) || maxCostUsd <= 0) {
+      process.stderr.write(`${red("--max-cost takes an amount in US dollars, for example 2.50.")}\n`);
+      return 2;
+    }
   }
 
   const typed = positionals.join(" ").trim();
@@ -353,6 +392,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(maxImages !== undefined ? { maxImages } : {}),
       ...(effort !== null ? { effort } : {}),
+      ...(maxCostUsd !== null ? { maxCostUsd } : {}),
       // The demo's model is a recording and has no answer to an extra question.
       checkWork: !demo,
       approve: values.yes
@@ -411,8 +451,8 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
 
-  async function converse(message: string): Promise<void> {
-    tui!.say({ kind: "user", text: spoken(message) });
+  async function converse(message: string, shown = message): Promise<void> {
+    tui!.say({ kind: "user", text: spoken(shown) });
     last = await runTask(message);
     afterPlan(last);
     tui!.nextTask();
@@ -422,11 +462,15 @@ export async function main(argv: string[]): Promise<number> {
     // Interactive session: ask, run, ask again. Commands are answered here and
     // never reach the model.
     for (;;) {
+      // Read each time, so that a command can be written while venicode runs.
+      const own = demo ? [] : await readOwnCommands(cwd);
+      const builtIn = COMMANDS.map(([usage, about]) => ({ name: usage.split(" ")[0]!, about }));
+      tui!.setCommands([...builtIn, ...own.filter((c) => !builtIn.some((b) => b.name === c.name)).map((c) => ({ name: c.name, about: c.about }))]);
       const line = await tui!.ask();
       if (line === null) break;
 
       if (isCommand(line)) {
-        if (demo && /^\s*\/(?:plan\b|go\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/i.test(line)) {
+        if (demo && /^\s*\/(?:plan\b|go\b|init\b|compact\b|image\b|models\b|effort\b|(?:model|privacy)\s+\S)/i.test(line)) {
           // One recorded model and no catalogue. Checking a change would mean a
           // real request to Venice, which the demo must never make.
           tui!.say({ kind: "note", text: "Not in the demo: its model is a recording." });
@@ -449,8 +493,8 @@ export async function main(argv: string[]): Promise<number> {
           efforts,
           plan,
           attached: images.map((image) => image.name),
-          // Read each time, so that a command can be written while venicode runs.
-          own: demo ? [] : await readOwnCommands(cwd),
+          own,
+          maxCostUsd,
         });
 
         if (result.unknown) {
@@ -458,8 +502,8 @@ export async function main(argv: string[]): Promise<number> {
           continue;
         }
         if (result.say !== undefined) {
-          // Shown in full: it is what the model hears the user say.
-          await converse(result.say);
+          // The user's own command is shown in full: it is what the model hears them say.
+          await converse(result.say, result.shown);
           continue;
         }
         if (result.text) tui!.say({ kind: "note", text: result.text });
@@ -467,6 +511,47 @@ export async function main(argv: string[]): Promise<number> {
 
         if (result.undo) {
           tui!.say({ kind: "note", text: describeUndo(await agent.undo()) });
+          continue;
+        }
+
+        if (result.compact) {
+          controller = new AbortController();
+          interrupted = false;
+          tui!.setBusy(true);
+          try {
+            const folded = await agent.compactNow(controller.signal);
+            tui!.say({
+              kind: "note",
+              text: folded
+                ? `Folded ${folded.summarised} older messages into a summary: about ${folded.before.toLocaleString()} → ${folded.after.toLocaleString()} tokens. The record on disk is whole.`
+                : "There is nothing old enough to fold yet.",
+            });
+          } catch (err) {
+            tui!.say({ kind: "warning", text: controller.signal.aborted ? "Interrupted; nothing was folded." : (err as Error).message });
+          } finally {
+            tui!.setInterrupting(false);
+            tui!.setBusy(false);
+            tui!.setUsage(agent.wireTokens, contextLimit ?? null);
+          }
+          continue;
+        }
+
+        if (result.exportTo !== undefined) {
+          const file = resolve(cwd, result.exportTo || `venicode-${daybook.id}.md`);
+          try {
+            // The usual name is ours to write again; a file the user named is never written over.
+            await writeFile(file, transcriptMarkdown(agent.messages, daybook.info), { encoding: "utf8", flag: result.exportTo ? "wx" : "w" });
+            tui!.say({ kind: "note", text: `Saved to ${relative(cwd, file) || file}. Tool output and file contents are not in it.` });
+          } catch (err) {
+            const exists = (err as NodeJS.ErrnoException).code === "EEXIST";
+            tui!.say({ kind: "warning", text: exists ? `${result.exportTo} is already there, so nothing was written.` : `Not saved: ${(err as Error).message}` });
+          }
+          continue;
+        }
+
+        if (result.setBudget !== undefined) {
+          maxCostUsd = result.setBudget;
+          agent = makeAgent();
           continue;
         }
 
@@ -683,7 +768,8 @@ if (isEntrypoint() || process.env.VENICODE_FORCE_MAIN) {
  * approves the agent's actions, not the repository's.
  */
 export async function trustedMcpConfig(cwd: string): Promise<McpConfig> {
-  const config = await loadMcpConfig(cwd);
+  const { config, problems } = await readMcpConfig(cwd);
+  for (const problem of problems) process.stderr.write(`${yellow(".venicode/mcp.json:")} ${problem}.\n`);
   if (!hasServers(config) || (await isProjectTrusted(cwd, config))) return config;
 
   const lines = describeServers(config).map((l) => `  ${l}`).join("\n");

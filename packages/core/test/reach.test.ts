@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Agent, type AgentEvent, type AgentOptions } from "../src/agent.js";
 import { Charter, DEFAULT_CHARTER } from "../src/charter.js";
+import { VeniceClient } from "@venicode/venice";
 import { fetchTool, htmlToText } from "../src/tools/fetch.js";
+import { searchTool } from "../src/tools/search.js";
 import { globTool, grepTool } from "../src/tools/registry.js";
-import { callsTools, ctxFor, says, scriptedClient, tempProject } from "./helpers.js";
+import { callsTools, ctxFor, says, scriptedClient, streamOf, tempProject } from "./helpers.js";
 
 /** What the agent can reach: the right files, a page on the web, and a helper to look around. */
 
@@ -143,6 +145,81 @@ describe("fetch", () => {
       approve: async () => false, onEvent: (e) => events.push(e),
     }).run("x");
     expect(events).toContainEqual(expect.objectContaining({ type: "tool-end", name: "fetch", ok: true }));
+  });
+});
+
+describe("search", () => {
+  const hits = [
+    { title: "zod\u001b[2J  docs", url: "https://zod.dev/api", content: "Schemas\nand more. ".repeat(60), date: "2026-05-01" },
+    { title: "", url: "https://example.com/b", content: "", date: "" },
+    { title: "A script", url: "javascript:alert(1)", content: "x", date: "" },
+  ];
+  /** Venice with a search endpoint next to the model, which answers from `script`. */
+  function venice(script: string[], search: () => Response = () => Response.json({ query: "q", results: hits })) {
+    const searches: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
+    let i = 0;
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      if (!String(url).endsWith("/augment/search")) return new Response(streamOf(script[i++]!), { status: 200 });
+      searches.push({ url: String(url), body: JSON.parse(init.body as string), headers: init.headers as Record<string, string> });
+      return search();
+    }) as unknown as typeof fetch;
+    return { client: new VeniceClient({ apiKey: "k", fetchImpl, retry: { retries: 0 } }), searches };
+  }
+  const ask = (client: VeniceClient) => ({ ...ctxFor("/"), search: (query: string, limit: number) => client.search(query, { limit }) });
+
+  it("asks Venice, and gives the model a list it can read on from", async () => {
+    const { client, searches } = venice([]);
+    const out = await searchTool.execute({ query: "zod parse errors", limit: 5 }, ask(client));
+    expect(searches).toHaveLength(1);
+    expect(searches[0]!.url).toBe("https://api.venice.ai/api/v1/augment/search");
+    expect(searches[0]!.body).toEqual({ query: "zod parse errors", limit: 5, search_provider: "brave" });
+    expect(searches[0]!.headers.authorization).toBe("Bearer k");
+    // One line each, without the page's control characters, and only real web addresses.
+    expect(out.split("\n\n")).toHaveLength(2);
+    expect(out).toMatch(/^1\. zod \[2J docs\n {3}https:\/\/zod\.dev\/api\n {3}2026-05-01 · Schemas and more\./);
+    expect(out).toContain("2. (no title)\n   https://example.com/b");
+    expect(out).not.toMatch(/\u001b|javascript:/);
+    expect(out.length).toBeLessThan(700);
+  });
+
+  it("says so when nothing is found, when Venice refuses, and when there is nobody to ask", async () => {
+    const none = venice([], () => Response.json({ query: "q", results: [] }));
+    expect(await searchTool.execute({ query: "qqq" }, ask(none.client))).toContain('Nothing found for "qqq"');
+    const broke = venice([], () => new Response('{"error":"Insufficient balance"}', { status: 402 }));
+    await expect(searchTool.execute({ query: "q" }, ask(broke.client))).rejects.toThrow(/did not work: .*credit/);
+    await expect(searchTool.execute({ query: "q" }, ctxFor("/"))).rejects.toThrow(/no web search/);
+  });
+
+  it("asks the user first for every query, and says where the words go", async () => {
+    const script = () => [callsTools([{ name: "search", args: { query: " node 22 fetch timeout " } }]), says("ok")];
+    const cwd = await tempProject();
+    const asked: string[] = [];
+    const refused = venice(script());
+    const end = await new Agent({ client: refused.client, model: "m", cwd, approve: async (r) => (asked.push(r.target, r.preview.title, r.preview.body), false) }).run("x");
+    expect(asked[0]).toBe("node 22 fetch timeout");
+    expect(asked[1]).toBe("search the web for: node 22 fetch timeout");
+    expect(asked[2]).toMatch(/Venice.*Brave Search.*plain text/);
+    expect(refused.searches).toHaveLength(0);
+    expect(end.messages.find((m) => m.role === "tool")?.content).toContain("did not approve");
+
+    const agreed = venice(script());
+    const events: AgentEvent[] = [];
+    await new Agent({ client: agreed.client, model: "m", cwd, approve: async () => true, onEvent: (e) => events.push(e) }).run("x");
+    expect(agreed.searches.map((s) => s.body.query)).toEqual(["node 22 fetch timeout"]);
+    expect(events).toContainEqual(expect.objectContaining({ type: "tool-end", name: "search", ok: true }));
+  });
+
+  it("is not something a helper or the sealed tier can do", async () => {
+    const sealed = new VeniceClient({ apiKey: "k", tier: "sealed", fetchImpl: (async () => Response.json({ results: hits })) as unknown as typeof fetch });
+    await expect(sealed.search("q")).rejects.toThrow(/sealed/);
+    const { client, searches } = venice([
+      callsTools([{ name: "explore", args: { task: "find it" } }]),
+      callsTools([{ name: "search", args: { query: "q" } }]),
+      says("helper done"),
+      says("done"),
+    ]);
+    await new Agent({ client, model: "m", cwd: await tempProject(), approve: async () => true }).run("x");
+    expect(searches).toHaveLength(0);
   });
 });
 

@@ -95,6 +95,19 @@ export interface CompactResult {
   summarised: number;
   /** Tool results that were too large to keep whole. */
   elided: number;
+  /** How many of the last messages were kept as they are; 0 when nothing was summarised. */
+  kept: number;
+  /** The model answered the request for a summary with nothing, so nothing was folded. */
+  emptySummary?: true;
+}
+
+/**
+ * Where the part that is never folded ends: the system prompt and the first
+ * request. Losing the sentence that said what to do cannot be made up for.
+ */
+export function headLength(messages: Message[]): number {
+  const start = messages[0]?.role === "system" ? 1 : 0;
+  return messages[start]?.role === "user" ? start + 1 : start;
 }
 
 /**
@@ -229,13 +242,9 @@ export async function compact(
   opts: LedgerOptions,
 ): Promise<CompactResult> {
   const before = estimateTokens(messages);
-  const hasSystem = messages[0]?.role === "system";
-  const start = hasSystem ? 1 : 0;
-
   // The task itself is never folded away. Everything else can be summarised
-  // and still leave the agent able to continue; losing the sentence that said
-  // what to do cannot.
-  const anchor = messages[start]?.role === "user" ? start + 1 : start;
+  // and still leave the agent able to continue.
+  const anchor = headLength(messages);
 
   let keepRecent = opts.keepRecent ?? DEFAULTS.keepRecent;
   let cut = findCutPoint(messages, keepRecent, anchor);
@@ -264,6 +273,7 @@ export async function compact(
       after: trimmed.elided > 0 ? estimateTokens(trimmed.messages) : before,
       summarised: 0,
       elided: trimmed.elided,
+      kept: 0,
     };
   }
 
@@ -282,6 +292,20 @@ export async function compact(
       ...(opts.onRetry ? { onRetry: opts.onRetry } : {}),
     });
     await opts.onTurn?.(turn);
+    // A summary that says nothing would stand in for everything it was made
+    // of. The conversation stays as it is instead; it can be tried again later.
+    if (!turn.content.trim()) {
+      const trimmed = elideHugeToolResults(messages, opts.contextLimit);
+      return {
+        messages: trimmed.elided > 0 ? trimmed.messages : messages,
+        before,
+        after: trimmed.elided > 0 ? estimateTokens(trimmed.messages) : before,
+        summarised: 0,
+        elided: trimmed.elided,
+        kept: 0,
+        emptySummary: true,
+      };
+    }
     summaryText = turn.content;
   }
 
@@ -304,5 +328,6 @@ export async function compact(
     after: estimateTokens(trimmed.messages),
     summarised: middle.length,
     elided: trimmed.elided,
+    kept: tail.length,
   };
 }

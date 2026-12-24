@@ -1,5 +1,5 @@
 import type { Charter, Daybook, OwnCommand, RuleSource } from "@venicode/core";
-import { estimateTokens, expandCommand, splitCommand } from "@venicode/core";
+import { estimateTokens, expandCommand, INIT_TASK, splitCommand } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
 import { TIERS } from "@venicode/venice";
 import { dollars } from "./tui/render.js";
@@ -38,6 +38,8 @@ export interface CommandContext {
   attached: string[];
   /** The user's own commands, and the project's. */
   own: OwnCommand[];
+  /** What the session may cost in US dollars; null for no limit. */
+  maxCostUsd: number | null;
 }
 
 export interface CommandResult {
@@ -66,6 +68,14 @@ export interface CommandResult {
   detach?: boolean;
   /** What one of the user's own commands says to the model. */
   say?: string;
+  /** What to show in place of `say`, when that is long and not the user's own words. */
+  shown?: string;
+  /** Fold the older turns into a summary now. */
+  compact?: boolean;
+  /** Write the conversation to this file; "" for the usual name. */
+  exportTo?: string;
+  /** What the session may cost from now on; null lifts the limit. */
+  setBudget?: number | null;
   /** The command was not recognised. */
   unknown?: string;
 }
@@ -74,10 +84,14 @@ export const COMMANDS = [
   ["/plan", "plan first and change nothing; again to turn it off"],
   ["/go", "carry out the plan"],
   ["/undo", "undo the last task's changes to files"],
+  ["/init", "look through the project and write VENICODE.md, its instructions"],
   ["/image <path>", "send a picture with your next message"],
   ["/charter", "show the permission rules in force"],
   ["/ledger", "show context use and what has been compacted"],
+  ["/compact", "fold the older turns into a summary now"],
   ["/cost", "show what this session has cost"],
+  ["/budget [usd]", "show or set what this session may cost; off for no limit"],
+  ["/export [file]", "save the conversation as a Markdown file"],
   ["/model [id]", "show or change the model"],
   ["/models", "list the models for code, with price and privacy"],
   ["/effort [level]", "show or change how hard the model thinks"],
@@ -119,6 +133,28 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
           ? `With your next message: ${ctx.attached.join(", ")}. Drop with /image clear.`
           : "Usage: /image <path to a PNG, JPEG or WebP file>",
       };
+
+    case "/init":
+      return { say: INIT_TASK, shown: "/init" };
+
+    case "/compact":
+      return { compact: true };
+
+    case "/export":
+      return { exportTo: argument };
+
+    case "/budget": {
+      const now = ctx.maxCostUsd === null ? "This session has no spending limit." : `This session may cost ${dollars(ctx.maxCostUsd)}.`;
+      if (!argument) return { text: `${now} Set one with /budget 2.50, lift it with /budget off.` };
+      if (argument === "off" || argument === "none") return { setBudget: null, text: "No spending limit." };
+      const amount = Number(argument.replace(/^\$/, ""));
+      if (!Number.isFinite(amount) || amount <= 0) return { text: "Give an amount in US dollars, for example /budget 2.50, or /budget off." };
+      const spent = ctx.costUsd ?? 0;
+      return {
+        setBudget: amount,
+        text: `This session may cost ${dollars(amount)}${spent >= amount ? `, and it has already cost ${dollars(spent)}: nothing more is sent until you raise it` : ""}.`,
+      };
+    }
 
     case "/charter":
       return { text: describeCharter(ctx.charter) };
@@ -202,12 +238,13 @@ function describeCharter(charter: Charter): string {
   return lines.join("\n");
 }
 
-function describeCost({ costUsd, balanceUsd }: CommandContext): string {
+function describeCost({ costUsd, balanceUsd, maxCostUsd }: CommandContext): string {
   const lines = [
     costUsd === null
       ? "Nothing has been charged yet, or the model has no listed price."
       : `This session: ${dollars(costUsd)}`,
   ];
+  if (maxCostUsd !== null) lines.push(`Its limit: ${dollars(maxCostUsd)} (/budget changes it)`);
   if (balanceUsd !== null) lines.push(`Venice balance before the last request: ${dollars(balanceUsd)}`);
   return lines.join("\n");
 }

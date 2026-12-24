@@ -8,6 +8,7 @@
 .venicode/ridotto/20261222-101500-3fa1/
   daybook.jsonl   every message, in order
   meta.json       the first task, the model, the tier, the dates, the cost
+  ledger.json     the summary that is sent for the older turns, once there is one
   undo/           files as they were before each task changed them
 </pre>
 <div class="note"><p><b>Keep them out of Git.</b> The daybook is plain text and holds the contents of files the agent read and the output of commands it ran. venicode puts a <code>.gitignore</code> inside the folder that covers everything in it, so Git leaves it out by itself. If you committed sessions before, or use another version control system, exclude the folder yourself:</p>
@@ -57,3 +58,15 @@ venicode --delete 20261222-101500-3fa1
   <li>The daybook on disk keeps everything. Only what is sent gets shorter.</li>
 </ul>
 <p>A summary loses detail, so when you move on to something unrelated, start fresh with <code>/clear</code>. To see how full the window is, type <code>/ledger</code>.</p>
+<p>You don't have to wait for 75%. <code>/compact</code> makes the summary now, which makes every later request in a long session smaller and cheaper. Making it costs one request, or a few for a very long session.</p>
+<p>The summary is kept with the session. When you resume, venicode carries on from it and doesn't pay for the same summary again.</p>
+
+<h2>Save a conversation</h2>
+<p>To keep a conversation, or to show someone what the agent did, save it as a Markdown file. In a session, type <code>/export</code>. In the desktop app, press <b>Save conversation</b>. From a script:</p>
+<pre>
+venicode --export > session.md
+venicode --export --resume 20261222-101500-3fa1 > session.md
+</pre>
+<p><code>/export</code> writes <code>venicode-&lt;id&gt;.md</code> in the project folder. <code>/export notes/login.md</code> writes there instead, and refuses if that file already exists.</p>
+<p>The file holds what you typed, what the agent answered, and one line for each thing it did: the file it read or changed, the command it ran, the page it opened. It leaves out what those returned, so no file contents and no command output, and it leaves out venicode's own instructions to the model.</p>
+<p>It can still hold anything you or the agent wrote in a message. Read it before you share it.</p>

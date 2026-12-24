@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyKey, emptyInput, position, type InputState } from "../src/tui/input.js";
+import { applyKey, emptyInput, position, type InputState, suggest } from "../src/tui/input.js";
 
 /** Type a string one key at a time, the way a terminal delivers it. */
 function type(text: string, from: InputState = emptyInput): InputState {
@@ -129,5 +129,30 @@ describe("cursor position", () => {
   it("reports the row and column inside a multi-line value", () => {
     const state = applyKey(emptyInput, "one\ntwo\nthree").state;
     expect(position(state)).toEqual({ row: 2, column: 5 });
+  });
+});
+
+describe("finishing a command with Tab", () => {
+  const commands = ["/plan", "/privacy", "/go", "/model", "/models"];
+  const tab = (value: string) => applyKey({ ...emptyInput, value, cursor: value.length }, "", { tab: true }, commands).state;
+
+  it("goes all the way when one command fits, and as far as several agree", () => {
+    expect(tab("/g")).toMatchObject({ value: "/go ", cursor: 4 });
+    expect(tab("/p").value).toBe("/p");
+    expect(tab("/pl").value).toBe("/plan ");
+    expect(tab("/mo").value).toBe("/model");
+    expect(tab("/model").value).toBe("/model");
+  });
+
+  it("leaves alone what is not the start of a command", () => {
+    for (const value of ["", "fix /pl", "/plan now", "/nope", "/pl\nmore"]) expect(tab(value).value).toBe(value);
+    expect(applyKey({ ...emptyInput, value: "/g", cursor: 2 }, "", { tab: true }).state.value).toBe("/g");
+  });
+
+  it("suggests only while a command is being typed", () => {
+    expect(suggest("/", commands)).toEqual(commands);
+    expect(suggest("/mo", commands)).toEqual(["/model", "/models"]);
+    expect(suggest("/model x", commands)).toEqual([]);
+    expect(suggest("hello", commands)).toEqual([]);
   });
 });

@@ -18,6 +18,7 @@ interface ConfigPayload {
   model: string | null;
   tier: string;
   effort: string | null;
+  maxCostUsd: number | null;
   hasApiKey: boolean;
   /** The app itself holds a key, rather than the environment or .env.local. */
   hasStoredKey: boolean;
@@ -32,7 +33,7 @@ declare global {
       platform: string;
       copyText(text: string): Promise<void>;
       getConfig(): Promise<ConfigPayload>;
-      setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean }>;
+      setConfig(patch: Partial<ConfigPayload>): Promise<{ ok: boolean; error?: string }>;
       setApiKey(key: string): Promise<{ ok: boolean; error?: string; checked?: boolean; text?: string }>;
       forgetApiKey(): Promise<void>;
       pickFolder(): Promise<string | null>;
@@ -41,6 +42,7 @@ declare global {
       loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: Message[]; undoable?: number }>;
       deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
+      exportSession(id: string): Promise<{ ok: boolean; error?: string; saved?: boolean; path?: string }>;
       listCommands(): Promise<{ name: string; about: string }[]>;
       start(options: {
         task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string;
@@ -70,7 +72,7 @@ const badge = $("badge");
 const modelLabel = $("model");
 const turnsLabel = $("turns");
 
-let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, hasApiKey: false, hasStoredKey: false };
+let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, maxCostUsd: null, hasApiKey: false, hasStoredKey: false };
 let running = false;
 let activeSessionId: string | null = null;
 /** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
@@ -119,6 +121,7 @@ function renderConfig(): void {
     select.append(option);
   }
   select.value = config.model ?? "";
+  $<HTMLInputElement>("max-cost").value = config.maxCostUsd === null ? "" : String(config.maxCostUsd);
   $("forget-key").hidden = !config.hasStoredKey;
   $("key-state").className = "note";
   $("key-state").textContent = !config.hasApiKey
@@ -226,6 +229,8 @@ function setPlan(on: boolean): void {
 
 function setUndoable(count: number): void {
   $("undo-btn").hidden = count === 0 || activeSessionId === null;
+  // Called wherever the session on screen changes, so the other button that needs one follows it.
+  $("export-btn").hidden = activeSessionId === null || demoRunning;
 }
 
 async function attach(files: Iterable<File>): Promise<void> {
@@ -618,6 +623,7 @@ function wire(): void {
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
     if (result.reason === "cut-off") line("msg system", "Stopped: the answer kept running into the model's length limit.");
     if (result.reason === "filtered") line("msg system", "Stopped: a content filter on the model's side ended the answer. Another model may not have it.");
+    if (result.reason === "budget") line("msg system", "Stopped: this session has reached its spending limit. Raise it in Settings, or start a new session.");
     if (result.reason === "aborted") line("msg system", "Interrupted.");
     activeSessionId = result.sessionId;
     if (planned && result.reason === "stop") {
@@ -644,6 +650,13 @@ function wire(): void {
     const result = await window.venicode.undo(activeSessionId);
     line(result.ok ? "msg note undone" : "msg error", result.text ?? result.error ?? "Could not undo.");
     if (result.ok) setUndoable(result.undoable ?? 0);
+  };
+
+  $("export-btn").onclick = async () => {
+    if (!activeSessionId) return;
+    const result = await window.venicode.exportSession(activeSessionId);
+    if (!result.ok) line("msg error", result.error ?? "Could not save the conversation.");
+    else if (result.saved) line("msg note", `Saved the conversation to ${result.path}. What tools returned is not in it.`);
   };
 
   const picker = $<HTMLInputElement>("attach-input");
@@ -753,6 +766,18 @@ function wire(): void {
     const effort = (e.target as HTMLSelectElement).value || null;
     config = { ...config, effort };
     await window.venicode.setConfig({ effort });
+  };
+
+  $<HTMLInputElement>("max-cost").onchange = async (e) => {
+    const field = e.target as HTMLInputElement;
+    const typed = field.value.trim().replace(/^\$/, "").replace(",", ".");
+    const maxCostUsd = typed === "" ? null : Number(typed);
+    const saved = await window.venicode.setConfig({ maxCostUsd });
+    $("max-cost-state").textContent = saved.ok
+      ? maxCostUsd === null ? "No limit." : `A session stops asking the model once it has cost $${maxCostUsd.toFixed(2)}.`
+      : saved.error ?? "That is not an amount.";
+    if (saved.ok) config = { ...config, maxCostUsd };
+    else field.value = config.maxCostUsd === null ? "" : String(config.maxCostUsd);
   };
 
   $("refresh-models").onclick = () => void refreshModels();

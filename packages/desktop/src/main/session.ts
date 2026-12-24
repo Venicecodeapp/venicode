@@ -8,7 +8,7 @@ import {
   McpHub,
   ToolRegistry,
   imageProblem,
-  loadMcpConfig,
+  readMcpConfig,
   describeServers,
   hasServers,
   isProjectTrusted,
@@ -29,6 +29,8 @@ export interface StartOptions {
   tier: PrivacyTier;
   apiKey: string | null;
   effort?: string | null;
+  /** Stop asking the model once the session has cost this much. */
+  maxCostUsd?: number | null;
   demo: boolean;
   resumeId?: string | null;
   /** Look and think, but change nothing: the answer is a plan. */
@@ -167,6 +169,7 @@ export class DesktopSession {
       contextLimit,
       ...(maxImages !== undefined ? { maxImages } : {}),
       ...(effort !== undefined ? { effort } : {}),
+      ...(!options.demo && typeof options.maxCostUsd === "number" ? { maxCostUsd: options.maxCostUsd } : {}),
       // The demo's model is a recording and has no answer to an extra question.
       checkWork: !options.demo,
       signal: this.controller.signal,
@@ -203,7 +206,8 @@ export class DesktopSession {
    * exactly this configuration and asked again if it changes.
    */
   private async trustedMcpConfig(cwd: string): Promise<McpConfig> {
-    const config = await loadMcpConfig(cwd);
+    const { config, problems } = await readMcpConfig(cwd);
+    for (const problem of problems) this.send("app:notice", { text: `.venicode/mcp.json: ${problem}.` });
     if (!hasServers(config) || (await isProjectTrusted(cwd, config))) return config;
     if (this.window.isDestroyed()) return { servers: {} };
 

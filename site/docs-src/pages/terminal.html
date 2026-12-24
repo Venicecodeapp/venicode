@@ -13,6 +13,8 @@
   <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder.</td></tr>
   <tr><td><code>venicode --delete &lt;id&gt;</code></td><td>Deletes a session for good, after asking. Add <code>--yes</code> to skip the question.</td></tr>
   <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
+  <tr><td><code>venicode --export</code></td><td>Prints the latest session as Markdown. Add <code>--resume &lt;id&gt;</code> for another one. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
+  <tr><td><code>venicode --doctor</code></td><td>Checks that everything a task needs is in place. See <a href="/docs/troubleshooting#check-the-setup">Check the setup</a>.</td></tr>
   <tr><td><code>venicode --undo</code></td><td>Undoes the file changes of the last task in the latest session. See <a href="/docs/sessions#undo-a-task">Undo a task</a>.</td></tr>
   <tr><td><code>venicode --demo</code></td><td>Runs the demo: no key, no network, a throwaway project. Add <code>-i</code> to stay and look around.</td></tr>
 </table>
@@ -25,6 +27,7 @@
   <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
   <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one.</td></tr>
   <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns. The default is 50.</td></tr>
+  <tr><td><code>--max-cost &lt;usd&gt;</code></td><td>Stop once the session has cost this much, for example <code>2.50</code>. See <a href="/docs/models#set-a-spending-limit">Set a spending limit</a>.</td></tr>
   <tr><td><code>--plan</code></td><td>Plan first: the agent looks around, changes nothing and answers with a plan. See <a href="#plan-first">Plan first</a>.</td></tr>
   <tr><td><code>--image &lt;path&gt;</code></td><td>Send a picture with the task. Repeat it for more. See <a href="#send-a-picture">Send a picture</a>.</td></tr>
   <tr><td><code>--yes</code></td><td>Approve everything without asking. The hard denials still apply. See <a href="/docs/permissions#approve-everything">Permissions</a> before you use it.</td></tr>
@@ -43,10 +46,14 @@
   <tr><td><code>/plan</code></td><td>Turns plan mode on, and off again.</td></tr>
   <tr><td><code>/go</code></td><td>Leaves plan mode and carries the plan out.</td></tr>
   <tr><td><code>/undo</code></td><td>Undoes the file changes of the last task. Again for the one before it.</td></tr>
+  <tr><td><code>/init</code></td><td>Has the agent look at the project and write <code>VENICODE.md</code>, the <a href="/docs/instructions">instructions</a> it reads here from then on.</td></tr>
   <tr><td><code>/image &lt;path&gt;</code></td><td>Sends a picture with your next message. <code>/image clear</code> drops it.</td></tr>
   <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
   <tr><td><code>/ledger</code></td><td>Shows how full the model's context window is, and whether older turns were summarised.</td></tr>
-  <tr><td><code>/cost</code></td><td>Shows what this session has cost, and your Venice balance when Venice sent it.</td></tr>
+  <tr><td><code>/compact</code></td><td>Folds the older turns into a summary now. See <a href="/docs/sessions#when-a-conversation-gets-long">When a conversation gets long</a>.</td></tr>
+  <tr><td><code>/cost</code></td><td>Shows what this session has cost, the spending limit if there is one, and your Venice balance when Venice sent it.</td></tr>
+  <tr><td><code>/budget [usd]</code></td><td>Shows or sets the spending limit for this session. <code>/budget off</code> removes it.</td></tr>
+  <tr><td><code>/export [file]</code></td><td>Saves the conversation as a Markdown file. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
   <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
   <tr><td><code>/models</code></td><td>Lists models for code with their price and privacy.</td></tr>
   <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to the model's own setting.</td></tr>
@@ -98,8 +105,10 @@ venicode --image broken.png "the header overlaps the menu, fix it"
   <tr><td><kbd>Enter</kbd></td><td>Sends the message.</td></tr>
   <tr><td><kbd>\</kbd> then <kbd>Enter</kbd>, or <kbd>Alt</kbd> <kbd>Enter</kbd></td><td>Starts a new line.</td></tr>
   <tr><td><kbd>↑</kbd></td><td>Brings back what you typed before.</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>Finishes the command you started typing after a <code>/</code>.</td></tr>
   <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>Interrupts the task. Press it twice to quit.</td></tr>
 </table>
+<p>Type <code>/</code> and the commands that fit appear under the box, your own included.</p>
 <p>Pasted text never sends itself, however many lines it has.</p>
 <p>At an approval prompt: <kbd>y</kbd> or <kbd>Enter</kbd> allows, <kbd>n</kbd> or <kbd>Esc</kbd> refuses, and <kbd>a</kbd> allows the same thing for the rest of the session.</p>
 
@@ -114,8 +123,8 @@ venicode --image broken.png "the header overlaps the menu, fix it"
 <table>
   <tr><th>Exit code</th><th>Meaning</th></tr>
   <tr><td><code>0</code></td><td>The agent finished.</td></tr>
-  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit or a content filter.</td></tr>
-  <tr><td><code>2</code></td><td>The privacy tier you asked for doesn't exist.</td></tr>
+  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit, the spending limit or a content filter. Also when <code>--doctor</code> finds something in the way.</td></tr>
+  <tr><td><code>2</code></td><td>An option has a value venicode can't use: a privacy tier that doesn't exist, or a spending limit that isn't an amount.</td></tr>
   <tr><td><code>130</code></td><td>You pressed <kbd>Ctrl</kbd> <kbd>C</kbd> twice.</td></tr>
 </table>
 <p>Code <code>0</code> means the agent considers itself done, not that your tests pass. Run them yourself afterwards.</p>

@@ -21,6 +21,19 @@ export interface RidottoMeta {
   note?: string;
 }
 
+/**
+ * The summary that stands in for the older part of a session when it is sent.
+ * Kept next to the record so that reopening a long session does not pay for
+ * the same summary again: `folded` messages from the start of the record are
+ * covered by `summary`, apart from the system prompt and the first request.
+ */
+export interface SavedLedger {
+  folded: number;
+  summary: string;
+  /** How large what is sent was just after, in estimated tokens. */
+  after: number;
+}
+
 const ROOT = join(APP_DIR, "ridotto");
 
 /**
@@ -33,6 +46,8 @@ export class Daybook {
   private queue: Promise<void> = Promise.resolve();
   /** What each task did to the project's files. */
   readonly changes: Changes;
+  /** The summary in use when the session was last open, if it had one. */
+  ledger: SavedLedger | null = null;
 
   private constructor(
     readonly id: string,
@@ -68,7 +83,9 @@ export class Daybook {
     const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
     const messages = await readMessages(join(dir, "daybook.jsonl"));
     await keepOutOfGit(cwd);
-    return new Daybook(id, dir, cwd, meta, messages);
+    const daybook = new Daybook(id, dir, cwd, meta, messages);
+    daybook.ledger = await readLedger(join(dir, "ledger.json"), messages.length);
+    return daybook;
   }
 
   /** Delete a session for good, with everything recorded in it. */
@@ -150,6 +167,12 @@ export class Daybook {
     await this.saveMeta();
   }
 
+  /** Remember the summary, so the next process to open this session can go on from it. */
+  async saveLedger(ledger: SavedLedger): Promise<void> {
+    this.ledger = ledger;
+    await writeFile(join(this.dir, "ledger.json"), JSON.stringify(ledger), "utf8");
+  }
+
   private async saveMeta(): Promise<void> {
     await writeFile(join(this.dir, "meta.json"), JSON.stringify(this.meta, null, 2), "utf8");
   }
@@ -180,6 +203,18 @@ async function keepOutOfGit(cwd: string): Promise<void> {
     await writeFile(join(cwd, ROOT, ".gitignore"), "*\n", { encoding: "utf8", flag: "wx" });
   } catch {
     // Already there, or the folder is read-only: neither should stop a session.
+  }
+}
+
+/** Null for no summary, and for one that cannot belong to this record. */
+async function readLedger(path: string, recorded: number): Promise<SavedLedger | null> {
+  try {
+    const { folded, summary, after } = JSON.parse(await readFile(path, "utf8")) as Partial<SavedLedger>;
+    if (!Number.isInteger(folded) || typeof summary !== "string" || summary === "") return null;
+    if (folded! < 1 || folded! > recorded) return null;
+    return { folded: folded!, summary, after: typeof after === "number" && after > 0 ? after : 0 };
+  } catch {
+    return null;
   }
 }
 

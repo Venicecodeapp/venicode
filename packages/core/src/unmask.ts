@@ -48,6 +48,16 @@ export async function buildPreview(
     return { title: `fetch ${address}`, diff: [], body: address, stats: { added: 0, removed: 0 } };
   }
 
+  if (tool === "search") {
+    const query = String(data.query ?? "");
+    return {
+      title: `search the web for: ${query}`,
+      diff: [],
+      body: `${query}\n\nThese words go to Venice and on to Brave Search, as plain text.`,
+      stats: { added: 0, removed: 0 },
+    };
+  }
+
   if (tool === "write" && typeof data.path === "string" && typeof data.content === "string") {
     const rel = displayPath(cwd, resolvePath(cwd, data.path));
     const before = await readIfExists(resolvePath(cwd, data.path));

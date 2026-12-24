@@ -6,7 +6,7 @@ import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
-import { compact, shouldCompact, estimateTokens, SUMMARY_MARK, type LedgerOptions } from "./ledger.js";
+import { compact, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
 import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
@@ -38,8 +38,9 @@ export type AgentEvent =
 /**
  * `cut-off`: the answer kept running into the model's length limit.
  * `filtered`: a content filter on the model's side ended it.
+ * `budget`: the session has cost what the user said it may.
  */
-export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off" | "filtered";
+export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off" | "filtered" | "budget";
 
 export interface ApprovalRequest {
   tool: string;
@@ -76,6 +77,11 @@ export interface AgentOptions {
   onAnswer?: (turn: AssistantTurn) => Promise<void>;
   /** How hard the model should think, where it can be told. Its own default otherwise. */
   effort?: string;
+  /**
+   * What the session may cost in US dollars. No further request is made once
+   * it has cost this much; the one that crosses the line is not cut short.
+   */
+  maxCostUsd?: number;
   /**
    * Ask the model once to run something when it changed code and wants to stop
    * without having done so.
@@ -155,7 +161,7 @@ export class Agent {
     this.messages = opts.daybook ? opts.daybook.messages : [];
     // A record from a process that was killed mid-tool may hold requests with
     // no replies; the provider would refuse every request after them.
-    this.wire = repairExchanges(this.messages);
+    this.wire = repairExchanges(this.fromSavedLedger() ?? this.messages);
     this.realCwd = realPath(opts.cwd);
     this.toolTokens = Math.ceil(JSON.stringify(this.registry.definitions()).length / 4);
     this.spentUsd = opts.daybook?.info.costUsd ?? null;
@@ -165,6 +171,7 @@ export class Agent {
       seen: new Map<string, string>(),
       signal: opts.signal,
       explore: (question) => this.explore(question),
+      search: (query, limit) => this.opts.client.search(query, { limit, ...(this.ctx.signal ? { signal: this.ctx.signal } : {}) }),
       ...(opts.daybook ? { changes: opts.daybook.changes } : {}),
       isSecret: (abs) => {
         const real = realPath(abs);
@@ -178,6 +185,34 @@ export class Agent {
     // Resuming replays the conversation but deliberately NOT the set of files
     // already read: a new process has not seen them, so edit must re-read
     // before it is allowed to touch anything.
+  }
+
+  /**
+   * The record as it was last sent: its older part as the summary that was
+   * made of it then. Without this a long session would be summarised again,
+   * at full price, by every process that opens it.
+   */
+  private fromSavedLedger(): Message[] | null {
+    const saved = this.opts.daybook?.ledger;
+    const head = headLength(this.messages);
+    if (!saved || saved.folded <= head || saved.folded > this.messages.length) return null;
+    if (saved.after > 0) this.compactedAt = saved.after;
+    return [...this.messages.slice(0, head), { role: "user", content: saved.summary }, ...this.messages.slice(saved.folded)];
+  }
+
+  /** Send the summary from now on, and note where in the record it ends. */
+  private async takeUp(result: CompactResult, before: Message[]): Promise<void> {
+    this.compactedAt = result.after;
+    this.wire = result.messages;
+    const daybook = this.opts.daybook;
+    if (!daybook || result.summarised === 0) return;
+    // The messages kept as they are sit at the end of the record too. They are
+    // found there by what they are, not by counting: what is sent can differ
+    // from the record by a reply that was mended in.
+    const first = before.slice(before.length - result.kept).find((m) => this.messages.includes(m));
+    const folded = first ? this.messages.indexOf(first) : this.messages.length;
+    const summary = result.messages[headLength(result.messages)]?.content;
+    if (summary?.startsWith(SUMMARY_MARK)) await daybook.saveLedger({ folded, summary, after: result.after });
   }
 
   /** Every message the model sees is written to the daybook as it happens. */
@@ -254,6 +289,7 @@ export class Agent {
 
     while (turns < this.maxTurns) {
       if (signal?.aborted) return this.finish(turns, "aborted", usage);
+      if (this.overBudget()) return this.finish(turns, "budget", usage);
       turns++;
       this.emit({ type: "turn", n: turns });
       await this.opts.daybook?.setTurns(turns);
@@ -390,7 +426,7 @@ export class Agent {
 
   /** The messages as they are sent: without old reasoning, or more pictures than the model takes. */
   private outgoing(): Message[] {
-    return withinImageLimit(withValidCalls(withCurrentReasoning(this.wire)), this.opts.maxImages ?? Infinity);
+    return withinImageLimit(withJoinedUsers(withValidCalls(withCurrentReasoning(this.wire))), this.opts.maxImages ?? Infinity);
   }
 
   /**
@@ -418,6 +454,11 @@ export class Agent {
         balanceUsd: turn.balanceUsd ?? null,
       });
     }
+  }
+
+  private overBudget(): boolean {
+    const most = this.opts.maxCostUsd;
+    return most !== undefined && this.spentUsd !== null && this.spentUsd >= most;
   }
 
   /** What this session has cost so far in US dollars; null when no price is known. */
@@ -456,8 +497,7 @@ export class Agent {
       return;
     }
 
-    this.compactedAt = result.after;
-    this.wire = result.messages;
+    await this.takeUp(result, this.wire);
     this.emit({
       type: "ledger",
       before: result.before,
@@ -465,6 +505,27 @@ export class Agent {
       summarised: result.summarised,
       elided: result.elided,
     });
+  }
+
+  /**
+   * Fold the older turns into a summary now, whatever the window says: before
+   * a new subject, or to make a long session cheaper. Null when there is
+   * nothing old enough to fold.
+   */
+  async compactNow(signal?: AbortSignal): Promise<{ before: number; after: number; summarised: number } | null> {
+    // Without a known window, pieces of a size every current model takes.
+    const window = this.opts.contextLimit ?? 64_000;
+    const result = await compact(this.wire, this.opts.client, this.opts.model, {
+      ...this.opts.ledger,
+      contextLimit: Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens),
+      ...(signal ? { signal } : {}),
+      onTurn: (turn) => this.account(turn),
+      onRetry: (notice) => this.emit({ type: "retry", ...notice }),
+    });
+    if (result.emptySummary) throw new Error("The model answered the request for a summary with nothing, so the conversation was left as it is.");
+    if (result.summarised === 0) return null;
+    await this.takeUp(result, this.wire);
+    return { before: result.before, after: result.after, summarised: result.summarised };
   }
 
   /** Tokens each request carries, estimated. */
@@ -651,6 +712,7 @@ export class Agent {
     if (toolName === "bash") return { target: String(data.command ?? ""), context: {} };
     if (toolName === "explore") return { target: String(data.task ?? ""), context: {} };
     if (toolName === "fetch") return { target: addressOf(data.url), context: {} };
+    if (toolName === "search") return { target: String(data.query ?? "").trim(), context: {} };
     if (toolName === "todo") return { target: progress(data), context: {} };
     // Somebody else's tool: all we know is what it was asked, so that is what
     // a rule matches and what "always" covers.
@@ -709,6 +771,29 @@ function withValidCalls(messages: Message[]): Message[] {
     );
     return { ...message, tool_calls };
   });
+}
+
+/**
+ * Two user messages in a row are refused by some models' chat templates. A
+ * summary stands right after the first request, and an interrupted task is
+ * followed by the next one, so neighbours go out as one message.
+ */
+function withJoinedUsers(messages: Message[]): Message[] {
+  const out: Message[] = [];
+  for (const message of messages) {
+    const last = out.at(-1);
+    if (message.role !== "user" || last?.role !== "user") {
+      out.push(message);
+      continue;
+    }
+    const images = [...(last.images ?? []), ...(message.images ?? [])];
+    out[out.length - 1] = {
+      ...last,
+      content: [last.content, message.content].filter(Boolean).join("\n\n"),
+      ...(images.length > 0 ? { images } : {}),
+    };
+  }
+  return out;
 }
 
 /** A search is about what it looks for; where is only worth saying when it is not everywhere. */

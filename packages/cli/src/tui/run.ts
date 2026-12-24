@@ -22,6 +22,8 @@ export interface TuiHandle {
   setPlan: (on: boolean) => void;
   /** A new session, with nothing spent yet. */
   setSession: (id: string) => void;
+  /** What can follow a slash: suggested under the box, and finished by Tab. */
+  setCommands: (commands: ReadonlyArray<{ name: string; about: string }>) => void;
   readonly balanceUsd: number | null;
   nextTask: () => void;
   stop: () => Promise<void>;
@@ -66,6 +68,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
   let ridotto = opts.ridotto;
   let plan = opts.plan ?? false;
   const sessionAllowed = new Set<string>();
+  let commands: ReadonlyArray<{ name: string; about: string }> = [];
 
   // The element handed over is always an App. Wrapping it in a function made
   // here would be a new component type every time, and React would unmount and
@@ -85,6 +88,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
       ...(wireTokens !== undefined ? { wireTokens } : {}),
       ...(ridotto ? { ridotto } : {}),
       plan,
+      commands,
       ...(opts.interactive ? { input, onKey: handleKey } : {}),
       ...(opts.onInterrupt ? { onInterrupt: opts.onInterrupt } : {}),
       onAnswer: (value: "yes" | "no" | "always") => answer?.(value),
@@ -102,7 +106,7 @@ export function startTui(opts: TuiOptions): TuiHandle {
       waiting = null;
       return;
     }
-    const result = applyKey(input, text, key);
+    const result = applyKey(input, text, key, commands.map((command) => command.name));
     input = result.state;
     if (result.submit !== undefined && waiting) {
       const resolve = waiting;
@@ -179,6 +183,11 @@ export function startTui(opts: TuiOptions): TuiHandle {
 
     setPlan(on) {
       plan = on;
+      paint();
+    },
+
+    setCommands(next) {
+      commands = next;
       paint();
     },
 

@@ -9,6 +9,8 @@ export interface AppConfig {
   tier: PrivacyTier;
   /** How hard the model should think, where it can be told. */
   effort: string | null;
+  /** The most one session may cost, in US dollars; null for no limit. */
+  maxCostUsd: number | null;
   /** Base64 of the OS-encrypted key. Never the key itself. */
   apiKeySealed: string | null;
 }
@@ -18,8 +20,14 @@ const DEFAULTS: AppConfig = {
   model: null,
   tier: "private",
   effort: null,
+  maxCostUsd: null,
   apiKeySealed: null,
 };
+
+/** A limit is an amount above nothing; anything else is no limit at all. */
+export function isCostLimit(value: unknown): value is number | null {
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value > 0);
+}
 
 function configPath(): string {
   return join(app.getPath("userData"), "config.json");
@@ -51,6 +59,7 @@ export async function loadConfig(): Promise<AppConfig> {
     // A hand-edited or stale config must not carry an unknown tier past the
     // privacy checks.
     if (!isTier(stored.tier)) stored.tier = DEFAULTS.tier;
+    if (!isCostLimit(stored.maxCostUsd)) stored.maxCostUsd = null;
     return stored;
   } catch {
     // No folder until the user picks one. Defaulting to the home directory

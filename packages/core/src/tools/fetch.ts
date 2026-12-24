@@ -28,7 +28,7 @@ export const fetchTool = defineTool({
   name: "fetch",
   description:
     "Read a web page or a text file by its address, as plain text. For documentation, release notes or an issue. " +
-    "It cannot search the web, sign in or run scripts. The user is asked for each address. " +
+    "It cannot sign in or run scripts. The user is asked for each address. " +
     "Never put code or anything about the project into the address.",
   mutates: false,
   schema: z.object({

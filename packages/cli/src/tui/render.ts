@@ -202,6 +202,8 @@ export function stopNote(reason: StopReason): string | null {
       return "Stopped: the answer kept running into the model's length limit.";
     case "filtered":
       return "Stopped: a content filter on the model's side ended the answer. Another model may not have it.";
+    case "budget":
+      return "Stopped: this session has reached its spending limit. /budget or --max-cost raises it.";
     case "aborted":
       return "Interrupted.";
     case "stop":

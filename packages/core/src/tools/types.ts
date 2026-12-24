@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { SearchResult } from "@venicode/venice";
 import type { Changes } from "../changes.js";
 
 export interface ToolContext {
@@ -20,6 +21,8 @@ export interface ToolContext {
   isSecret?: (absPath: string) => boolean;
   /** Answers a question about the code in a conversation of its own. */
   explore?: (task: string) => Promise<string>;
+  /** Searches the web, through whoever the session talks to. */
+  search?: (query: string, limit: number) => Promise<SearchResult[]>;
   /** Told before a file is written, so the change can be undone. */
   changes?: Pick<Changes, "record">;
 }

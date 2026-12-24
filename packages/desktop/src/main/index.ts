@@ -1,14 +1,18 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Daybook, asImage, describeUndo, expandCommand, isOnlyNote, migrateUserDir, readOwnCommands, splitCommand, withoutNotes } from "@venicode/core";
+import { Daybook, INIT_TASK, asImage, describeUndo, expandCommand, isOnlyNote, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown, withoutNotes } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
-import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
+import { isCostLimit, loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
 import { DesktopSession, type ApprovalDecision } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
 
 let window: BrowserWindow | null = null;
 let session: DesktopSession | null = null;
 let config: AppConfig;
+
+/** Commands the app answers itself. One of the project's own cannot take their place. */
+const BUILT_IN = [{ name: "/init", about: "Look at the project and write VENICODE.md, the instructions venicode reads here" }];
 
 async function createWindow(): Promise<void> {
   window = new BrowserWindow({
@@ -72,6 +76,9 @@ function registerHandlers(): void {
   ipcMain.handle("config:set", async (_e, patch: Partial<AppConfig>) => {
     if (patch.tier !== undefined && !isTier(patch.tier)) {
       return { ok: false, error: `Unknown privacy tier "${String(patch.tier)}".` };
+    }
+    if (patch.maxCostUsd !== undefined && !isCostLimit(patch.maxCostUsd)) {
+      return { ok: false, error: "The spending limit is an amount in dollars, more than 0." };
     }
     config = { ...config, ...patch, apiKeySealed: config.apiKeySealed };
     await saveConfig(config);
@@ -231,8 +238,9 @@ function registerHandlers(): void {
     if (!cwd) return { ok: false, error: "Choose a project folder first." };
 
     const typed = demo ? null : splitCommand(options.task);
-    const said = typed ? expandCommand(options.task, await readOwnCommands(cwd)) : null;
-    if (typed && said === null) {
+    const builtIn = typed?.name === "/init" ? INIT_TASK : null;
+    const said = typed && builtIn === null ? expandCommand(options.task, await readOwnCommands(cwd)) : null;
+    if (typed && builtIn === null && said === null) {
       return { ok: false, error: `There is no command ${typed.name} here. Your own go in .venicode/commands, one text file each.` };
     }
 
@@ -262,13 +270,14 @@ function registerHandlers(): void {
     }
 
     const started = await session.start({
-      task: demo ? DEMO_TASK : said ?? options.task,
+      task: demo ? DEMO_TASK : builtIn ?? said ?? options.task,
       cwd,
       model: model ?? "demo-model",
       tier,
       apiKey,
       demo,
       effort: config.effort,
+      maxCostUsd: config.maxCostUsd,
       // The demo always starts clean in its own throwaway folder.
       resumeId: demo ? null : options.resumeId ?? null,
       plan: !demo && options.plan === true,
@@ -277,9 +286,30 @@ function registerHandlers(): void {
     return { ...started, ...(model ? { model } : {}), ...(said !== null ? { said } : {}) };
   }
 
-  ipcMain.handle("commands:list", async () =>
-    config.cwd ? (await readOwnCommands(config.cwd)).map(({ name, about }) => ({ name, about })) : [],
-  );
+  ipcMain.handle("commands:list", async () => {
+    const own = config.cwd ? (await readOwnCommands(config.cwd)).map(({ name, about }) => ({ name, about })) : [];
+    return [...BUILT_IN, ...own.filter((command) => !BUILT_IN.some((b) => b.name === command.name))];
+  });
+
+  // The conversation as a file the user chooses. What tools returned stays out
+  // of it, as it does in the terminal's /export.
+  ipcMain.handle("session:export", async (_e, id: string) => {
+    if (!window) return { ok: false, error: "No window." };
+    try {
+      const db = await Daybook.open(config.cwd, String(id));
+      const { canceled, filePath } = await dialog.showSaveDialog(window, {
+        title: "Save the conversation",
+        defaultPath: join(config.cwd, `venicode-${db.id}.md`),
+        filters: [{ name: "Markdown", extensions: ["md"] }],
+      });
+      if (canceled || !filePath) return { ok: true, saved: false };
+      const { model, tier, createdAt } = db.info;
+      await writeFile(filePath, transcriptMarkdown(db.messages, { id: db.id, model, tier, createdAt }), "utf8");
+      return { ok: true, saved: true, path: filePath };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
 
   ipcMain.handle("session:abort", () => {
     session?.abort();

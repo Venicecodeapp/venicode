@@ -2,6 +2,29 @@
 <!-- description: What venicode's error messages mean and what to do about each one. -->
 <p class="lead">Find the message you see, or the thing that isn't working.</p>
 
+<h2>Check the setup</h2>
+<p>Before you look for a message below, let venicode check itself. This is what it printed on 24 December 2026 in a project with no key:</p>
+<pre>
+venicode --doctor
+</pre>
+<pre data-output>
+venicode 0.1.0 · /home/you/shop
+
+  ✓ Node.js       22.23.1
+  ✓ Folder        can be read and written
+  ✓ Git           this folder is a repository
+  ✓ Shell         bash
+  ✓ Instructions  none yet; /init in a session writes VENICODE.md
+  ✓ Rules         0 of your own, 0 of this project's, 30 hard denials
+  ✗ API key       none found
+                  Set VENICE_API_KEY, or put VENICE_API_KEY=… in .env.local in the project. Get one at https://venice.ai/settings/api
+  ✓ Venice        answers; 148 models listed
+  ✓ Model         deepseek-v4-pro-0813 at "private", 1M window, $1.65 in / $4.95 out per million tokens
+
+1 thing stands in the way.
+</pre>
+<p>It looks at your Node.js version, the folder, Git, the shell that commands will run in, your instruction and rule files, MCP servers, the key, and whether the model meets your privacy tier. It asks Venice two things: the public list of models, and whether the key works. Nothing of your project is sent. It exits with <code>1</code> when something stands in the way, so a script can use it.</p>
+
 <h2>It won't start</h2>
 <h3>“No Venice API key.”</h3>
 <p>Set <code>VENICE_API_KEY</code>, or put it in <code>.env.local</code> in the project folder. See <a href="/docs/install#add-your-api-key">Add your API key</a>. To try venicode without one, run <code>venicode --demo</code>.</p>
@@ -23,6 +46,10 @@
 <p>You reached a rate limit, or Venice had a problem. venicode tries up to four more times, waiting longer each time, and tells you so on screen. If you see this message, it gave up. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
 <h3>It stopped after 50 turns</h3>
 <p>That is the limit for one task. Type <code>continue</code>, or start with a higher <code>--max-turns</code>. If it was going in circles, a smaller task usually helps more.</p>
+<h3>“Stopped: this session has reached its spending limit.”</h3>
+<p>You set a <a href="/docs/models#set-a-spending-limit">spending limit</a> and the session reached it. Raise it with <code>/budget</code>, <code>--max-cost</code> or in the desktop app's Settings, then type <code>continue</code>.</p>
+<h3>“The search did not work”</h3>
+<p>Venice didn't answer a <a href="/docs/tools#searching-the-web">web search</a>. The agent is told and carries on without it. If you know the address of the page, give it to the agent.</p>
 <h3>It says it is done, but it isn't</h3>
 <p>Say what is still wrong and paste the error. If it keeps happening, try another <a href="/docs/models">model</a>, and put the command that proves the work is done in your <a href="/docs/instructions">project instructions</a>.</p>
 
@@ -39,6 +66,8 @@
 <p>Type <code>/charter</code>. If your rule isn't listed, the file has a mistake in it or is in the wrong place. If it is listed, a more specific rule may be winning. See <a href="/docs/permissions#change-the-rules">how rules are chosen</a>.</p>
 
 <h2>Other problems</h2>
+<h3>“.venicode/mcp.json: it is not valid JSON”</h3>
+<p>The file can't be read, so none of its servers start. The message says where the mistake is. The session runs without them.</p>
 <h3>“MCP server "…" did not start.”</h3>
 <p>Run its command yourself in a terminal to see the real error. Often the program isn't installed, or isn't on your <code>PATH</code>.</p>
 <h3>The screen flickers or looks broken</h3>

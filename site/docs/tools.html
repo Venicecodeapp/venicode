@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What the agent can do — venicode documentation</title>
-<meta name="description" content="The nine tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta name="description" content="The ten tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:title" content="What the agent can do — venicode documentation">
-<meta property="og:description" content="The nine tools venicode gives the model, what each one can and cannot do, and their limits.">
+<meta property="og:description" content="The ten tools venicode gives the model, what each one can and cannot do, and their limits.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://venicode.com/docs/tools">
 <meta name="color-scheme" content="dark">
@@ -67,7 +67,7 @@
 
   <main class="docs-main" id="content">
 <h1>What the agent can do</h1>
-<p class="lead">The model can’t touch your computer directly. It can only ask for one of nine tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
+<p class="lead">The model can’t touch your computer directly. It can only ask for one of ten tools, and every request goes through the <a href="/docs/permissions">permission rules</a>.</p>
 <div class="table" tabindex="0"><table>
   <tr><th>Tool</th><th>What it does</th><th>By default</th></tr>
   <tr><td><code>read</code></td><td>Reads a text file</td><td>Runs</td></tr>
@@ -79,8 +79,9 @@
   <tr><td><code>write</code></td><td>Creates a file, or replaces all of it</td><td>Asks</td></tr>
   <tr><td><code>bash</code></td><td>Runs a command</td><td>Asks</td></tr>
   <tr><td><code>fetch</code></td><td>Reads a web page</td><td>Asks</td></tr>
+  <tr><td><code>search</code></td><td>Searches the web</td><td>Asks</td></tr>
 </table></div>
-<p>It can’t search the web or open a picture by itself. You can <a href="/docs/terminal#send-a-picture">send it a picture</a>. You can add tools with <a href="/docs/mcp">MCP servers</a>.</p>
+<p>It can’t open a picture by itself. You can <a href="/docs/terminal#send-a-picture">send it a picture</a>. You can add tools with <a href="/docs/mcp">MCP servers</a>.</p>
 
 <h2 id="reading-and-searching">Reading and searching <a class="anchor" href="#reading-and-searching" aria-label="Link to this section">#</a></h2>
 <ul>
@@ -110,6 +111,17 @@
 </ul>
 <p>Look at the whole address before you approve it. A page or a file can contain text that tries to talk the agent into sending something out, and an address is one way to do that. To approve a site you trust for good, <a href="/docs/permissions#change-the-rules">write a rule</a>.</p>
 
+<h2 id="searching-the-web">Searching the web <a class="anchor" href="#searching-the-web" aria-label="Link to this section">#</a></h2>
+<p>When the agent needs a page it has no address for, such as the documentation of a library or what an error message means, it can ask to search. You see the words it wants to search for and decide, every time.</p>
+<ul>
+  <li>The words go to Venice, and Venice passes them to Brave Search. They are sent as they are, at every privacy tier. Venice’s API description says that Brave doesn’t store or log them. venicode can’t check that.</li>
+  <li>The agent is told to keep code, file names and secrets out of a search. Read the words before you approve them anyway.</li>
+  <li>It gets up to 20 results, 8 unless it asks for more: a title, an address, a date when there is one, and a few lines of each. To read a result it has to ask for the page, and you see that address too.</li>
+  <li>Venice charges for each search. venicode isn’t told what a search cost, so it is not in the session’s cost and the <a href="/docs/models#set-a-spending-limit">spending limit</a> doesn’t count it.</li>
+  <li>A <a href="#sending-a-helper">helper</a> can’t search.</li>
+</ul>
+<p>What a search returns is text from the web. Like a page, it can hold text that tries to talk the agent into something.</p>
+
 <h2 id="changing-files">Changing files <a class="anchor" href="#changing-files" aria-label="Link to this section">#</a></h2>
 <p>The agent has to read a file before it may change it, in this session. That keeps it from overwriting work it hasn’t seen. An edit names the exact text to replace, and fails if that text isn’t there or appears more than once. The agent is then shown the closest lines, so that it can correct itself.</p>
 <p>If you change a file while the agent is working, it can’t replace the whole file until it has read your version. Files with Windows line endings keep them.</p>
@@ -129,7 +141,7 @@
 
 <h2 id="when-something-fails">When something fails <a class="anchor" href="#when-something-fails" aria-label="Link to this section">#</a></h2>
 <p>A missing file, a refused edit or a failing test isn’t the end of the task. The error goes back to the model so that it can try something else. If the same call gives the same result three times, the model is told that it is going round in circles. An answer that Venice cuts off at the model’s length limit is carried on.</p>
-<p>The agent stops when it says it is done, when you interrupt it, or after 50 turns. If a content filter on the model’s side ends an answer, venicode says so.</p>
+<p>The agent stops when it says it is done, when you interrupt it, after 50 turns, or when the session reaches a <a href="/docs/models#set-a-spending-limit">spending limit</a> you set. If a content filter on the model’s side ends an answer, venicode says so.</p>
 
     <nav class="turn" aria-label="Previous and next page">
       <a class="prev" href="/docs/permissions"><span>Previous</span>Permissions</a>
@@ -147,6 +159,7 @@
       <li><a href="#reading-and-searching">Reading and searching</a></li>
       <li><a href="#sending-a-helper">Sending a helper</a></li>
       <li><a href="#reading-a-web-page">Reading a web page</a></li>
+      <li><a href="#searching-the-web">Searching the web</a></li>
       <li><a href="#changing-files">Changing files</a></li>
       <li><a href="#running-commands">Running commands</a></li>
       <li><a href="#checking-its-own-work">Checking its own work</a></li>
