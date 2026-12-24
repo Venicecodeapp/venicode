@@ -267,7 +267,7 @@ export class Daybook {
           await rename(draft, path);
           break;
         } catch {
-          if (attempt < 4) {
+          if (attempt < 8) {
             await new Promise((done) => setTimeout(done, 10 * (attempt + 1)));
             continue;
           }

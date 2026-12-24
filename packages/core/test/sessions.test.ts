@@ -28,7 +28,9 @@ describe("a session's description", () => {
           broken++;
         }
       }, () => undefined);
-    }, 1);
+      // Windows refuses a rename while a reader has the file open. A reader
+      // that never lets go is not what this is about, so it is given gaps there.
+    }, process.platform === "win32" ? 40 : 1);
     for (let round = 0; round < 60; round++) {
       await Promise.all([db.setCost(round + 0.123456789), db.setTurns(round), db.setCost(round + 0.5), db.append({ role: "user", content: `m${round}` })]);
     }
