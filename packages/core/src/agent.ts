@@ -71,6 +71,14 @@ export interface AgentOptions {
   ledger?: Omit<LedgerOptions, "contextLimit">;
   /** In place of the instructions venicode writes itself. For tests and for embedding. */
   systemPrompt?: string;
+  /**
+   * Fold older turns once the conversation is this many tokens, however much
+   * more the model would take. Every request sends the whole conversation
+   * again, so on a model with a window of a million tokens a long session
+   * would cost dollars a turn long before the window was full. Defaults to
+   * DEFAULT_COMPACT_AT; Infinity leaves it to the window alone.
+   */
+  compactAt?: number;
   /** Pictures the model takes in one request. Older ones beyond that are left out. */
   maxImages?: number;
   /**
@@ -420,7 +428,7 @@ export class Agent {
    * would need a yes is refused, so that helpers can work side by side.
    */
   private async explore(question: string): Promise<string> {
-    const { client, model, cwd, contextLimit, effort, ledger } = this.opts;
+    const { client, model, cwd, contextLimit, effort, ledger, compactAt } = this.opts;
     const helper = new Agent({
       client, model, cwd,
       charter: this.charter,
@@ -429,6 +437,7 @@ export class Agent {
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(effort !== undefined ? { effort } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
+      ...(compactAt !== undefined ? { compactAt } : {}),
       ...(this.ctx.signal ? { signal: this.ctx.signal } : {}),
       onAnswer: (turn) => this.account(turn),
       onEvent: (event) => {
@@ -520,7 +529,7 @@ export class Agent {
    * the conversation is shorter afterwards.
    */
   private async maybeCompact(force = false): Promise<boolean> {
-    const window = this.window;
+    const window = this.room();
     if (!window) return false;
     // The ledger counts in estimated tokens, so it is given the room there is
     // for those: the window at the learnt ratio, less the tool definitions.
@@ -580,6 +589,20 @@ export class Agent {
   }
 
   /**
+   * The size the conversation is kept within: the model's window, or the
+   * smaller size at which folding is cheaper than sending it all each turn.
+   * Undefined when neither is known.
+   */
+  private room(): number | undefined {
+    const ceiling = this.opts.compactAt ?? DEFAULT_COMPACT_AT;
+    const ratio = this.opts.ledger?.triggerRatio ?? 0.75;
+    // The trigger is a share of the room, so the room is that much larger than the ceiling.
+    const byCost = Number.isFinite(ceiling) && ceiling > 0 ? Math.round(ceiling / ratio) : undefined;
+    if (this.window === undefined) return byCost;
+    return byCost === undefined ? this.window : Math.min(this.window, byCost);
+  }
+
+  /**
    * Venice refused a request as longer than the model takes, though by our
    * count it fitted. The count was wrong, or the model takes less than the
    * catalogue says. Either way the answer is the same: believe in a smaller
@@ -600,7 +623,7 @@ export class Agent {
    */
   async compactNow(signal?: AbortSignal): Promise<{ before: number; after: number; summarised: number } | null> {
     // Without a known window, pieces of a size every current model takes.
-    const window = this.window ?? 64_000;
+    const window = this.room() ?? 64_000;
     const result = await compact(this.wire, this.opts.client, this.opts.model, {
       ...this.opts.ledger,
       contextLimit: Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens),
@@ -850,6 +873,9 @@ export class Agent {
     };
   }
 }
+
+/** Tokens at which older turns are folded, when the model's window would allow far more. */
+export const DEFAULT_COMPACT_AT = 200_000;
 
 /** Above this share of the window a request is as good as refused. */
 const STILL_FITS = 0.95;

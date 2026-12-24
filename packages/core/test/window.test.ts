@@ -116,6 +116,51 @@ describe("a window that fills in one turn", () => {
   });
 });
 
+describe("a model with far more room than a session should use", () => {
+  async function session(compactAt: number | undefined, window: number | undefined) {
+    const names = ["a", "b", "c", "d", "e", "f"];
+    const cwd = await tempProject(Object.fromEntries(names.map((name) => [`${name}.txt`, lines(60, name)])));
+    const script = names.map((name) => callsTools([{ name: "read", args: { path: `${name}.txt` } }]));
+    let step = 0;
+    let summaries = 0;
+    const { client, requests } = provider((body) => {
+      if (isSummary(body)) {
+        summaries++;
+        return says("SUMMARY");
+      }
+      return script[step++] ?? says("all read");
+    });
+    const agent = new Agent({
+      client,
+      model: "m",
+      cwd,
+      registry: new ToolRegistry(DEFAULT_TOOLS),
+      ledger: { keepRecent: 2 },
+      ...(window !== undefined ? { contextLimit: window } : {}),
+      ...(compactAt !== undefined ? { compactAt } : {}),
+    });
+    expect((await agent.run("read the six files")).reason).toBe("stop");
+    return { summaries, largest: Math.max(...requests.filter((body) => !isSummary(body)).map(counted)) };
+  }
+
+  it("folds at the size it was told to, not at three quarters of a million", async () => {
+    const capped = await session(5_000, 1_000_000);
+    expect(capped.summaries).toBeGreaterThan(0);
+    expect(capped.largest).toBeLessThan(7_000);
+
+    // Left to the window alone, nothing is folded in a session this small.
+    const free = await session(Infinity, 1_000_000);
+    expect(free.summaries).toBe(0);
+    expect(free.largest).toBeGreaterThan(7_000);
+    // Nor by default: the default is far above a session of a few files.
+    expect((await session(undefined, 1_000_000)).summaries).toBe(0);
+  });
+
+  it("folds a model whose window nobody knows, instead of growing until it is refused", async () => {
+    expect((await session(5_000, undefined)).summaries).toBeGreaterThan(0);
+  });
+});
+
 describe("a summary that cannot be made", () => {
   const filler = (word: string) => lines(60, word);
 
