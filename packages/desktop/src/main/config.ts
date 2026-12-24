@@ -1,33 +1,7 @@
 import { app, safeStorage } from "electron";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { isTier, type PrivacyTier } from "@venicode/venice";
-
-export interface AppConfig {
-  cwd: string;
-  model: string | null;
-  tier: PrivacyTier;
-  /** How hard the model should think, where it can be told. */
-  effort: string | null;
-  /** The most one session may cost, in US dollars; null for no limit. */
-  maxCostUsd: number | null;
-  /** Base64 of the OS-encrypted key. Never the key itself. */
-  apiKeySealed: string | null;
-}
-
-const DEFAULTS: AppConfig = {
-  cwd: "",
-  model: null,
-  tier: "private",
-  effort: null,
-  maxCostUsd: null,
-  apiKeySealed: null,
-};
-
-/** A limit is an amount above nothing; anything else is no limit at all. */
-export function isCostLimit(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && Number.isFinite(value) && value > 0);
-}
+import { DEFAULTS, readSettings, type AppConfig } from "./settings.js";
 
 function configPath(): string {
   return join(app.getPath("userData"), "config.json");
@@ -54,13 +28,7 @@ async function readStoredConfig(): Promise<string> {
 
 export async function loadConfig(): Promise<AppConfig> {
   try {
-    const raw = await readStoredConfig();
-    const stored = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppConfig>) };
-    // A hand-edited or stale config must not carry an unknown tier past the
-    // privacy checks.
-    if (!isTier(stored.tier)) stored.tier = DEFAULTS.tier;
-    if (!isCostLimit(stored.maxCostUsd)) stored.maxCostUsd = null;
-    return stored;
+    return readSettings(JSON.parse(await readStoredConfig()));
   } catch {
     // No folder until the user picks one. Defaulting to the home directory
     // would point an agent that can edit files and run commands at

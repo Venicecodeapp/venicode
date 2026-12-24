@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
-import { parseMarkdown, renderBlocks } from "./markdown.js";
+import { updateBlocks } from "./markdown.js";
+import { foldGaps, linesBelow } from "./approval.js";
+import { missingSetup, sendsMessage } from "./setup.js";
 import type { AgentEvent, DiffLine, RidottoMeta } from "@venicode/core";
-import type { Message } from "@venicode/venice";
 
 interface ApprovalPayload {
   id: string;
@@ -22,9 +23,21 @@ interface ConfigPayload {
   hasApiKey: boolean;
   /** The app itself holds a key, rather than the environment or .env.local. */
   hasStoredKey: boolean;
+  /** The project folder is the home folder, or one that holds it. */
+  cwdHoldsHome: boolean;
 }
 
-interface StartResult { ok: boolean; error?: string; sessionId?: string; model?: string; said?: string }
+/** `stopped`: Stop was pressed while the task was still starting. */
+interface StartResult { ok: boolean; error?: string; stopped?: boolean; sessionId?: string; tier?: string; model?: string; said?: string }
+/** A message of a session as it is shown: the text, and any pictures that went with it. */
+interface ShownMessage { role: "user" | "assistant"; content: string; images?: { mediaType: string; data: string }[] }
+/** Where a task stands, for a window that was not there when it started. */
+interface SessionState {
+  running: boolean; starting: boolean; sessionId: string | null; tier: string | null; model: string | null;
+  demo: boolean; plan: boolean; approval: ApprovalPayload | null; messages: ShownMessage[];
+  /** The part of an answer that had arrived when this was asked. */
+  arriving: string;
+}
 interface ModelRow { id: string; supportsFunctionCalling: boolean; meetsTier: boolean; traits: string[]; efforts: string[] }
 
 declare global {
@@ -39,7 +52,7 @@ declare global {
       pickFolder(): Promise<string | null>;
       listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
       listSessions(cwd: string): Promise<RidottoMeta[]>;
-      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: Message[]; undoable?: number }>;
+      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; messages?: ShownMessage[]; undoable?: number }>;
       deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
       exportSession(id: string): Promise<{ ok: boolean; error?: string; saved?: boolean; path?: string }>;
@@ -48,6 +61,7 @@ declare global {
         task: string; demo?: boolean; resumeId?: string | null; tier?: string; model?: string;
         plan?: boolean; images?: { name: string; bytes: Uint8Array }[];
       }): Promise<StartResult>;
+      sessionState(settled: boolean): Promise<SessionState>;
       abort(): Promise<unknown>;
       respondApproval(id: string, decision: string): Promise<unknown>;
       onEvent(fn: (event: AgentEvent) => void): () => void;
@@ -71,9 +85,13 @@ const composerHint = $("composer-hint");
 const badge = $("badge");
 const modelLabel = $("model");
 const turnsLabel = $("turns");
+const approval = $<HTMLDialogElement>("approval");
+const settings = $<HTMLDialogElement>("settings");
 
-let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, maxCostUsd: null, hasApiKey: false, hasStoredKey: false };
+let config: ConfigPayload = { cwd: "", model: null, tier: "private", effort: null, maxCostUsd: null, hasApiKey: false, hasStoredKey: false, cwdHoldsHome: false };
 let running = false;
+/** The tier and model of the task that is running. Settings may say something else by now. */
+let run: { tier: string; model: string | null } | null = null;
 let activeSessionId: string | null = null;
 /** The demo runs in a throwaway folder; its ridotto must not be resumed by a real task. */
 let demoRunning = false;
@@ -87,7 +105,7 @@ interface Picture { name: string; bytes: Uint8Array; url: string }
 let pictures: Picture[] = [];
 /** The element the model's text is currently streaming into. */
 let streamTarget: HTMLElement | null = null;
-/** The raw markdown behind each assistant message, re-rendered as it grows. */
+/** The raw markdown behind each assistant message, drawn again as it grows. */
 const rawText = new WeakMap<HTMLElement, string>();
 const renderQueued = new Set<HTMLElement>();
 
@@ -97,18 +115,74 @@ const TIER_BADGE: Record<string, string> = {
 
 async function boot(): Promise<void> {
   document.documentElement.dataset.platform = window.venicode.platform;
-  config = await window.venicode.getConfig();
-  renderConfig();
-  renderEffort();
-  await refreshSessions();
+  // Wired before anything is asked of the main process. Whatever goes wrong
+  // after this, the buttons work and the reason can be read.
   wire();
+  try {
+    config = await window.venicode.getConfig();
+    renderConfig();
+    renderEffort();
+    await resume();
+    await refreshSessions();
+  } catch (err) {
+    line("msg error", `venicode could not finish starting. ${(err as Error).message}`);
+  }
+}
+
+/**
+ * A window that was loaded again, or opened again, while a task runs picks
+ * the task up where it is: Stop, the tier and model it runs with, what was
+ * said so far, and the question it may be waiting on.
+ */
+async function resume(): Promise<void> {
+  let state = await window.venicode.sessionState(false);
+  if (!state.running) return;
+  setRunning(true);
+  // Still starting: the answer went to the page that asked, which is gone.
+  if (state.starting) state = await window.venicode.sessionState(true);
+  if (!state.running) {
+    endRun();
+    return;
+  }
+  demoRunning = state.demo;
+  planned = state.plan;
+  activeSessionId = state.demo ? null : state.sessionId;
+  run = state.demo || !state.tier ? null : { tier: state.tier, model: state.model };
+  renderStatus();
+  clearTranscript();
+  showMessages(state.messages);
+  line("msg system", "The window was loaded again. The task is still running.");
+  // The answer goes on where it was: what comes next is added to this.
+  if (state.arriving) streamTarget = assistantLine(state.arriving);
+  toEnd();
+  if (state.approval) showApproval(state.approval);
+}
+
+/** The bar at the top: what the running task uses, or what the next one will. */
+function renderStatus(): void {
+  if (demoRunning) {
+    // The scripted model never reaches Venice; the badge must not claim a tier.
+    badge.textContent = "◌ demo";
+    badge.dataset.tier = "demo";
+    modelLabel.textContent = "scripted";
+  } else {
+    const tier = run?.tier ?? config.tier;
+    badge.textContent = TIER_BADGE[tier] ?? tier;
+    badge.dataset.tier = tier;
+    modelLabel.textContent = (run ? run.model : config.model) ?? "auto";
+  }
+  // Settings can be changed while a task runs; they then describe the next one.
+  const note = $("run-note");
+  note.hidden = run === null;
+  note.textContent = run
+    ? `The task that is running uses "${run.tier}"${run.model ? ` and ${run.model}` : ""}. What you change here applies from the next message.`
+    : "";
 }
 
 function renderConfig(): void {
   $("folder-path").textContent = config.cwd || "Choose a folder…";
-  badge.textContent = TIER_BADGE[config.tier] ?? config.tier;
-  badge.dataset.tier = config.tier;
-  modelLabel.textContent = config.model ?? "auto";
+  $("folder-caution").hidden = !config.cwdHoldsHome;
+  renderStatus();
   $<HTMLSelectElement>("tier").value = config.tier;
 
   // A saved model must show as selected before the catalogue is refreshed,
@@ -139,6 +213,7 @@ function renderSetup(): void {
   const ready = config.hasApiKey && config.cwd !== "";
   part("setup").hidden = ready;
   part("ready").hidden = !ready;
+  part("setup-missing").textContent = "";
   empty.classList.toggle("setting-up", !ready);
   part("step-demo").classList.toggle("done", demoSeen);
   part("step-key").classList.toggle("done", config.hasApiKey);
@@ -198,28 +273,56 @@ function clearTranscript(): void {
   streamTarget = null;
 }
 
+/** Within a few lines of the end: the reader is following along, not reading back. */
+function atEnd(): boolean {
+  return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+}
+
+function toEnd(): void {
+  transcript.scrollTop = transcript.scrollHeight;
+}
+
+/**
+ * Change the transcript, and follow it down only if the view was at the end.
+ * Someone who scrolled up to read is not pulled away by the next tool row.
+ */
+function following(change: () => void): void {
+  const follow = atEnd();
+  change();
+  if (follow) toEnd();
+}
+
 function line(cls: string, text: string): HTMLElement {
   const el = document.createElement("div");
   el.className = cls;
   el.textContent = text;
-  transcript.append(el);
-  transcript.scrollTop = transcript.scrollHeight;
+  following(() => transcript.append(el));
   return el;
 }
 
 function userLine(text: string, urls: string[] = []): void {
   const el = line("msg user", text);
-  if (urls.length === 0) return;
-  const row = document.createElement("div");
-  row.className = "pictures";
-  for (const url of urls) {
-    const img = document.createElement("img");
-    img.src = url;
-    img.alt = "";
-    row.append(img);
+  if (urls.length > 0) {
+    const row = document.createElement("div");
+    row.className = "pictures";
+    for (const url of urls) {
+      const img = document.createElement("img");
+      img.src = url;
+      img.alt = "";
+      row.append(img);
+    }
+    el.append(row);
   }
-  el.append(row);
-  transcript.scrollTop = transcript.scrollHeight;
+  // What the user just said is always brought into view.
+  toEnd();
+}
+
+/** A session's messages, as they were said. */
+function showMessages(messages: ShownMessage[]): void {
+  for (const message of messages) {
+    if (message.role === "assistant") assistantLine(message.content);
+    else userLine(message.content, (message.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`));
+  }
 }
 
 function setPlan(on: boolean): void {
@@ -283,13 +386,14 @@ const markdownOptions = {
 function assistantLine(text: string): HTMLElement {
   const el = line("msg assistant md", "");
   rawText.set(el, text);
-  el.replaceChildren(renderBlocks(parseMarkdown(text), document, markdownOptions));
+  following(() => updateBlocks(el, text, document, markdownOptions));
   return el;
 }
 
 /**
  * Tokens arrive far faster than the screen refreshes; re-parse at most once
- * a frame, whatever has arrived by then.
+ * a frame, whatever has arrived by then. Only what changed is drawn again, so
+ * text that is already there can be selected and its buttons pressed.
  */
 function appendStreamed(el: HTMLElement, fragment: string): void {
   rawText.set(el, (rawText.get(el) ?? "") + fragment);
@@ -297,9 +401,7 @@ function appendStreamed(el: HTMLElement, fragment: string): void {
   renderQueued.add(el);
   requestAnimationFrame(() => {
     renderQueued.delete(el);
-    const atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
-    el.replaceChildren(renderBlocks(parseMarkdown(rawText.get(el) ?? ""), document, markdownOptions));
-    if (atBottom) transcript.scrollTop = transcript.scrollHeight;
+    following(() => updateBlocks(el, rawText.get(el) ?? "", document, markdownOptions));
   });
 }
 
@@ -317,9 +419,19 @@ function toolLine(name: string, target: string): HTMLElement {
   const mark = document.createElement("span");
   mark.className = "mark";
   row.append(dot, nameEl, targetEl, mark);
-  transcript.append(row);
-  transcript.scrollTop = transcript.scrollHeight;
+  following(() => transcript.append(row));
   return row;
+}
+
+/** What goes with a tool's row sits under it, after what its helper looked at. */
+function under(row: Element): Element {
+  return row.nextElementSibling?.classList.contains("looked") ? row.nextElementSibling : row;
+}
+
+function hint(text: string): void {
+  composerHint.textContent = text;
+  // The line is cut where it runs long; pointing at it shows all of it.
+  composerHint.title = text;
 }
 
 let turn = 0;
@@ -347,10 +459,10 @@ function onAgentEvent(event: AgentEvent): void {
       turn = event.n;
       renderTurns();
       streamTarget = null;
-      composerHint.textContent = "working…";
+      hint("working…");
       break;
     case "thinking":
-      composerHint.textContent = "thinking…";
+      hint("thinking…");
       break;
     case "retry": {
       // The answer starts over, so the half that arrived is taken back.
@@ -360,6 +472,9 @@ function onAgentEvent(event: AgentEvent): void {
       line("msg note", `⎯ ${event.reason}; trying again in ${seconds} s (${event.attempt} of ${event.of})`);
       break;
     }
+    case "notice":
+      line("msg note", `⎯ ${event.text}`);
+      break;
     case "nudge":
       streamTarget = null;
       line("msg note", `⎯ ${NUDGE[event.why]}`);
@@ -380,16 +495,17 @@ function onAgentEvent(event: AgentEvent): void {
     case "helper": {
       const row = pendingTools.get(`explore:${event.question}`);
       if (!row) break;
-      let looked = row.nextElementSibling;
-      if (!looked?.classList.contains("looked")) {
-        looked = document.createElement("div");
-        looked.className = "looked";
-        row.after(looked);
-      }
-      const look = `${event.name} ${event.target || "."}`;
-      const all = looked.textContent ? looked.textContent.split(" · ") : [];
-      if (!all.includes(look)) looked.textContent = [...all, look].join(" · ");
-      transcript.scrollTop = transcript.scrollHeight;
+      following(() => {
+        let looked = row.nextElementSibling;
+        if (!looked?.classList.contains("looked")) {
+          looked = document.createElement("div");
+          looked.className = "looked";
+          row.after(looked);
+        }
+        const look = `${event.name} ${event.target || "."}`;
+        const all = looked.textContent ? looked.textContent.split(" · ") : [];
+        if (!all.includes(look)) looked.textContent = [...all, look].join(" · ");
+      });
       break;
     }
     case "tool-end": {
@@ -405,7 +521,8 @@ function onAgentEvent(event: AgentEvent): void {
         const err = document.createElement("div");
         err.className = "tool-error";
         err.textContent = event.result.split("\n")[0] ?? "";
-        transcript.append(err);
+        // Under the call that failed, not at the end where another call's row may be.
+        following(() => (row ? under(row).after(err) : transcript.append(err)));
       }
       break;
     }
@@ -426,7 +543,22 @@ function onAgentEvent(event: AgentEvent): void {
   }
 }
 
+/** `hidden` goes with `open`: a closed dialog is as absent as the overlay it replaced. */
+function openDialog(dialog: HTMLDialogElement): void {
+  dialog.hidden = false;
+  if (!dialog.open) dialog.showModal();
+}
+
+function closeDialog(dialog: HTMLDialogElement): void {
+  if (dialog.open) dialog.close();
+  dialog.hidden = true;
+}
+
+/** The question on screen, if there is one. */
+let asked: ApprovalPayload | null = null;
+
 function showApproval(req: ApprovalPayload): void {
+  asked = req;
   $("approval-title").textContent = req.title;
   $("approval-stats").textContent =
     req.stats.added || req.stats.removed ? `+${req.stats.added} −${req.stats.removed}` : "";
@@ -434,7 +566,18 @@ function showApproval(req: ApprovalPayload): void {
   const body = $("approval-body");
   body.replaceChildren();
   if (req.diff.length === 0) {
-    body.textContent = req.body;
+    // A command, an address, a tool's arguments: all of it shows, and where a
+    // stretch of nothing was folded away a mark says how much.
+    for (const piece of foldGaps(req.body)) {
+      if (piece.kind === "text") {
+        body.append(piece.text);
+        continue;
+      }
+      const mark = document.createElement("span");
+      mark.className = "gap";
+      mark.textContent = piece.text;
+      body.append(mark);
+    }
   } else {
     for (const diffLine of req.diff) {
       const span = document.createElement("span");
@@ -445,36 +588,57 @@ function showApproval(req: ApprovalPayload): void {
     }
   }
 
-  const overlay = $("approval");
-  overlay.hidden = false;
+  openDialog(approval);
+  body.scrollTop = 0;
+  renderMore();
+  // Deny has the focus: a key pressed a moment too late must not allow anything.
+  $("approve-no").focus();
+}
 
-  const answer = (decision: string) => {
-    overlay.hidden = true;
-    void window.venicode.respondApproval(req.id, decision);
-  };
-  $("approve-yes").onclick = () => answer("yes");
-  $("approve-no").onclick = () => answer("no");
-  $("approve-always").onclick = () => answer("always");
+/** Under the approval: how much of it is below what shows, so a cut is a visible cut. */
+function renderMore(): void {
+  const body = $("approval-body");
+  const below = linesBelow(body, parseFloat(getComputedStyle(body).lineHeight));
+  const more = $("approval-more");
+  more.hidden = below === 0;
+  more.textContent = below === 0 ? "" : `${below} more ${below === 1 ? "line" : "lines"} below. Scroll down to read all of it.`;
+}
+
+function answer(decision: "yes" | "no" | "always"): void {
+  const req = asked;
+  if (!req) return;
+  closeApproval();
+  void window.venicode.respondApproval(req.id, decision);
 }
 
 /** A run that ended (finished, failed, interrupted) can no longer use an answer. */
 function closeApproval(): void {
-  $("approval").hidden = true;
+  asked = null;
+  if (!approval.open) return;
+  closeDialog(approval);
+  // Back to where the next message is typed, unless Settings is open above the window.
+  if (!settings.open) input.focus();
 }
 
 function setRunning(next: boolean): void {
   running = next;
   sendBtn.disabled = next;
   stopBtn.hidden = !next;
-  composerHint.textContent = next ? "working…" : "";
+  hint(next ? "working…" : "");
+  renderStatus();
 }
 
 async function refreshSessions(): Promise<void> {
   const list = $("sessions");
-  list.replaceChildren();
-  if (!config.cwd) return;
+  let metas: RidottoMeta[] = [];
+  try {
+    if (config.cwd) metas = await window.venicode.listSessions(config.cwd);
+  } catch {
+    // A folder whose records cannot be read has no sessions to show; the app goes on.
+  }
 
-  for (const meta of await window.venicode.listSessions(config.cwd)) {
+  // Built first and put in at once: two refreshes at the same time must not list everything twice.
+  list.replaceChildren(...metas.map((meta) => {
     const li = document.createElement("li");
     const btn = document.createElement("button");
     btn.type = "button";
@@ -483,7 +647,8 @@ async function refreshSessions(): Promise<void> {
     const sub = document.createElement("span");
     sub.className = "meta";
     const when = new Date(meta.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
-    sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}`;
+    // A session that came with the project is somebody else's words; say so before it is opened.
+    sub.textContent = `${when} · ${meta.turns} ${meta.turns === 1 ? "turn" : "turns"}${meta.foreign ? " · not made on this computer" : ""}`;
     btn.append(sub);
     btn.onclick = () => void openSession(meta);
     const remove = document.createElement("button");
@@ -499,8 +664,8 @@ async function refreshSessions(): Promise<void> {
       else await refreshSessions();
     };
     li.append(btn, remove);
-    list.append(li);
-  }
+    return li;
+  }));
 }
 
 async function openSession(meta: RidottoMeta): Promise<void> {
@@ -517,14 +682,9 @@ async function openSession(meta: RidottoMeta): Promise<void> {
   costUsd = meta.costUsd ?? null;
   renderTurns();
   clearTranscript();
-  for (const message of loaded.messages ?? []) {
-    if (message.role === "user") {
-      const urls = (message.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`);
-      userLine(message.content ?? "", urls);
-    }
-    else if (message.role === "assistant" && message.content) assistantLine(message.content);
-  }
+  showMessages(loaded.messages ?? []);
   line("msg system", `— resumed ridotto ${meta.id} —`);
+  toEnd();
   await refreshSessions();
 }
 
@@ -534,15 +694,11 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
   const attached = opts.demo ? [] : pictures;
   if (task) userLine(task, attached.map((picture) => picture.url));
 
-  setRunning(true);
   demoRunning = opts.demo === true;
   planned = plan && !demoRunning;
-  if (demoRunning) {
-    // The scripted model never reaches Venice; the badge must not claim a tier.
-    badge.textContent = "◌ demo";
-    badge.dataset.tier = "demo";
-    modelLabel.textContent = "scripted";
-  }
+  // What was asked for. The answer says what it became: "auto" turns into a model.
+  run = demoRunning ? null : { tier: config.tier, model: config.model };
+  setRunning(true);
 
   let result: StartResult;
   try {
@@ -561,8 +717,13 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
 
   if (!result.ok) {
     // Nothing was sent, so nothing that was written or attached is lost.
-    if (task && !input.value) input.value = task;
-    line("msg error", result.error ?? "Could not start.");
+    if (task && !input.value) {
+      input.value = task;
+      fitInput();
+    }
+    // Stop, pressed while the task was still starting, is not an error.
+    if (result.stopped) line("msg system", "Interrupted.");
+    else line("msg error", result.error ?? "Could not start.");
     endRun();
     return;
   }
@@ -571,8 +732,12 @@ async function send(task: string, opts: { demo?: boolean } = {}): Promise<void> 
   pictures = pictures.filter((picture) => !attached.includes(picture));
   renderPictures();
   activeSessionId = result.sessionId ?? null;
-  // "auto" says nothing about what the code is being sent to.
-  if (!demoRunning && result.model) modelLabel.textContent = result.model;
+  // "auto" says nothing about what the code is being sent to. A task that is
+  // already over has taken its line from the bar again.
+  if (running && !demoRunning) {
+    run = { tier: result.tier ?? config.tier, model: result.model ?? null };
+    renderStatus();
+  }
 }
 
 /** A line with one button: the obvious next step. */
@@ -587,15 +752,16 @@ function offer(text: string, label: string, next: () => void): void {
     row.remove();
     next();
   };
-  row.append(button);
-  transcript.scrollTop = transcript.scrollHeight;
+  following(() => row.append(button));
 }
 
 function endRun(): void {
+  const demo = demoRunning;
+  demoRunning = false;
+  run = null;
   setRunning(false);
   closeApproval();
-  if (demoRunning) {
-    demoRunning = false;
+  if (demo) {
     demoSeen = true;
     activeSessionId = null;
     renderConfig();
@@ -603,9 +769,43 @@ function endRun(): void {
   }
 }
 
+/** The message box is as tall as its text; the style sheet stops it at two fifths of the window. */
+function fitInput(): void {
+  following(() => {
+    input.style.height = "auto";
+    // scrollHeight leaves out the border, which the box's height includes.
+    input.style.height = `${input.scrollHeight + 2}px`;
+  });
+}
+
+/**
+ * A task typed before the app is set up. The steps are the way forward, so
+ * they stay on screen and the reason is said with them.
+ */
+function sayNotReady(text: string): void {
+  if (!empty.isConnected) {
+    line("msg error", text);
+    return;
+  }
+  empty.querySelector("#setup-missing")!.textContent = text;
+  transcript.scrollTop = 0;
+}
+
 function wire(): void {
   window.venicode.onEvent(onAgentEvent);
   window.venicode.onApproval(showApproval);
+  $("approve-yes").onclick = () => answer("yes");
+  $("approve-no").onclick = () => answer("no");
+  $("approve-always").onclick = () => answer("always");
+  // Esc closes a dialog. Here that can only mean no.
+  approval.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    answer("no");
+  });
+  $("approval-body").onscroll = renderMore;
+  window.addEventListener("resize", () => {
+    if (approval.open) renderMore();
+  });
   window.venicode.onNotice((notice) => {
     line("msg system", notice.text);
   });
@@ -639,8 +839,20 @@ function wire(): void {
 
   $<HTMLFormElement>("composer").onsubmit = (e) => {
     e.preventDefault();
+    // Typed while the agent works: kept in the box, not sent and not thrown away.
+    if (running) {
+      hint("Still working. Your message stays in the box until this task ends.");
+      return;
+    }
     const task = input.value.trim();
+    if (!task) return;
+    const missing = missingSetup(config);
+    if (missing) {
+      sayNotReady(missing);
+      return;
+    }
     input.value = "";
+    fitInput();
     void send(task);
   };
 
@@ -686,22 +898,25 @@ function wire(): void {
     void attach([...(e.dataTransfer?.files ?? [])]);
   };
 
-  input.placeholder = `Describe the change… (${window.venicode.platform === "darwin" ? "⌘↵" : "Ctrl+Enter"} to send)`;
+  input.placeholder = "Describe the change… (Enter to send, Shift+Enter for a new line)";
   input.oninput = async () => {
+    fitInput();
     if (running) return;
     // One word that starts with a slash: show which commands it could become.
     const start = /^\/[\w-]*$/.exec(input.value)?.[0].toLowerCase();
     const fitting = start === undefined ? [] : (await window.venicode.listCommands()).filter(({ name }) => name.startsWith(start));
-    if (!running) composerHint.textContent = fitting.slice(0, 4).map(({ name, about }) => `${name}  ${about}`).join("   ·   ");
+    if (!running) hint(fitting.slice(0, 4).map(({ name, about }) => `${name}  ${about}`).join("   ·   "));
   };
   input.onkeydown = (e) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      $<HTMLFormElement>("composer").requestSubmit();
-    }
+    if (!sendsMessage(e)) return;
+    e.preventDefault();
+    $<HTMLFormElement>("composer").requestSubmit();
   };
 
-  stopBtn.onclick = () => void window.venicode.abort();
+  stopBtn.onclick = () => {
+    hint("stopping…");
+    void window.venicode.abort();
+  };
 
   $("demo-btn").onclick = runDemo;
   $("setup-demo").onclick = runDemo;
@@ -717,7 +932,7 @@ function wire(): void {
   };
 
   $("settings-btn").onclick = () => {
-    $("settings").hidden = false;
+    openDialog(settings);
     if (config.hasApiKey && !modelsLoaded) void refreshModels();
   };
   $("key-form").onsubmit = (e) => {
@@ -736,13 +951,14 @@ function wire(): void {
       await saveKey(field, $("key-state"));
       if (field.value) return; // refused: stay, so the reason can be read
     }
-    $("settings").hidden = true;
+    closeDialog(settings);
   };
   $("settings-close").onclick = () => void closeSettings();
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || $("settings").hidden) return;
+  // Esc leaves without saving a key that was only pasted.
+  settings.addEventListener("cancel", (e) => {
+    e.preventDefault();
     $<HTMLInputElement>("api-key").value = "";
-    $("settings").hidden = true;
+    closeDialog(settings);
   });
 
   $<HTMLSelectElement>("tier").onchange = async (e) => {
@@ -807,6 +1023,14 @@ async function refreshModels(): Promise<void> {
     option.disabled = !model.meetsTier;
     option.textContent = model.meetsTier ? model.id : `${model.id} (does not meet ${config.tier})`;
     select.append(option);
+  }
+  // A saved model that Venice has stopped listing still shows as what is
+  // chosen, with the reason, in place of a select with nothing in it.
+  if (config.model && ![...select.options].some((option) => option.value === config.model)) {
+    const gone = document.createElement("option");
+    gone.value = config.model;
+    gone.textContent = `${config.model} (no longer listed by Venice)`;
+    select.append(gone);
   }
   select.value = config.model ?? "";
   efforts = new Map((result.models ?? []).map((model) => [model.id, model.efforts]));
