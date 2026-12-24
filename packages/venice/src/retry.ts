@@ -1,4 +1,5 @@
 import { VeniceError, VeniceHttpError, VeniceStreamError } from "./errors.js";
+import { LONGEST_WAIT, SHORTEST_WAIT } from "./wait.js";
 
 /** Told to the interface before each wait, so a pause does not look like a hang. */
 export interface RetryNotice {
@@ -22,8 +23,6 @@ export interface RetryOptions {
 
 export const RETRIES = 4;
 const FIRST_DELAY = 1_000;
-/** Longer than this and the person should decide, not the program. */
-const LONGEST_WAIT = 60_000;
 
 /**
  * Try again when trying again can help.
@@ -47,7 +46,8 @@ export async function withRetry<T>(attempt: () => Promise<T>, opts: RetryOptions
       const asked = err instanceof VeniceHttpError ? err.retryAfterMs : null;
       if (asked !== null && asked > LONGEST_WAIT) throw explain(err);
       // Spread out, so that clients cut off together do not return together.
-      const delayMs = Math.round(asked ?? FIRST_DELAY * 2 ** (n - 1) * (0.75 + random() / 2));
+      const own = FIRST_DELAY * 2 ** (n - 1) * (0.75 + random() / 2);
+      const delayMs = Math.round(asked === null ? own : Math.max(asked, SHORTEST_WAIT));
       onRetry?.({ attempt: n, of: retries, delayMs, reason });
       await sleep(delayMs, signal);
     }
@@ -59,11 +59,21 @@ function whyRetry(err: unknown): string | null {
   if (err instanceof VeniceHttpError) {
     if (err.isRateLimit) return "Venice is limiting requests";
     if (err.status === 408 || err.status >= 500) return `Venice had a problem (${err.status})`;
+    if (err.midStream) return refusesTheRequest(err) ? null : "Venice reported a problem";
     return null;
   }
   if (err instanceof VeniceStreamError) return "the answer was cut off";
   if (isNetworkError(err)) return "the connection failed";
   return null;
+}
+
+/**
+ * An error sent inside a stream has no status to sort it by. Most are the
+ * server's own trouble and pass. One that blames the request, or its length,
+ * will be said again about the same request.
+ */
+function refusesTheRequest(err: VeniceHttpError): boolean {
+  return err.type === "invalid_request_error" || err.isContextOverflow;
 }
 
 /** `fetch` reports every network failure as a TypeError with the cause attached. */

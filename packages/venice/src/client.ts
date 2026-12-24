@@ -1,6 +1,6 @@
-import type { AssistantTurn, ChatRequest, Message, ModelInfo, PrivacyTier } from "./types.js";
+import type { AssistantTurn, ChatRequest, Message, ModelInfo, ModelPrice, PrivacyTier } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
-import { collectStream } from "./stream.js";
+import { amount, collectStream } from "./stream.js";
 import { withRetry, type RetryOptions } from "./retry.js";
 import { parseModels, priceOf } from "./models.js";
 import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
@@ -17,6 +17,19 @@ export interface VeniceClientOptions {
   tier?: PrivacyTier;
   /** For tests: how to wait between attempts, and how many to make. */
   retry?: Pick<RetryOptions, "retries" | "sleep" | "random">;
+}
+
+/**
+ * What a key that works has to spend. Venice spends DIEM first, then the
+ * credit of a plan, then dollars. A figure it did not give is left out.
+ */
+export interface KeyCheck {
+  /** US dollar credit; null when Venice did not say. */
+  balanceUsd: number | null;
+  /** Staked DIEM left of today's allowance. One DIEM pays for one dollar of use. */
+  balanceDiem?: number;
+  /** Credit that came with a paid plan, in US dollars. Zero on a plan without any. */
+  balanceBundledUsd?: number;
 }
 
 export class VeniceClient {
@@ -50,13 +63,20 @@ export class VeniceClient {
    * Ask Venice whether the key works. The model list answers anyone, so it
    * proves nothing about a key.
    */
-  async checkKey(): Promise<{ balanceUsd: number | null }> {
+  async checkKey(): Promise<KeyCheck> {
     const json = await withRetry(async () => {
       const res = await this.doFetch(`${this.baseUrl}/api_keys/rate_limits`, { headers: this.headers() });
       if (!res.ok) throw await VeniceHttpError.from(res);
-      return (await res.json()) as { data?: { balances?: { USD?: unknown } } } | null;
+      return (await res.json()) as { data?: { balances?: { USD?: unknown; DIEM?: unknown; BUNDLED_CREDITS?: unknown } } } | null;
     }, this.opts.retry);
-    return { balanceUsd: amount(json?.data?.balances?.USD) };
+    const balances = json?.data?.balances;
+    const diem = amount(balances?.DIEM);
+    const bundled = amount(balances?.BUNDLED_CREDITS);
+    return {
+      balanceUsd: amount(balances?.USD),
+      ...(diem !== null ? { balanceDiem: diem } : {}),
+      ...(bundled !== null ? { balanceBundledUsd: bundled } : {}),
+    };
   }
 
   /** Model catalogue with privacy capabilities, cached for the process. */
@@ -127,13 +147,13 @@ export class VeniceClient {
         signal: req.signal ?? null,
       });
       if (!res.ok) throw await VeniceHttpError.from(res);
-      if (!res.body) throw new VeniceHttpError(res.status, "empty response body");
-      const turn = await collectStream(res.body, req.onText, req.onToolCallStart, req.onThinking);
-      const price = this.modelCache?.get(req.model)?.price;
+      const turn = await collectStream(await eventStream(res), req.onText, req.onToolCallStart, req.onThinking);
+      const diem = amount(res.headers.get("x-venice-balance-diem"));
       return {
         ...turn,
-        costUsd: turn.costUsd ?? (turn.usage && price ? priceOf(turn.usage, price) : null),
+        costUsd: costOf(turn, this.modelCache?.get(req.model)?.price),
         balanceUsd: amount(res.headers.get("x-venice-balance-usd")),
+        ...(diem !== null ? { balanceDiem: diem } : {}),
       };
     }, { ...this.opts.retry, signal: req.signal, onRetry: req.onRetry });
   }
@@ -152,7 +172,33 @@ function toWire(message: Message): Record<string, unknown> {
   };
 }
 
-function amount(value: unknown): number | null {
-  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
-  return typeof n === "number" && Number.isFinite(n) ? n : null;
+/**
+ * The body of a 200, once it is known to hold the stream that was asked for.
+ *
+ * The sign-in page of a hotel's network arrives with a 200 too, and so does a
+ * proxy's own JSON. Read as a stream these hold no events, which looked like
+ * an answer that was cut off and was asked for four more times.
+ */
+async function eventStream(res: Response): Promise<ReadableStream<Uint8Array>> {
+  if (!res.body) throw new VeniceHttpError(res.status, "empty response body");
+  const type = res.headers.get("content-type");
+  if (type === null || /^\s*text\/event-stream/i.test(type)) return res.body;
+  // Called something else. Events under the wrong name are still events, and
+  // a body of them opens with a field or a comment, never with "<" or "{".
+  const text = await res.text();
+  if (/^\s*(data|event|id|retry)?:/.test(text)) return new Response(text).body!;
+  throw new VeniceHttpError(res.status, text);
+}
+
+/**
+ * What the turn cost: Venice's figure, and the catalogue's price when it gave
+ * none. A charge of nothing for a request that used tokens is not taken over
+ * a price that is known, so that a session does not read as free when it was
+ * only not counted.
+ */
+function costOf(turn: AssistantTurn, price: ModelPrice | null | undefined): number | null {
+  const listed = turn.usage && price ? priceOf(turn.usage, price) : null;
+  const said = turn.costUsd ?? null;
+  const used = (turn.usage?.prompt_tokens ?? 0) + (turn.usage?.completion_tokens ?? 0) > 0;
+  return said === null || (said === 0 && used && listed !== null) ? listed : said;
 }

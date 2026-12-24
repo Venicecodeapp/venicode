@@ -37,7 +37,7 @@ describe("the price of a request", () => {
 });
 
 describe("the cost of a turn", () => {
-  async function run(last: object, headers = {}) {
+  async function run(last: object, headers = {}, priced = true) {
     const client = new VeniceClient({
       apiKey: "k",
       fetchImpl: (async (url: string) =>
@@ -45,7 +45,7 @@ describe("the cost of a turn", () => {
           ? Response.json(catalogue)
           : new Response(streamOf(sse({ choices: [{ delta: { content: "hi" }, finish_reason: "stop" }] }), sse(last), DONE), { headers })) as unknown as typeof fetch,
     });
-    await client.models();
+    if (priced) await client.models();
     return client.chat({ model: "m", messages: [] });
   }
 
@@ -58,6 +58,34 @@ describe("the cost of a turn", () => {
   it("comes with the balance when Venice sends it", async () => {
     expect((await run({}, { "x-venice-balance-usd": "3.25" })).balanceUsd).toBe(3.25);
     expect((await run({})).balanceUsd).toBeNull();
+  });
+
+  it("counts what was charged in DIEM, which an account that stakes pays with", async () => {
+    // What Venice sends such an account: nothing in dollars, all of it in DIEM.
+    const staked = await run({ usage: usage(120_000, 2_000), cost: { usd: 0, diem: 0.2134 } });
+    expect(staked.costUsd).toBe(0.2134);
+    // A request can use up the day's DIEM and finish in dollars.
+    expect((await run({ usage: usage(120_000, 2_000), cost: { usd: 0.1, diem: 0.25 } })).costUsd).toBeCloseTo(0.35);
+    expect((await run({ usage: usage(120_000, 2_000), cost: { usd: "0.1", diem: "0.25" } })).costUsd).toBeCloseTo(0.35);
+    expect((await run({ usage: usage(120_000, 2_000), cost: { diem: 0.4 } })).costUsd).toBe(0.4);
+  });
+
+  it("does not take a charge of nothing for a request that used tokens", async () => {
+    // Zero in both parts with the price known: the price list is the better guess.
+    expect((await run({ usage: usage(100_000, 0), cost: { usd: 0, diem: 0 } })).costUsd).toBeCloseTo(0.2);
+    expect((await run({ usage: usage(100_000, 0), cost: { usd: 0 } })).costUsd).toBeCloseTo(0.2);
+    // With no price to set against it, Venice's zero stands.
+    expect((await run({ usage: usage(100_000, 0), cost: { usd: 0, diem: 0 } }, {}, false)).costUsd).toBe(0);
+    // And a request that used nothing did cost nothing.
+    expect((await run({ usage: usage(0, 0), cost: { usd: 0, diem: 0 } })).costUsd).toBe(0);
+  });
+
+  it("comes with the DIEM balance next to the dollars", async () => {
+    const staked = await run({}, { "x-venice-balance-usd": "0", "x-venice-balance-diem": "99.81" });
+    expect(staked.balanceUsd).toBe(0);
+    expect(staked.balanceDiem).toBe(99.81);
+    // Left out, not zero, when Venice did not send it.
+    expect("balanceDiem" in (await run({}, { "x-venice-balance-usd": "3.25" }))).toBe(false);
   });
 });
 
@@ -87,5 +115,24 @@ describe("messages on the wire", () => {
 
   it("stay plain text without one", async () => {
     expect(await send({ role: "user", content: "hi" })).toEqual({ role: "user", content: "hi" });
+  });
+
+  it("take Gemini's signatures back exactly as they came, on the message and on each call", async () => {
+    const message = {
+      role: "assistant",
+      content: null,
+      thought_signature: "SIG-MSG",
+      extra_content: { google: { thought_signature: "SIG-MSG" } },
+      tool_calls: [
+        {
+          id: "c1",
+          type: "function",
+          function: { name: "read", arguments: '{"path":"a"}' },
+          thought_signature: "SIG-CALL",
+          extra_content: { google: { thought_signature: "SIG-CALL" } },
+        },
+      ],
+    };
+    expect(await send(message)).toEqual(message);
   });
 });

@@ -8,6 +8,13 @@ export interface ToolCall {
   id: string;
   type: "function";
   function: { name: string; arguments: string };
+  /**
+   * Gemini's signature for the thinking behind this call. It goes back
+   * exactly as it came, or the model loses that thinking on the next turn.
+   */
+  thought_signature?: string;
+  /** What a provider adds of its own. `google.thought_signature` repeats the signature. */
+  extra_content?: Record<string, unknown>;
 }
 
 export interface Message {
@@ -24,6 +31,9 @@ export interface Message {
    */
   reasoning_content?: string;
   reasoning_details?: unknown[];
+  /** assistant only: the same two fields a tool call carries, for the message as a whole. */
+  thought_signature?: string;
+  extra_content?: Record<string, unknown>;
   /** user only: pictures that go with the text. */
   images?: ImagePart[];
 }
@@ -103,10 +113,20 @@ export interface AssistantTurn {
   usage: Usage | null;
   reasoning?: string;
   reasoningDetails?: unknown[];
-  /** What Venice says the request cost, in US dollars. */
+  /** To be sent back on the assistant message as `thought_signature`, like `reasoningDetails`. */
+  thoughtSignature?: string;
+  /** To be sent back on the assistant message as `extra_content`. */
+  extraContent?: Record<string, unknown>;
+  /**
+   * What Venice says the request cost, in US dollars. An account that pays
+   * with staked DIEM is charged in DIEM, and one DIEM pays for one dollar of
+   * use, so both parts of the charge are counted here.
+   */
   costUsd?: number | null;
-  /** The account's balance before this request, when Venice sent it. */
+  /** The account's US dollar balance before this request, when Venice sent it. */
   balanceUsd?: number | null;
+  /** Its DIEM balance before this request: what is left of today's allowance. Left out when Venice did not send it. */
+  balanceDiem?: number;
 }
 
 /** Raw streaming chunk, as it comes off the wire. */
@@ -114,9 +134,13 @@ export interface ChatChunk {
   id?: string;
   model?: string;
   usage?: Usage | null;
-  cost?: { usd?: number | string } | null;
-  /** Some servers report failures inside a 200 stream instead of as a status. */
-  error?: { message?: string; code?: string | number } | string;
+  /** The charge, split by what it was paid with. */
+  cost?: { usd?: number | string; diem?: number | string } | null;
+  /**
+   * Once a stream has begun the status is already 200, so a failure arrives
+   * as an event. `retry_after` is in seconds and comes with an overloaded model.
+   */
+  error?: { message?: string; type?: string; code?: string | number; param?: string | null; retry_after?: number } | string;
   choices?: Array<{
     index?: number;
     finish_reason?: string | null;
@@ -125,11 +149,15 @@ export interface ChatChunk {
       content?: string | null;
       reasoning_content?: string | null;
       reasoning_details?: unknown[] | null;
+      thought_signature?: string | null;
+      extra_content?: Record<string, unknown> | null;
       tool_calls?: Array<{
         index?: number;
         id?: string;
         type?: "function";
         function?: { name?: string; arguments?: string };
+        thought_signature?: string | null;
+        extra_content?: Record<string, unknown> | null;
       }>;
     };
   }>;

@@ -1,5 +1,6 @@
 import type { AssistantTurn, ChatChunk, ToolCall, Usage } from "./types.js";
-import { VeniceStreamError } from "./errors.js";
+import { VeniceHttpError, VeniceStreamError } from "./errors.js";
+import { ThinkSplitter } from "./think.js";
 
 /**
  * Turn a byte stream of Server-Sent Events into parsed chunks.
@@ -71,11 +72,15 @@ function parseEvent(raw: string): ChatChunk | "done" | null {
   }
 }
 
+type CallDelta = NonNullable<NonNullable<NonNullable<ChatChunk["choices"]>[number]["delta"]>["tool_calls"]>[number];
+
 interface PartialCall {
   id: string;
   name: string;
   args: string;
   announced: boolean;
+  signature?: string;
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -89,28 +94,37 @@ interface PartialCall {
 export class StreamAccumulator {
   private text = "";
   private calls = new Map<number, PartialCall>();
+  /** The call that the last fragment went to, for fragments that do not say. */
+  private latest = 0;
   private finish: string | null = null;
   private tokenUsage: Usage | null = null;
   private costUsd: number | null = null;
   private thought = "";
   private details: Record<string, unknown>[] = [];
+  private signature: string | undefined;
+  private extra: Record<string, unknown> | undefined;
+  private readonly content: ThinkSplitter;
 
   constructor(
     private readonly onText?: (fragment: string) => void,
     private readonly onToolCallStart?: (name: string, index: number) => void,
     private readonly onThinking?: (fragment: string) => void,
-  ) {}
+  ) {
+    this.content = new ThinkSplitter(
+      (fragment) => this.addThought(fragment),
+      (fragment) => {
+        this.text += fragment;
+        this.onText?.(fragment);
+      },
+    );
+  }
 
   push(chunk: ChatChunk): void {
     // An error sent inside a 200 stream is still an error. Treating it as an
     // empty turn would end the task as if the model had nothing more to say.
-    if (chunk.error) {
-      const message = typeof chunk.error === "string" ? chunk.error : chunk.error.message ?? JSON.stringify(chunk.error);
-      throw new VeniceStreamError(`Venice reported an error mid-stream: ${message}`);
-    }
+    if (chunk.error) throw VeniceHttpError.fromEvent(chunk);
     if (chunk.usage) this.tokenUsage = chunk.usage;
-    const cost = Number(chunk.cost?.usd ?? NaN);
-    if (Number.isFinite(cost)) this.costUsd = cost;
+    if (chunk.cost) this.addCost(chunk.cost);
 
     const choice = chunk.choices?.[0];
     if (!choice) return;
@@ -120,33 +134,65 @@ export class StreamAccumulator {
     const delta = choice.delta;
     if (!delta) return;
 
-    if (delta.reasoning_content) {
-      this.thought += delta.reasoning_content;
-      this.onThinking?.(delta.reasoning_content);
-    }
+    if (delta.reasoning_content) this.addThought(delta.reasoning_content);
     for (const piece of delta.reasoning_details ?? []) this.addDetail(piece);
+    if (delta.thought_signature) this.signature = delta.thought_signature;
+    if (delta.extra_content) this.extra = merged(this.extra, delta.extra_content);
 
-    if (delta.content) {
-      this.text += delta.content;
-      this.onText?.(delta.content);
+    if (delta.content) this.content.push(delta.content);
+
+    for (const part of delta.tool_calls ?? []) this.addCall(part);
+  }
+
+  /**
+   * The charge comes split by what paid for it. Staked DIEM is spent before
+   * dollars and one DIEM pays for one dollar of use, so an account that
+   * stakes is charged in DIEM alone and its dollar part reads zero.
+   */
+  private addCost(cost: NonNullable<ChatChunk["cost"]>): void {
+    const usd = amount(cost.usd);
+    const diem = amount(cost.diem);
+    if (usd !== null || diem !== null) this.costUsd = (usd ?? 0) + (diem ?? 0);
+  }
+
+  private addThought(fragment: string): void {
+    this.thought += fragment;
+    this.onThinking?.(fragment);
+  }
+
+  private addCall(part: CallDelta): void {
+    const slot = this.slotOf(part);
+    this.latest = slot;
+    let call = this.calls.get(slot);
+    if (!call) {
+      call = { id: "", name: "", args: "", announced: false };
+      this.calls.set(slot, call);
     }
+    if (part.id) call.id = part.id;
+    // Some servers send a name in pieces, others send it whole with every
+    // fragment. One that repeats the name so far is the second kind.
+    if (part.function?.name && part.function.name !== call.name) call.name += part.function.name;
+    if (part.function?.arguments) call.args += part.function.arguments;
+    if (part.thought_signature) call.signature = part.thought_signature;
+    if (part.extra_content) call.extra = merged(call.extra, part.extra_content);
 
-    for (const part of delta.tool_calls ?? []) {
-      const index = part.index ?? 0;
-      let call = this.calls.get(index);
-      if (!call) {
-        call = { id: "", name: "", args: "", announced: false };
-        this.calls.set(index, call);
-      }
-      if (part.id) call.id = part.id;
-      if (part.function?.name) call.name += part.function.name;
-      if (part.function?.arguments) call.args += part.function.arguments;
-
-      if (!call.announced && call.name) {
-        call.announced = true;
-        this.onToolCallStart?.(call.name, index);
-      }
+    if (!call.announced && call.name) {
+      call.announced = true;
+      this.onToolCallStart?.(call.name, slot);
     }
+  }
+
+  /**
+   * Which call a fragment is part of. Its `index` says so. Some servers leave
+   * the index out and send each call whole: then an id not seen before is a
+   * new call, and a fragment with no id is more of the call before it. Read
+   * as index 0, as they once were, two such calls ran together into one.
+   */
+  private slotOf(part: CallDelta): number {
+    if (typeof part.index === "number") return part.index;
+    if (!part.id || this.calls.size === 0) return this.latest;
+    for (const [slot, call] of this.calls) if (call.id === part.id) return slot;
+    return Math.max(...this.calls.keys()) + 1;
   }
 
   /**
@@ -178,6 +224,8 @@ export class StreamAccumulator {
   }
 
   result(): AssistantTurn {
+    // The last few letters may still be waiting to see whether they open a tag.
+    this.content.end();
     const toolCalls: ToolCall[] = [...this.calls.entries()]
       .sort(([a], [b]) => a - b)
       .map(([index, call]) => ({
@@ -186,6 +234,8 @@ export class StreamAccumulator {
         id: call.id || `call_${index}`,
         type: "function" as const,
         function: { name: call.name, arguments: call.args || "{}" },
+        ...(call.signature ? { thought_signature: call.signature } : {}),
+        ...(call.extra ? { extra_content: call.extra } : {}),
       }));
 
     return {
@@ -198,8 +248,35 @@ export class StreamAccumulator {
       costUsd: this.costUsd,
       ...(this.thought ? { reasoning: this.thought } : {}),
       ...(this.details.length > 0 ? { reasoningDetails: this.details } : {}),
+      ...(this.signature ? { thoughtSignature: this.signature } : {}),
+      ...(this.extra ? { extraContent: this.extra } : {}),
     };
   }
+}
+
+/** A number, or a number written as a string, which is how Venice sends balances. Null for anything else. */
+export function amount(value: unknown): number | null {
+  const n = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+/**
+ * What a provider adds of its own goes back as it came. Should it come in
+ * more than one piece, a later piece adds to an earlier one, key by key.
+ */
+function merged(into: Record<string, unknown> | undefined, piece: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...into };
+  for (const [key, value] of Object.entries(piece)) {
+    const had = out[key];
+    // A null in a later piece means "nothing new here", not "forget it".
+    if (value === null && had !== undefined) continue;
+    out[key] = isRecord(value) && isRecord(had) ? merged(had, value) : value;
+  }
+  return out;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Consume a whole SSE body into one turn. */
