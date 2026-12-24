@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createContext, Script, type Context } from "node:vm";
 import picomatch from "picomatch";
 import { z } from "zod";
 import { defineTool, ToolError } from "./types.js";
@@ -8,6 +9,54 @@ import { filesAt, IGNORING } from "./walk.js";
 const MAX_MATCHES = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_LINE_CHARS = 300;
+/** All the time one search may spend matching, however many files it reads. */
+const MATCHING_MS = 5_000;
+
+/**
+ * Matching with a deadline.
+ *
+ * The pattern comes from the model, and a pattern such as `(a+)+$` can take
+ * longer than the age of the universe on one line of forty letters. Matching
+ * runs on the only thread there is, so without a limit that is the whole app
+ * frozen, Ctrl-C included. A script in a context of its own is the one way
+ * Node offers to stop a regular expression that is already running.
+ */
+class Matcher {
+  private readonly context: Context;
+  private readonly script = new Script("(() => { const hits = []; for (let i = 0; i < lines.length && hits.length < most; i++) if (re.test(lines[i])) hits.push(i); return hits; })()");
+  private left = MATCHING_MS;
+
+  constructor(pattern: string, flags: string) {
+    this.context = createContext({ pattern, flags, lines: [], most: 0 });
+    // Compiled inside, so the expression belongs to the context that is timed.
+    new Script("re = new RegExp(pattern, flags)").runInContext(this.context);
+  }
+
+  /** Indexes of the lines that match, at most `most` of them. */
+  hits(lines: string[], most: number): number[] {
+    if (this.left <= 0) throw new TooSlow();
+    const started = Date.now();
+    this.context.lines = lines;
+    this.context.most = most;
+    try {
+      return [...(this.script.runInContext(this.context, { timeout: Math.max(1, this.left) }) as number[])];
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ERR_SCRIPT_EXECUTION_TIMEOUT") throw new TooSlow();
+      throw err;
+    } finally {
+      this.left -= Date.now() - started;
+    }
+  }
+}
+
+class TooSlow extends ToolError {
+  constructor() {
+    super(
+      `The pattern took more than ${MATCHING_MS / 1000} seconds to match, so the search was stopped`,
+      "Simplify it. A repeat inside a repeat, such as (a+)+ or (.*)*, is the usual cause; search for a plain word and narrow down from there.",
+    );
+  }
+}
 
 export const grepTool = defineTool({
   name: "grep",
@@ -24,9 +73,9 @@ export const grepTool = defineTool({
     files_only: z.boolean().optional().describe("List matching file paths instead of lines"),
   }),
   async execute({ pattern, path, glob, ignore_case, context = 0, files_only }, ctx) {
-    let re: RegExp;
+    let matcher: Matcher;
     try {
-      re = new RegExp(pattern, ignore_case ? "i" : "");
+      matcher = new Matcher(pattern, ignore_case ? "i" : "");
     } catch (err) {
       throw new ToolError(
         `Invalid regular expression: ${(err as Error).message}`,
@@ -49,6 +98,7 @@ export const grepTool = defineTool({
 
     for (const entry of entries) {
       if (matches >= MAX_MATCHES) break;
+      if (ctx.signal?.aborted) throw new ToolError("Interrupted");
       let text: string;
       try {
         const buf = await readFile(entry.abs);
@@ -59,12 +109,7 @@ export const grepTool = defineTool({
       }
       const lines = text.split(/\r?\n/);
       if (lines.at(-1) === "") lines.pop();
-      const hits: number[] = [];
-      for (let i = 0; i < lines.length && matches + hits.length < MAX_MATCHES; i++) {
-        if (!re.test(lines[i]!)) continue;
-        hits.push(i);
-        if (files_only) break;
-      }
+      const hits = matcher.hits(lines, files_only ? 1 : MAX_MATCHES - matches);
       if (hits.length === 0) continue;
 
       const name = displayPath(ctx.cwd, entry.abs);

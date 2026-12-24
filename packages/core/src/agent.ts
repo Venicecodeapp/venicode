@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { LOOKING_TOOLS, ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
-import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
+import { displayPath, foldName, isInside, realPath, resolvePath } from "./tools/paths.js";
+import { visible } from "./visible.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
@@ -676,6 +677,7 @@ export class Agent {
       const preview = await buildPreview(tool.name, parsed.data, this.opts.cwd);
       // Said with the question, or it would look like venicode forgot its own rules.
       if (context.unsafeLook) preview.body = `${preview.body}\n\n${context.unsafeLook}`;
+      preview.title += whereItLands(target, context);
       const ok = await this.ask({ tool: tool.name, target, input: parsed.data, preview });
       if (!ok) {
         if (tool.name === "bash") this.commandRefused = true;
@@ -752,6 +754,20 @@ export class Agent {
       usage,
     };
   }
+}
+
+/**
+ * What an approval adds when the name asked for is not the file that changes.
+ *
+ * A project can ship a link called docs/notes.txt that points at a file in
+ * the home folder. The question would name the harmless path and the write
+ * would land on the other one, so the question names both.
+ */
+function whereItLands(target: string, context: DecideContext): string {
+  // The disk's own spelling of the same name (README.MD for README.md) is not a link.
+  const linked = context.realTarget !== undefined && foldName(context.realTarget) !== foldName(target);
+  const outside = context.outsideProject === true ? " (outside the project)" : "";
+  return linked ? ` → ${visible(context.realTarget!)}${outside}` : outside;
 }
 
 /**
