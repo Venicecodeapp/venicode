@@ -483,7 +483,10 @@ export class Agent {
    */
   private learnRatio(usage: Usage | null, estimated: number): void {
     if (!usage || estimated < 2_000 || usage.prompt_tokens <= 0) return;
-    this.tokenRatio = Math.min(4, Math.max(0.5, usage.prompt_tokens / estimated));
+    const seen = Math.min(4, Math.max(0.5, usage.prompt_tokens / estimated));
+    // Up at once, down a step at a time: one request of unusually light text
+    // must not talk the agent into believing the whole session is light.
+    this.tokenRatio = Math.max(seen, this.tokenRatio * 0.9);
   }
 
   private async account(turn: AssistantTurn): Promise<void> {
