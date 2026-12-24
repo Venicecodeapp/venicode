@@ -23,7 +23,14 @@
 </table>
 
 <h2>You decide whether it starts</h2>
-<p>This file comes with the project, so in a repository you cloned it is a list of someone else's commands. The first time, venicode shows them to you and asks. If you say yes, it remembers that for this exact list. If the list changes, it asks again. <code>--yes</code> doesn't answer this question for you, and without a terminal to ask at, nothing starts.</p>
+<p>This file comes with the project, so in a repository you cloned it is a list of someone else's commands. The first time, venicode shows them to you and asks. If you say yes, it remembers that for this exact list. If the list changes, it asks again. It also asks again when a file in the project that a command names has changed: <code>node tools/server.js</code> is approved together with <code>tools/server.js</code> as it was that day. <code>--yes</code> doesn't answer this question for you, and without a terminal to ask at, nothing starts.</p>
+<p>Each server is shown on one line, as it would be started:</p>
+<pre data-output>
+This project wants to start MCP servers:
+  sqlite: uvx mcp-server-sqlite --db app.db
+  docs: node tools/server.js "release notes"  (env: MODE=ro)
+</pre>
+<p>An argument with a space in it is put in quotes, so you can see where one ends and the next begins. Settings under <code>env</code> are shown with their values. Read the whole line before you answer.</p>
 <p>A server runs as an ordinary program with your permissions. It gets basic variables such as <code>PATH</code> and what you list under <code>env</code>, but not your Venice key.</p>
 
 <h2>Using it</h2>

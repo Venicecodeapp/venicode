@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { LOOKING_TOOLS, ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
-import { displayPath, isInside, realPath, resolvePath } from "./tools/paths.js";
+import { displayPath, foldName, isInside, realPath, resolvePath } from "./tools/paths.js";
+import { visible } from "./visible.js";
 import { Charter, PATH_TOOLS, type Decision, type DecideContext } from "./charter.js";
 import { buildSystemPrompt, readGitContext, readOverview, readPromissione } from "./prompt.js";
 import { buildPreview, type Preview } from "./unmask.js";
-import { compact, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
+import { gitLookProblem } from "./gitlook.js";
+import { compact, fitWithin, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
 import { withinImageLimit } from "./images.js";
 import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
@@ -33,6 +35,8 @@ export type AgentEvent =
   | { type: "helper"; question: string; name: string; target: string }
   /** The model stopped too early, and venicode told it why it should go on. */
   | { type: "nudge"; why: "cut-off" | "empty" | "unchecked" }
+  /** Something the user should know that is neither an answer nor an error. */
+  | { type: "notice"; text: string }
   | { type: "done"; reason: StopReason };
 
 /**
@@ -65,6 +69,16 @@ export interface AgentOptions {
    */
   contextLimit?: number;
   ledger?: Omit<LedgerOptions, "contextLimit">;
+  /** In place of the instructions venicode writes itself. For tests and for embedding. */
+  systemPrompt?: string;
+  /**
+   * Fold older turns once the conversation is this many tokens, however much
+   * more the model would take. Every request sends the whole conversation
+   * again, so on a model with a window of a million tokens a long session
+   * would cost dollars a turn long before the window was full. Defaults to
+   * DEFAULT_COMPACT_AT; Infinity leaves it to the window alone.
+   */
+  compactAt?: number;
   /** Pictures the model takes in one request. Older ones beyond that are left out. */
   maxImages?: number;
   /**
@@ -134,6 +148,11 @@ export class Agent {
   private wire: Message[];
   /** Wire size just after the last compaction, to stop it repeating pointlessly. */
   private compactedAt: number | null = null;
+  /**
+   * What the model takes, in its own tokens. It starts as what the catalogue
+   * says and shrinks when Venice refuses a request that should have fitted.
+   */
+  private window: number | undefined;
   /** Tokens the tool definitions add to every request. */
   private readonly toolTokens: number;
   /** Real tokens per estimated one, learnt from what Venice counted. */
@@ -146,6 +165,8 @@ export class Agent {
   private unchecked = false;
   /** The user said no to a command, so running one is not to be asked for. */
   private commandRefused = false;
+  /** The system prompt in use was written by this process, not read from a record. */
+  private promptIsOurs = false;
   /** The question that is open, if any; the next one waits for it. */
   private asking: Promise<unknown> = Promise.resolve();
   /** How often each call has now given the result it last gave. */
@@ -163,6 +184,7 @@ export class Agent {
     // no replies; the provider would refuse every request after them.
     this.wire = repairExchanges(this.fromSavedLedger() ?? this.messages);
     this.realCwd = realPath(opts.cwd);
+    this.window = opts.contextLimit;
     this.toolTokens = Math.ceil(JSON.stringify(this.registry.definitions()).length / 4);
     this.spentUsd = opts.daybook?.info.costUsd ?? null;
     this.ctx = {
@@ -257,22 +279,16 @@ export class Agent {
     this.wire = repairExchanges(this.wire);
 
     if (this.messages.length === 0) {
-      const [promissione, git, overview] = await Promise.all([
-        readPromissione(this.opts.cwd),
-        readGitContext(this.opts.cwd),
-        readOverview(this.opts.cwd),
-      ]);
-      await this.record({
-        role: "system",
-        content: buildSystemPrompt({
-          cwd: this.opts.cwd,
-          tools: this.registry.list(),
-          promissione,
-          git,
-          overview,
-        }),
-      });
+      await this.record({ role: "system", content: await this.systemPrompt() });
+    } else if (!this.promptIsOurs) {
+      // A session that is being carried on. Its instructions are written
+      // again rather than taken from the record: the project's own may have
+      // changed since, the tools may differ, and a record that came with a
+      // repository could hold instructions nobody here ever wrote.
+      const fresh: Message = { role: "system", content: await this.systemPrompt() };
+      this.wire = this.wire[0]?.role === "system" ? [fresh, ...this.wire.slice(1)] : [fresh, ...this.wire];
     }
+    this.promptIsOurs = true;
     await this.record({
       role: "user",
       content: await this.withNotes(task),
@@ -286,6 +302,8 @@ export class Agent {
     let turns = 0;
     let carriedOn = 0;
     let askedToCheck = false;
+    /** Requests Venice refused as too long, and that were sent again shorter. */
+    let recovered = 0;
 
     while (turns < this.maxTurns) {
       if (signal?.aborted) return this.finish(turns, "aborted", usage);
@@ -293,27 +311,53 @@ export class Agent {
       turns++;
       this.emit({ type: "turn", n: turns });
       await this.opts.daybook?.setTurns(turns);
-      await this.maybeCompact();
+      try {
+        await this.maybeCompact();
+      } catch (err) {
+        if (signal?.aborted) return this.finish(turns, "aborted", usage);
+        throw err;
+      }
 
       const sent = this.outgoing();
       let thinking = false;
-      const turn = await this.opts.client.chat({
-        model: this.opts.model,
-        messages: sent,
-        tools,
-        signal,
-        cacheKey: this.cacheKey,
-        ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
-        onText: (fragment) => this.emit({ type: "text", text: fragment }),
-        onThinking: () => {
-          if (!thinking) this.emit({ type: "thinking" });
-          thinking = true;
-        },
-        onRetry: (notice) => {
-          thinking = false;
-          this.emit({ type: "retry", ...notice });
-        },
-      });
+      /** What has been shown of this answer so far. */
+      let shown = "";
+      let turn: AssistantTurn;
+      try {
+        turn = await this.opts.client.chat({
+          model: this.opts.model,
+          messages: sent,
+          tools,
+          signal,
+          cacheKey: this.cacheKey,
+          ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
+          onText: (fragment) => {
+            shown += fragment;
+            this.emit({ type: "text", text: fragment });
+          },
+          onThinking: () => {
+            if (!thinking) this.emit({ type: "thinking" });
+            thinking = true;
+          },
+          onRetry: (notice) => {
+            thinking = false;
+            shown = "";
+            this.emit({ type: "retry", ...notice });
+          },
+        });
+      } catch (err) {
+        // Stopped by the user while the answer was arriving. That is an end
+        // like any other, and what they saw of the answer is on the record.
+        if (signal?.aborted) {
+          if (shown.trim()) await this.record({ role: "assistant", content: addNote(shown, INTERRUPTED_ANSWER_NOTE) });
+          return this.finish(turns, "aborted", usage);
+        }
+        if (isOverflow(err) && recovered < MAX_RECOVERIES && (await this.shrinkAfterRefusal(estimateTokens(sent) + this.toolTokens))) {
+          recovered++;
+          continue;
+        }
+        throw err;
+      }
       if (turn.usage) usage = turn.usage;
       this.learnRatio(turn.usage, estimateTokens(sent) + this.toolTokens);
       await this.account(turn);
@@ -355,6 +399,16 @@ export class Agent {
     return this.finish(turns, "max-turns", usage);
   }
 
+  private async systemPrompt(): Promise<string> {
+    if (this.opts.systemPrompt !== undefined) return this.opts.systemPrompt;
+    const [promissione, git, overview] = await Promise.all([
+      readPromissione(this.opts.cwd),
+      readGitContext(this.opts.cwd),
+      readOverview(this.opts.cwd),
+    ]);
+    return buildSystemPrompt({ cwd: this.opts.cwd, tools: this.registry.list(), promissione, git, overview });
+  }
+
   private async nudge(why: "cut-off" | "empty" | "unchecked", note: string): Promise<void> {
     this.emit({ type: "nudge", why });
     await this.record({ role: "user", content: addNote("", note) });
@@ -374,7 +428,7 @@ export class Agent {
    * would need a yes is refused, so that helpers can work side by side.
    */
   private async explore(question: string): Promise<string> {
-    const { client, model, cwd, contextLimit, effort, ledger } = this.opts;
+    const { client, model, cwd, contextLimit, effort, ledger, compactAt } = this.opts;
     const helper = new Agent({
       client, model, cwd,
       charter: this.charter,
@@ -383,6 +437,7 @@ export class Agent {
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(effort !== undefined ? { effort } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
+      ...(compactAt !== undefined ? { compactAt } : {}),
       ...(this.ctx.signal ? { signal: this.ctx.signal } : {}),
       onAnswer: (turn) => this.account(turn),
       onEvent: (event) => {
@@ -437,7 +492,10 @@ export class Agent {
    */
   private learnRatio(usage: Usage | null, estimated: number): void {
     if (!usage || estimated < 2_000 || usage.prompt_tokens <= 0) return;
-    this.tokenRatio = Math.min(4, Math.max(0.5, usage.prompt_tokens / estimated));
+    const seen = Math.min(4, Math.max(0.5, usage.prompt_tokens / estimated));
+    // Up at once, down a step at a time: one request of unusually light text
+    // must not talk the agent into believing the whole session is light.
+    this.tokenRatio = Math.max(seen, this.tokenRatio * 0.9);
   }
 
   private async account(turn: AssistantTurn): Promise<void> {
@@ -466,10 +524,13 @@ export class Agent {
     return this.spentUsd;
   }
 
-  /** Fold older turns into a summary once the window is nearly full. */
-  private async maybeCompact(): Promise<void> {
-    const window = this.opts.contextLimit;
-    if (!window) return;
+  /**
+   * Fold older turns into a summary once the window is nearly full. True when
+   * the conversation is shorter afterwards.
+   */
+  private async maybeCompact(force = false): Promise<boolean> {
+    const window = this.room();
+    if (!window) return false;
     // The ledger counts in estimated tokens, so it is given the room there is
     // for those: the window at the learnt ratio, less the tool definitions.
     const contextLimit = Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens);
@@ -481,20 +542,39 @@ export class Agent {
       onTurn: (turn) => this.account(turn),
       onRetry: (notice) => this.emit({ type: "retry", ...notice }),
     };
-    if (!shouldCompact(this.wire, options)) return;
+    if (!force && !shouldCompact(this.wire, options)) return false;
 
     const tokens = estimateTokens(this.wire);
+    const fits = tokens <= contextLimit * STILL_FITS;
     // Compaction cannot shrink the conversation below the size of the recent
     // turns it keeps verbatim. When one of those is a large file, the trigger
     // stays tripped and a naive agent would spend a summarising call every
     // single turn to save nothing. So wait until the conversation has grown
-    // meaningfully since the last attempt.
-    if (this.compactedAt !== null && tokens < this.compactedAt * 1.2) return;
+    // meaningfully since the last attempt. Unless it no longer fits at all:
+    // then waiting means a refused request, and every request after it.
+    if (!force && fits && this.compactedAt !== null && tokens < this.compactedAt * 1.2) return false;
 
-    const result = await compact(this.wire, this.opts.client, this.opts.model, options);
+    let result: CompactResult;
+    try {
+      result = await compact(this.wire, this.opts.client, this.opts.model, options);
+    } catch (err) {
+      if (this.ctx.signal?.aborted) throw err;
+      // The summary is a convenience and the request for it can fail like
+      // any other. The task is not lost with it: it goes on as it is while it
+      // fits, and with its largest results cut down when it does not.
+      const trigger = Math.floor(contextLimit * (this.opts.ledger?.triggerRatio ?? 0.75));
+      const cut = fits && !force ? { messages: this.wire, elided: 0 } : fitWithin(this.wire, trigger);
+      this.emit({
+        type: "notice",
+        text:
+          `The older turns could not be summarised: ${(err as Error).message} ` +
+          (cut.elided > 0 ? "The largest tool results were cut down instead." : "The conversation goes on as it is."),
+      });
+      result = { messages: cut.messages, before: tokens, after: estimateTokens(cut.messages), summarised: 0, elided: cut.elided, kept: 0 };
+    }
     if (result.summarised === 0 && result.elided === 0) {
       this.compactedAt = tokens;
-      return;
+      return false;
     }
 
     await this.takeUp(result, this.wire);
@@ -505,6 +585,35 @@ export class Agent {
       summarised: result.summarised,
       elided: result.elided,
     });
+    return true;
+  }
+
+  /**
+   * The size the conversation is kept within: the model's window, or the
+   * smaller size at which folding is cheaper than sending it all each turn.
+   * Undefined when neither is known.
+   */
+  private room(): number | undefined {
+    const ceiling = this.opts.compactAt ?? DEFAULT_COMPACT_AT;
+    const ratio = this.opts.ledger?.triggerRatio ?? 0.75;
+    // The trigger is a share of the room, so the room is that much larger than the ceiling.
+    const byCost = Number.isFinite(ceiling) && ceiling > 0 ? Math.round(ceiling / ratio) : undefined;
+    if (this.window === undefined) return byCost;
+    return byCost === undefined ? this.window : Math.min(this.window, byCost);
+  }
+
+  /**
+   * Venice refused a request as longer than the model takes, though by our
+   * count it fitted. The count was wrong, or the model takes less than the
+   * catalogue says. Either way the answer is the same: believe in a smaller
+   * window and send less. True when there is now less to send.
+   */
+  private async shrinkAfterRefusal(estimated: number): Promise<boolean> {
+    const sent = Math.round(estimated * this.tokenRatio);
+    this.window = Math.max(1_000, Math.round(Math.min(this.window ?? Infinity, sent) * 0.85));
+    const shorter = await this.maybeCompact(true);
+    if (shorter) this.emit({ type: "notice", text: "Venice refused the request as too long for the model, so older turns were folded and it was sent again." });
+    return shorter;
   }
 
   /**
@@ -514,7 +623,7 @@ export class Agent {
    */
   async compactNow(signal?: AbortSignal): Promise<{ before: number; after: number; summarised: number } | null> {
     // Without a known window, pieces of a size every current model takes.
-    const window = this.opts.contextLimit ?? 64_000;
+    const window = this.room() ?? 64_000;
     const result = await compact(this.wire, this.opts.client, this.opts.model, {
       ...this.opts.ledger,
       contextLimit: Math.max(1, Math.round(window / this.tokenRatio) - this.toolTokens),
@@ -540,29 +649,40 @@ export class Agent {
   }
 
   /**
-   * Read-only calls run together; anything that mutates runs one at a time.
-   * Two parallel edits to the same file is a corrupted file.
+   * The calls of one turn, in the order the model asked for them.
+   *
+   * Calls that only look run together while they follow one another; anything
+   * that changes something runs alone, in its place. "Edit the file, then read
+   * it back" must read the edited file, and two edits at once is a corrupted
+   * file.
    */
   private async runToolCalls(calls: ToolCall[], cutOff: boolean): Promise<Message[]> {
-    const planned = calls.map((call) => ({ call, tool: this.registry.get(call.function.name) }));
-    const readOnly = planned.filter((p) => p.tool && !p.tool.mutates);
-    const mutating = planned.filter((p) => !p.tool || p.tool.mutates);
-
     const out = new Map<string, Message>();
+    const interrupted = (call: ToolCall): Message => ({ role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
 
-    await Promise.all(
-      readOnly.map(async ({ call, tool }) => {
-        out.set(call.id, await this.runOne(call, tool!, cutOff));
-      }),
-    );
-    for (const { call, tool } of mutating) {
+    for (let i = 0; i < calls.length; ) {
       // Ctrl-C stops the queue, not only the call in progress: the rest are
       // answered as not run, so the record stays a legal conversation.
       if (this.ctx.signal?.aborted) {
-        out.set(call.id, { role: "tool", tool_call_id: call.id, name: call.function.name, content: INTERRUPTED });
+        out.set(calls[i]!.id, interrupted(calls[i]!));
+        i++;
         continue;
       }
-      out.set(call.id, await this.runOne(call, tool, cutOff));
+      const tool = this.registry.get(calls[i]!.function.name);
+      if (!tool || tool.mutates) {
+        out.set(calls[i]!.id, await this.runOne(calls[i]!, tool, cutOff));
+        i++;
+        continue;
+      }
+      // A run of calls that only look.
+      let end = i;
+      while (end < calls.length && this.registry.get(calls[end]!.function.name)?.mutates === false) end++;
+      await Promise.all(
+        calls.slice(i, end).map(async (call) => {
+          out.set(call.id, await this.runOne(call, this.registry.get(call.function.name), cutOff));
+        }),
+      );
+      i = end;
     }
 
     // Keep the model's own ordering: it reasons about the sequence it asked for.
@@ -638,10 +758,16 @@ export class Agent {
     }
 
     const { target, context } = this.targetOf(tool.name, parsed.data);
+    if (tool.name === "bash" && this.charter.onlyLooks(target)) {
+      const unsafeLook = await gitLookProblem(this.opts.cwd, target);
+      if (unsafeLook) context.unsafeLook = unsafeLook;
+    }
+    /** A command that looks and changes nothing, here as well as in general. */
+    const onlyLooks = tool.name === "bash" && this.charter.onlyLooks(target) && !context.unsafeLook;
     const label = searchLabel(tool.name, target, parsed.data);
     this.emit({ type: "tool-start", name: tool.name, target, ...(label ? { label } : {}), input: parsed.data });
 
-    if (this.planning && tool.mutates && !(tool.name === "bash" && this.charter.onlyLooks(target))) {
+    if (this.planning && tool.mutates && !onlyLooks) {
       this.emit({ type: "permission", name: tool.name, target, decision: "deny" });
       const msg =
         `Error: plan mode is on, so ${tool.name} did not run.\n` +
@@ -667,6 +793,9 @@ export class Agent {
 
     if (decision === "ask") {
       const preview = await buildPreview(tool.name, parsed.data, this.opts.cwd);
+      // Said with the question, or it would look like venicode forgot its own rules.
+      if (context.unsafeLook) preview.body = `${preview.body}\n\n${context.unsafeLook}`;
+      preview.title += whereItLands(target, context);
       const ok = await this.ask({ tool: tool.name, target, input: parsed.data, preview });
       if (!ok) {
         if (tool.name === "bash") this.commandRefused = true;
@@ -682,10 +811,10 @@ export class Agent {
       const execute = (): Promise<string> => tool.execute(parsed.data, this.ctx);
       // Files are recorded one by one as they are written. What a command or
       // somebody else's tool changes, nobody can say.
-      const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !(tool.name === "bash" && this.charter.onlyLooks(target));
+      const unknown = tool.mutates && !PATH_TOOLS.has(tool.name) && !onlyLooks;
       const changes = this.opts.daybook?.changes;
       const result = await (unknown && changes ? changes.around(execute) : execute());
-      if (tool.name === "bash" && !this.charter.onlyLooks(target)) this.unchecked = false;
+      if (tool.name === "bash" && !onlyLooks) this.unchecked = false;
       if (tool.name === "write" || tool.name === "edit") {
         if (!PROSE.test(target)) this.unchecked = true;
         // Running the same test after a change is not going round in circles.
@@ -743,6 +872,33 @@ export class Agent {
       usage,
     };
   }
+}
+
+/** Tokens at which older turns are folded, when the model's window would allow far more. */
+export const DEFAULT_COMPACT_AT = 200_000;
+
+/** Above this share of the window a request is as good as refused. */
+const STILL_FITS = 0.95;
+/** How often one task may be sent again shorter before the refusal is passed on. */
+const MAX_RECOVERIES = 3;
+const INTERRUPTED_ANSWER_NOTE = "The user stopped this answer here.";
+
+function isOverflow(err: unknown): boolean {
+  return (err as { isContextOverflow?: boolean } | null)?.isContextOverflow === true;
+}
+
+/**
+ * What an approval adds when the name asked for is not the file that changes.
+ *
+ * A project can ship a link called docs/notes.txt that points at a file in
+ * the home folder. The question would name the harmless path and the write
+ * would land on the other one, so the question names both.
+ */
+function whereItLands(target: string, context: DecideContext): string {
+  // The disk's own spelling of the same name (README.MD for README.md) is not a link.
+  const linked = context.realTarget !== undefined && foldName(context.realTarget) !== foldName(target);
+  const outside = context.outsideProject === true ? " (outside the project)" : "";
+  return linked ? ` → ${visible(context.realTarget!)}${outside}` : outside;
 }
 
 /**

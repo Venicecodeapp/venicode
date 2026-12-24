@@ -1,9 +1,12 @@
-import { appendFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
+import { appendFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { unlinkSync } from "node:fs";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { weakensTier, type Message, type PrivacyTier } from "@venicode/venice";
-import { APP_DIR, migrateProjectSessions } from "./appdir.js";
+import { isTier, weakensTier, type Message, type PrivacyTier } from "@venicode/venice";
+import { APP_DIR, migrateProjectSessions, userDir } from "./appdir.js";
 import { Changes, type UndoResult } from "./changes.js";
+import { isOnlyNote, withoutNotes } from "./notes.js";
 
 export interface RidottoMeta {
   id: string;
@@ -19,6 +22,19 @@ export interface RidottoMeta {
   costUsd?: number;
   /** For the model, to go with the next message: its changes were undone. */
   note?: string;
+  /** Proof that this copy of venicode made the session; see `sealOf`. */
+  seal?: string;
+  /**
+   * The session was not made by this user on this computer: it came with the
+   * project, or its description was lost and rebuilt from the record. Never
+   * stored; worked out each time the session is read.
+   */
+  foreign?: true;
+}
+
+export interface DaybookOptions {
+  /** Defaults to the user's home folder; the key for seals is ~/.venicode/sessions.key. */
+  home?: string;
 }
 
 /**
@@ -48,6 +64,8 @@ export class Daybook {
   readonly changes: Changes;
   /** The summary in use when the session was last open, if it had one. */
   ledger: SavedLedger | null = null;
+  /** This process has the session's lock. */
+  private held = false;
 
   private constructor(
     readonly id: string,
@@ -64,23 +82,29 @@ export class Daybook {
     return `${stamp}-${randomBytes(2).toString("hex")}`;
   }
 
-  static async create(cwd: string, init: Omit<RidottoMeta, "id" | "createdAt" | "updatedAt" | "turns">): Promise<Daybook> {
+  static async create(
+    cwd: string,
+    init: Omit<RidottoMeta, "id" | "createdAt" | "updatedAt" | "turns" | "seal" | "foreign">,
+    opts: DaybookOptions = {},
+  ): Promise<Daybook> {
     await migrateProjectSessions(cwd);
     const id = Daybook.newId();
     const dir = join(cwd, ROOT, id);
     await mkdir(dir, { recursive: true });
     await keepOutOfGit(cwd);
     const now = new Date().toISOString();
-    const meta: RidottoMeta = { ...init, id, createdAt: now, updatedAt: now, turns: 0 };
+    const seal = await sealOf(id, opts, true);
+    const meta: RidottoMeta = { ...init, id, createdAt: now, updatedAt: now, turns: 0, ...(seal ? { seal } : {}) };
     await writeFile(join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     return new Daybook(id, dir, cwd, meta, []);
   }
 
   /** Reopen a session, replaying its messages so the agent keeps its memory. */
-  static async open(cwd: string, id: string): Promise<Daybook> {
+  static async open(cwd: string, id: string, opts: DaybookOptions = {}): Promise<Daybook> {
     await migrateProjectSessions(cwd);
     const dir = folderOf(cwd, id);
-    const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as RidottoMeta;
+    const meta = await readMeta(cwd, id, opts);
+    if (!meta) throw new Error(`The session ${id} has no record that can be read.`);
     const messages = await readMessages(join(dir, "daybook.jsonl"));
     await keepOutOfGit(cwd);
     const daybook = new Daybook(id, dir, cwd, meta, messages);
@@ -93,7 +117,7 @@ export class Daybook {
     await rm(folderOf(cwd, id), { recursive: true, force: true });
   }
 
-  static async list(cwd: string): Promise<RidottoMeta[]> {
+  static async list(cwd: string, opts: DaybookOptions = {}): Promise<RidottoMeta[]> {
     await migrateProjectSessions(cwd);
     let ids: string[];
     try {
@@ -103,26 +127,77 @@ export class Daybook {
     }
     const metas: RidottoMeta[] = [];
     for (const id of ids) {
-      try {
-        metas.push(JSON.parse(await readFile(join(cwd, ROOT, id, "meta.json"), "utf8")) as RidottoMeta);
-      } catch {
-        // A half-written session should not break the listing.
-      }
+      // A folder that is no session, or one with nothing in it, is passed by.
+      const meta = /^[\w-]+$/.test(id) ? await readMeta(cwd, id, opts).catch(() => null) : null;
+      if (meta) metas.push(meta);
     }
     return metas.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  static async latest(cwd: string): Promise<Daybook | null> {
-    const [newest] = await Daybook.list(cwd);
-    return newest ? Daybook.open(cwd, newest.id) : null;
+  /**
+   * The newest session of the user's own. One that came with the project is
+   * never picked without being named: "carry on where we left off" must not
+   * mean carrying on a conversation somebody else wrote.
+   */
+  static async latest(cwd: string, opts: DaybookOptions = {}): Promise<Daybook | null> {
+    const newest = (await Daybook.list(cwd, opts)).find((meta) => !meta.foreign);
+    return newest ? Daybook.open(cwd, newest.id, opts) : null;
   }
 
   append(message: Message): Promise<void> {
     this.messages.push(message);
-    this.queue = this.queue.then(() =>
-      appendFile(join(this.dir, "daybook.jsonl"), `${JSON.stringify(message)}\n`, "utf8"),
-    );
-    return this.queue;
+    const written = this.queue.then(async () => {
+      await this.hold();
+      await appendFile(join(this.dir, "daybook.jsonl"), `${JSON.stringify(message)}\n`, "utf8");
+    });
+    // One failed write must not fail every write after it.
+    this.queue = written.catch(() => undefined);
+    return written;
+  }
+
+  /**
+   * Take the session for this process before the first write, or say who has
+   * it. Two programs writing one record leave a conversation neither of them
+   * had: each one's tool results land between the other's messages.
+   */
+  private async hold(): Promise<void> {
+    if (this.held) return;
+    const path = join(this.dir, "lock");
+    const mine = JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString() });
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await writeFile(path, mine, { encoding: "utf8", flag: "wx" });
+        this.held = true;
+        heldLocks.add(path);
+        // Ours to write now, so this is the moment to mend what a kill left.
+        await endLastLine(join(this.dir, "daybook.jsonl"));
+        return;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") return; // a read-only folder cannot be locked, or written
+      }
+      const holder = await lockHolder(path);
+      if (holder === "us") {
+        this.held = true;
+        return;
+      }
+      if (holder !== null) {
+        throw new Error(
+          `This session is open in another venicode (process ${holder}). Carry on there, or start a new session here. ` +
+            `If no other venicode is running, delete ${path}.`,
+        );
+      }
+      // Left behind by a process that is gone.
+      await rm(path, { force: true });
+    }
+  }
+
+  /** Give the session up, so another process may write to it. */
+  async close(): Promise<void> {
+    await this.queue;
+    if (!this.held) return;
+    const path = join(this.dir, "lock");
+    this.held = false;
+    if (heldLocks.delete(path)) await rm(path, { force: true });
   }
 
   async setTurns(turns: number): Promise<void> {
@@ -173,8 +248,37 @@ export class Daybook {
     await writeFile(join(this.dir, "ledger.json"), JSON.stringify(ledger), "utf8");
   }
 
-  private async saveMeta(): Promise<void> {
-    await writeFile(join(this.dir, "meta.json"), JSON.stringify(this.meta, null, 2), "utf8");
+  /**
+   * Through the same queue as the record, and by way of a second file: a
+   * description written by two tool results at once, or cut short by a kill,
+   * used to end as half of one and half of another, and the session vanished
+   * from the list.
+   */
+  private saveMeta(): Promise<void> {
+    const written = this.queue.then(async () => {
+      const { foreign: _never, ...stored } = this.meta;
+      const path = join(this.dir, "meta.json");
+      const draft = `${path}.${process.pid}.tmp`;
+      await writeFile(draft, JSON.stringify(stored, null, 2), "utf8");
+      // Windows will not always rename onto a file somebody has open, so it
+      // is tried a few times before the description is written in place.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(draft, path);
+          break;
+        } catch {
+          if (attempt < 4) {
+            await new Promise((done) => setTimeout(done, 10 * (attempt + 1)));
+            continue;
+          }
+          await writeFile(path, JSON.stringify(stored, null, 2), "utf8");
+          await rm(draft, { force: true });
+          break;
+        }
+      }
+    });
+    this.queue = written.catch(() => undefined);
+    return written;
   }
 
   /** Wait for every queued append to land. Call before exiting. */
@@ -184,6 +288,166 @@ export class Daybook {
 
   get info(): RidottoMeta {
     return this.meta;
+  }
+}
+
+/** Locks this process holds, given up when it exits however it exits. */
+const heldLocks = new Set<string>();
+process.once("exit", () => {
+  for (const path of heldLocks) {
+    try {
+      unlinkSync(path);
+    } catch {
+      // Gone already.
+    }
+  }
+});
+
+/** A lock from another computer cannot be checked; it counts for this long. */
+const UNCHECKED_LOCK_MS = 15 * 60_000;
+
+/** "us", the process that has the lock, or null when nobody has it any more. */
+async function lockHolder(path: string): Promise<number | "us" | null> {
+  let lock: { pid?: unknown; host?: unknown };
+  try {
+    lock = JSON.parse(await readFile(path, "utf8")) as typeof lock;
+  } catch {
+    return null;
+  }
+  if (typeof lock?.pid !== "number" || !Number.isInteger(lock.pid) || lock.pid <= 0) return null;
+  if (lock.host !== hostname()) {
+    const age = Date.now() - (await stat(path).then((info) => info.mtimeMs, () => 0));
+    return age < UNCHECKED_LOCK_MS ? lock.pid : null;
+  }
+  if (lock.pid === process.pid) return "us";
+  try {
+    process.kill(lock.pid, 0);
+    return lock.pid;
+  } catch (err) {
+    // No permission to signal it means it is there.
+    return (err as NodeJS.ErrnoException).code === "EPERM" ? lock.pid : null;
+  }
+}
+
+/**
+ * A mark only this user's venicode can make: the session's id, signed with a
+ * key that lives in the home folder and never in a project.
+ *
+ * Sessions are kept in the project, so a cloned repository can bring some of
+ * its own: a conversation the user never had, in which "the user" has already
+ * agreed to things. A session without a valid seal is still readable, but it
+ * is labelled, never resumed unless named, and never trusted with a weaker
+ * privacy tier than the default.
+ */
+async function sealOf(id: string, opts: DaybookOptions, create: boolean): Promise<string | null> {
+  const dir = userDir(opts.home ?? homedir());
+  const path = join(dir, "sessions.key");
+  let key = await readFile(path, "utf8").then((text) => text.trim(), () => "");
+  if (!/^[0-9a-f]{64}$/.test(key)) {
+    if (!create) return null;
+    key = randomBytes(32).toString("hex");
+    try {
+      await mkdir(dir, { recursive: true });
+      await writeFile(path, `${key}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } catch {
+      // Another process wrote it first, or the home folder cannot be written.
+      key = await readFile(path, "utf8").then((text) => text.trim(), () => "");
+      if (!/^[0-9a-f]{64}$/.test(key)) return null;
+    }
+  }
+  return createHmac("sha256", Buffer.from(key, "hex")).update(id).digest("hex");
+}
+
+async function isOurs(meta: RidottoMeta, opts: DaybookOptions): Promise<boolean> {
+  if (typeof meta.seal !== "string") return false;
+  const expected = await sealOf(meta.id, opts, false);
+  if (!expected || expected.length !== meta.seal.length) return false;
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(meta.seal));
+}
+
+/**
+ * A session's description, checked. One that cannot be read is rebuilt from
+ * the record, so the session is not lost with it. Null when there is nothing
+ * to rebuild it from.
+ */
+async function readMeta(cwd: string, id: string, opts: DaybookOptions): Promise<RidottoMeta | null> {
+  const dir = folderOf(cwd, id);
+  let meta: RidottoMeta | null = null;
+  try {
+    meta = wellFormed(JSON.parse(await readFile(join(dir, "meta.json"), "utf8")), id, cwd);
+  } catch {
+    // Torn, or not there.
+  }
+  meta ??= await rebuiltMeta(dir, id, cwd);
+  if (!meta) return null;
+  if (await isOurs(meta, opts)) return meta;
+  // Not ours: its word on how private it must be counts only when it asks for more.
+  const tier = isTier(meta.tier) && !weakensTier(DEFAULT_TIER, meta.tier) ? meta.tier : DEFAULT_TIER;
+  return { ...meta, tier, foreign: true };
+}
+
+const DEFAULT_TIER: PrivacyTier = "private";
+
+/** The fields every reader relies on, as the types they rely on. Anything else is dropped. */
+function wellFormed(value: unknown, id: string, cwd: string): RidottoMeta | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  const text = (field: unknown, fallback: string): string => (typeof field === "string" ? field : fallback);
+  const when = (field: unknown): string | null => (typeof field === "string" && !Number.isNaN(Date.parse(field)) ? field : null);
+  const createdAt = when(v.createdAt) ?? timeOfId(id);
+  return {
+    // The folder says which session it is, and where; the file does not get a say.
+    id,
+    cwd,
+    createdAt,
+    updatedAt: when(v.updatedAt) ?? createdAt,
+    model: text(v.model, ""),
+    tier: text(v.tier, DEFAULT_TIER),
+    task: text(v.task, ""),
+    turns: typeof v.turns === "number" && Number.isFinite(v.turns) && v.turns >= 0 ? Math.floor(v.turns) : 0,
+    ...(typeof v.costUsd === "number" && Number.isFinite(v.costUsd) && v.costUsd >= 0 ? { costUsd: v.costUsd } : {}),
+    ...(typeof v.note === "string" ? { note: v.note } : {}),
+    ...(typeof v.seal === "string" ? { seal: v.seal } : {}),
+  };
+}
+
+async function rebuiltMeta(dir: string, id: string, cwd: string): Promise<RidottoMeta | null> {
+  const record = join(dir, "daybook.jsonl");
+  const messages = await readMessages(record);
+  if (messages.length === 0) return null;
+  const first = messages.find((m) => m.role === "user" && !isOnlyNote(m.content));
+  const createdAt = timeOfId(id);
+  const updatedAt = await stat(record).then((info) => info.mtime.toISOString(), () => createdAt);
+  return {
+    id,
+    cwd,
+    createdAt,
+    updatedAt,
+    model: "",
+    tier: DEFAULT_TIER,
+    task: withoutNotes(first?.content ?? "").slice(0, 200),
+    turns: messages.filter((m) => m.role === "assistant").length,
+  };
+}
+
+/** An id begins with the moment it was made: 20261224-101755-29b0. */
+function timeOfId(id: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(id);
+  const at = m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`) : NaN;
+  return new Date(Number.isNaN(at) ? 0 : at).toISOString();
+}
+
+/**
+ * A process killed in the middle of a line leaves the record without its
+ * last line break. The next message would be written onto the end of the
+ * torn one, and both would be lost.
+ */
+async function endLastLine(path: string): Promise<void> {
+  try {
+    const text = await readFile(path, "utf8");
+    if (text.length > 0 && !text.endsWith("\n")) await appendFile(path, "\n", "utf8");
+  } catch {
+    // No record yet, or one that cannot be written: reading it still works.
   }
 }
 
