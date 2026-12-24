@@ -24,6 +24,8 @@ const api = {
 
   listCommands: () => ipcRenderer.invoke("commands:list"),
   start: (options: unknown) => ipcRenderer.invoke("session:start", options),
+  /** Where a task stands; with `settled`, once one that is starting has started or failed. */
+  sessionState: (settled: boolean) => ipcRenderer.invoke("session:state", settled),
   abort: () => ipcRenderer.invoke("session:abort"),
   respondApproval: (id: string, decision: string) =>
     ipcRenderer.invoke("approval:respond", { id, decision }),

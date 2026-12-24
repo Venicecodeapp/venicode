@@ -4,31 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daybook } from "@venicode/core";
 import { replayText, replayToolCalls } from "@venicode/venice";
-import type { BrowserWindow } from "electron";
 import { DesktopSession } from "../src/main/session.js";
+import { fakeWindow } from "./helpers.js";
 
 vi.mock("electron", () => ({ dialog: {} }));
-
-/** The window, reduced to what the main process sends it. */
-function fakeWindow() {
-  const sent: { channel: string; payload: any }[] = [];
-  const waiting: { channel: string; resolve: (payload: any) => void }[] = [];
-  const window = {
-    isDestroyed: () => false,
-    webContents: {
-      send(channel: string, payload: unknown) {
-        sent.push({ channel, payload });
-        const i = waiting.findIndex((w) => w.channel === channel);
-        if (i !== -1) waiting.splice(i, 1)[0]!.resolve(payload);
-      },
-    },
-  };
-  return {
-    window: window as unknown as BrowserWindow,
-    sent,
-    next: (channel: string) => new Promise<any>((resolve) => waiting.push({ channel, resolve })),
-  };
-}
 
 let replies: string[];
 let requests: string[];

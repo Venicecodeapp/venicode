@@ -30,6 +30,7 @@
       <div class="folder">
         <div class="label">Project</div>
         <button id="folder-btn" class="folder-btn" type="button"><span id="folder-path">Choose a folder…</span></button>
+        <p class="hint caution" id="folder-caution" role="status" hidden>This is your home folder, or a folder that holds it. The agent works on everything inside. A folder with only the project in it is safer.</p>
       </div>
       <div class="sessions-head">
         <span class="label">Ridotti</span>
@@ -41,7 +42,7 @@
     </aside>
 
     <section class="chat">
-      <div class="transcript" id="transcript">
+      <div class="transcript" id="transcript" role="log" aria-live="polite" aria-label="Conversation">
         <div class="empty" id="empty">
           <img src="mark.svg" alt="" class="empty-mark" width="56" height="56">
           <div id="ready">
@@ -50,6 +51,7 @@
           </div>
           <div id="setup" hidden>
             <h1>Three steps to your first task</h1>
+            <p class="result bad" id="setup-missing" role="status"></p>
             <ol class="steps">
               <li id="step-demo">
                 <h2>See it work</h2>
@@ -78,14 +80,14 @@
 
       <form class="composer" id="composer">
         <div class="attachments" id="attachments" hidden></div>
-        <textarea id="input" rows="3" placeholder="Describe the change…"></textarea>
+        <textarea id="input" rows="3" placeholder="Describe the change…" aria-label="Message to the agent"></textarea>
         <div class="composer-actions">
           <button id="attach-btn" class="ghost small" type="button" title="PNG, JPEG or WebP. You can also paste or drop a picture.">Attach picture</button>
           <input id="attach-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
           <button id="plan-btn" class="ghost small toggle" type="button" aria-pressed="false" title="Look around and answer with a plan. Nothing is changed.">Plan first</button>
           <button id="undo-btn" class="ghost small" type="button" title="Put files back as they were before the last task that changed them. What commands did is not undone." hidden>Undo changes</button>
           <button id="export-btn" class="ghost small" type="button" title="Save this conversation as a Markdown file. What tools returned is left out." hidden>Save conversation</button>
-          <span class="composer-hint" id="composer-hint"></span>
+          <span class="composer-hint" id="composer-hint" role="status" aria-live="polite"></span>
           <button id="stop-btn" class="ghost" type="button" hidden>Stop</button>
           <button id="send-btn" class="primary" type="submit">Send</button>
         </div>
@@ -93,69 +95,67 @@
     </section>
   </main>
 
-  <div class="overlay" id="approval" hidden>
-    <div class="dialog">
-      <div class="dialog-head">
-        <span class="unmask">unmask</span>
-        <span id="approval-title" class="dialog-title"></span>
-        <span id="approval-stats" class="dialog-stats"></span>
-      </div>
-      <pre class="diff" id="approval-body"></pre>
-      <div class="dialog-actions">
-        <button id="approve-no" class="ghost" type="button">Deny</button>
-        <button id="approve-always" class="ghost" type="button">Always this session</button>
-        <button id="approve-yes" class="primary" type="button">Allow</button>
-      </div>
+  <dialog class="dialog" id="approval" aria-labelledby="approval-title" hidden>
+    <div class="dialog-head">
+      <span class="unmask">unmask</span>
+      <span id="approval-title" class="dialog-title"></span>
+      <span id="approval-stats" class="dialog-stats"></span>
     </div>
-  </div>
-
-  <div class="overlay" id="settings" hidden>
-    <div class="dialog">
-      <div class="dialog-head"><span class="dialog-title">Settings</span></div>
-      <div class="settings-body">
-        <label class="field">
-          <span>Privacy tier</span>
-          <select id="tier">
-            <option value="open">open: any Venice model</option>
-            <option value="private">private: models Venice lists as private</option>
-            <option value="tee">tee: models Venice lists as running in a secure enclave</option>
-            <option value="sealed" disabled>sealed: end-to-end encrypted (not built yet)</option>
-          </select>
-        </label>
-        <p class="note">A request that cannot meet the chosen tier is refused, never downgraded.</p>
-
-        <label class="field">
-          <span>Model</span>
-          <select id="model-select"><option value="">auto: Venice's pick for code at your tier</option></select>
-        </label>
-        <label class="field">
-          <span>Effort</span>
-          <select id="effort" disabled><option value="">the model's default</option></select>
-        </label>
-        <p class="note">How hard the model thinks. More is slower and costs more. Choose a model first; not every one has this.</p>
-        <button id="refresh-models" class="ghost small" type="button">Refresh catalogue</button>
-
-        <label class="field">
-          <span>Spending limit for one session, in US dollars</span>
-          <input id="max-cost" type="text" inputmode="decimal" placeholder="no limit" autocomplete="off">
-        </label>
-        <p class="note" id="max-cost-state" role="status">Empty for no limit. The request that crosses the limit still finishes; no further one is sent.</p>
-
-        <form class="field" id="key-form">
-          <label for="api-key">Venice API key</label>
-          <span class="key-form">
-            <input id="api-key" type="password" placeholder="Paste a key" autocomplete="off">
-            <button class="ghost" type="submit">Check and save</button>
-            <button id="forget-key" class="ghost" type="button" hidden>Forget stored key</button>
-          </span>
-        </form>
-        <p class="note" id="key-state" role="status">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
-      </div>
-      <div class="dialog-actions">
-        <button id="settings-close" class="primary" type="button">Done</button>
-      </div>
+    <pre class="diff" id="approval-body" tabindex="0" aria-label="What the agent wants to do"></pre>
+    <p class="more" id="approval-more" role="status" hidden></p>
+    <div class="dialog-actions">
+      <button id="approve-no" class="ghost" type="button">Deny</button>
+      <button id="approve-always" class="ghost" type="button">Always this session</button>
+      <button id="approve-yes" class="primary" type="button">Allow</button>
     </div>
-  </div>
+  </dialog>
+
+  <dialog class="dialog" id="settings" aria-labelledby="settings-title" hidden>
+    <div class="dialog-head"><span class="dialog-title" id="settings-title">Settings</span></div>
+    <div class="settings-body">
+      <p class="note caution" id="run-note" role="status" hidden></p>
+      <label class="field">
+        <span>Privacy tier</span>
+        <select id="tier">
+          <option value="open">open: any Venice model</option>
+          <option value="private">private: models Venice lists as private</option>
+          <option value="tee">tee: models Venice lists as running in a secure enclave</option>
+          <option value="sealed" disabled>sealed: end-to-end encrypted (not built yet)</option>
+        </select>
+      </label>
+      <p class="note">A request that cannot meet the chosen tier is refused, never downgraded.</p>
+
+      <label class="field">
+        <span>Model</span>
+        <select id="model-select"><option value="">auto: Venice's pick for code at your tier</option></select>
+      </label>
+      <label class="field">
+        <span>Effort</span>
+        <select id="effort" disabled><option value="">the model's default</option></select>
+      </label>
+      <p class="note">How hard the model thinks. More is slower and costs more. Choose a model first; not every one has this.</p>
+      <button id="refresh-models" class="ghost small" type="button">Refresh catalogue</button>
+
+      <label class="field">
+        <span>Spending limit for one session, in US dollars</span>
+        <input id="max-cost" type="text" inputmode="decimal" placeholder="no limit" autocomplete="off">
+      </label>
+      <p class="note" id="max-cost-state" role="status">Empty for no limit. The request that crosses the limit still finishes; no further one is sent.</p>
+
+      <form class="field" id="key-form">
+        <label for="api-key">Venice API key</label>
+        <span class="key-form">
+          <input id="api-key" type="password" placeholder="Paste a key" autocomplete="off">
+          <button class="ghost" type="submit">Check and save</button>
+          <button id="forget-key" class="ghost" type="button" hidden>Forget stored key</button>
+        </span>
+      </form>
+      <p class="note" id="key-state" role="status">Stored encrypted by the operating system. VENICE_API_KEY and .env.local take precedence.</p>
+    </div>
+    <div class="dialog-actions">
+      <button id="settings-close" class="primary" type="button">Done</button>
+    </div>
+  </dialog>
 
   <script type="module" src="app.js"></script>
 </body>

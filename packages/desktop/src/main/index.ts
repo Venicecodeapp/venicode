@@ -1,21 +1,53 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, shell, type IpcMainInvokeEvent } from "electron";
 import { writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
-import { Daybook, INIT_TASK, asImage, describeUndo, expandCommand, isOnlyNote, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown, withoutNotes } from "@venicode/core";
+import { Daybook, INIT_TASK, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
-import { isCostLimit, loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, type AppConfig } from "./config.js";
-import { DesktopSession, type ApprovalDecision } from "./session.js";
+import { loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey } from "./config.js";
+import { checkPatch, type AppConfig } from "./settings.js";
+import { DesktopSession, stoppableFetch, type ApprovalDecision, type StartOptions, type StartResult } from "./session.js";
 import { createDemoProject, DEMO_TASK } from "./demo.js";
+import { folderProblem, holdsHome } from "./folder.js";
+import { menuTemplate } from "./menu.js";
+import type { Notice } from "./notices.js";
+import { listSessions, shownMessages } from "./sessions.js";
 
 let window: BrowserWindow | null = null;
-let session: DesktopSession | null = null;
 let config: AppConfig;
+/** Set once the task has been stopped for quitting, so the second quit goes through. */
+let quitting = false;
+
+/** How long quitting waits for a task to end. Past this the app goes anyway: quitting must always work. */
+const QUIT_WAIT_MS = 5_000;
 
 /** Commands the app answers itself. One of the project's own cannot take their place. */
 const BUILT_IN = [{ name: "/init", about: "Look at the project and write VENICODE.md, the instructions venicode reads here" }];
 
+/** Shown by the system, and kept from the garbage collector until they are gone. */
+const notifications = new Set<Notification>();
+
+/**
+ * Tell the user through the system, but only while the window is not the one
+ * in front: a window that is being looked at says it itself.
+ */
+function notify(notice: Notice): void {
+  if (!window || window.isDestroyed() || window.isFocused() || !Notification.isSupported()) return;
+  const shown = new Notification({ title: notice.title, body: notice.body });
+  notifications.add(shown);
+  shown.on("click", () => {
+    notifications.delete(shown);
+    showWindow();
+  });
+  shown.on("close", () => notifications.delete(shown));
+  shown.show();
+}
+
+/** One for the life of the app: a window that is opened again finds its task where it left it. */
+const session = new DesktopSession(null, { notify });
+
 async function createWindow(): Promise<void> {
-  window = new BrowserWindow({
+  const created = new BrowserWindow({
     width: 1100,
     height: 760,
     minWidth: 720,
@@ -23,8 +55,7 @@ async function createWindow(): Promise<void> {
     title: "venicode",
     backgroundColor: "#14110F",
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    // Windows and Linux would otherwise show Electron's File/Edit/View menu,
-    // which has nothing of venicode's in it. Alt still brings it up.
+    // Windows and Linux keep the menu out of sight; Alt brings it up.
     autoHideMenuBar: process.platform !== "darwin",
     webPreferences: {
       preload: join(__dirname, "../preload/index.cjs"),
@@ -35,57 +66,187 @@ async function createWindow(): Promise<void> {
       sandbox: true,
     },
   });
+  window = created;
 
   // Never let the page navigate itself somewhere else, and open real links
   // in the user's browser rather than inside the app.
-  window.webContents.setWindowOpenHandler(({ url }) => {
+  created.webContents.setWindowOpenHandler(({ url }) => {
     // Web pages only: a model's answer can hold any link, and the system would
     // open file:, smb: and every app's own scheme just as readily.
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
     return { action: "deny" };
   });
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  created.webContents.on("will-navigate", (event) => event.preventDefault());
 
-  session = new DesktopSession(window);
-  await window.loadFile(join(__dirname, "../renderer/index.html"));
+  created.on("closed", () => {
+    if (window !== created) return;
+    window = null;
+    session.attach(null);
+    // With the window gone nobody can answer an approval or press Stop, so
+    // the task ends with it. On macOS the app itself stays open.
+    void session.stop();
+  });
+
+  session.attach(created);
+  await created.loadFile(join(__dirname, "../renderer/index.html"));
 }
 
-app.whenReady().then(async () => {
-  await migrateUserDir();
-  config = await loadConfig();
-  registerHandlers();
-  await createWindow();
+/** Bring the window to the front, or open one when there is none. */
+function showWindow(): void {
+  if (!app.isReady()) return;
+  if (!window || window.isDestroyed()) {
+    void createWindow();
+    return;
+  }
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
 
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+// One copy at a time. Two would each keep their own idea of the settings and
+// write the same file over each other.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", showWindow);
+
+  app.whenReady().then(async () => {
+    await migrateUserDir();
+    config = await loadConfig();
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate({ mac: process.platform === "darwin", fromSource: !app.isPackaged })));
+    registerHandlers();
+    await createWindow();
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    });
   });
-});
+}
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
+// A task must not outlive the app: its request would go on being paid for and
+// a command it started would run with nothing left to stop it.
+app.on("before-quit", (event) => {
+  if (quitting || !session.isBusy) return;
+  event.preventDefault();
+  quitting = true;
+  const waited = new Promise<void>((resolve) => setTimeout(resolve, QUIT_WAIT_MS));
+  void Promise.race([session.stop(), waited]).then(() => app.quit());
+});
+
+type StartRequest = {
+  task?: unknown;
+  demo?: boolean;
+  resumeId?: string | null;
+  tier?: PrivacyTier;
+  model?: string;
+  plan?: boolean;
+  images?: { name: string; bytes: Uint8Array }[];
+};
+
+/** What the window is told about a start, beyond whether it worked. */
+type StartExtras = { tier?: PrivacyTier; model?: string; said?: string };
+
+/**
+ * Everything that has to be known before a task starts: the folder, the
+ * command behind a slash, the pictures, the key and the model. `signal` ends
+ * with Stop, which has to work while this is still looking things up.
+ */
+async function prepare(options: StartRequest, signal: AbortSignal, extras: StartExtras): Promise<StartOptions | StartResult> {
+  const demo = options.demo === true;
+  const task = typeof options.task === "string" ? options.task : "";
+  const cwd = demo ? await createDemoProject() : config.cwd;
+  if (!cwd) return { ok: false, error: "Choose a project folder first." };
+  if (!demo) {
+    const problem = await folderProblem(cwd);
+    if (problem) return { ok: false, error: problem };
+  }
+
+  const typed = demo ? null : splitCommand(task);
+  const builtIn = typed?.name === "/init" ? INIT_TASK : null;
+  const said = typed && builtIn === null ? expandCommand(task, await readOwnCommands(cwd)) : null;
+  if (typed && builtIn === null && said === null) {
+    return { ok: false, error: `There is no command ${typed.name} here. Your own go in .venicode/commands, one text file each.` };
+  }
+
+  // Checked here again: what a picture is gets decided by its bytes, not by the window.
+  const images = demo ? [] : (options.images ?? []).map(({ name, bytes }) => asImage(String(name), new Uint8Array(bytes)));
+
+  const apiKey = demo ? null : await resolveApiKey(config);
+  // Only a tier that exists; the renderer is not trusted to send one.
+  const tier = isTier(options.tier) ? options.tier : config.tier;
+  let model = typeof options.model === "string" ? options.model : config.model;
+
+  if (!demo) {
+    if (!apiKey) {
+      return { ok: false, error: "No Venice API key. Add one in settings, or run the demo." };
+    }
+    if (!model) {
+      try {
+        const models = await new VeniceClient({ apiKey, fetchImpl: stoppableFetch(signal) }).models();
+        model = pickCodingModel(models, tier, { images: images.length })?.id ?? null;
+      } catch (err) {
+        return { ok: false, error: (err as Error).message };
+      }
+    }
+    if (!model) {
+      return { ok: false, error: noModelMessage(tier, images.length) };
+    }
+    extras.tier = tier;
+    extras.model = model;
+  }
+  if (said !== null) extras.said = said;
+
+  return {
+    task: demo ? DEMO_TASK : builtIn ?? said ?? task,
+    cwd,
+    model: model ?? "demo-model",
+    tier,
+    apiKey,
+    demo,
+    effort: config.effort,
+    maxCostUsd: config.maxCostUsd,
+    // The demo always starts clean in its own throwaway folder.
+    resumeId: demo ? null : options.resumeId ?? null,
+    plan: !demo && options.plan === true,
+    images,
+  };
+}
+
+/**
+ * A channel the window can call. Only our own window is answered: nothing
+ * else should be asking, and a handler that reads the settings or starts a
+ * task is not something to leave open to whatever frame turns up.
+ */
+function handle<Args extends unknown[]>(channel: string, answer: (...args: Args) => unknown): void {
+  ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
+    if (!window || event.sender !== window.webContents) throw new Error("Not the venicode window.");
+    return answer(...(args as Args));
+  });
+}
+
 function registerHandlers(): void {
-  ipcMain.handle("config:get", async () => ({
+  handle("config:get", async () => ({
     ...config,
     apiKeySealed: null,
     hasApiKey: (await resolveApiKey(config)) !== null,
     hasStoredKey: openApiKey(config.apiKeySealed) !== null,
+    // Allowed, but the window says what it means.
+    cwdHoldsHome: await holdsHome(config.cwd, homedir()),
   }));
 
-  ipcMain.handle("config:set", async (_e, patch: Partial<AppConfig>) => {
-    if (patch.tier !== undefined && !isTier(patch.tier)) {
-      return { ok: false, error: `Unknown privacy tier "${String(patch.tier)}".` };
-    }
-    if (patch.maxCostUsd !== undefined && !isCostLimit(patch.maxCostUsd)) {
-      return { ok: false, error: "The spending limit is an amount in dollars, more than 0." };
-    }
-    config = { ...config, ...patch, apiKeySealed: config.apiKeySealed };
+  handle("config:set", async (patch: unknown) => {
+    const checked = checkPatch(patch);
+    if (!checked.ok) return checked;
+    config = { ...config, ...checked.patch };
     await saveConfig(config);
     return { ok: true };
   });
 
-  ipcMain.handle("config:set-key", async (_e, typed: unknown) => {
+  handle("config:set-key", async (typed: unknown) => {
     const key = String(typed ?? "").trim();
     if (!key) return { ok: false, error: "Paste a key first." };
 
@@ -113,19 +274,18 @@ function registerHandlers(): void {
     return { ok: true, checked, text: said };
   });
 
-  ipcMain.handle("config:forget-key", async () => {
+  handle("config:forget-key", async () => {
     config = { ...config, apiKeySealed: null };
     await saveConfig(config);
   });
 
   // The copy buttons on code blocks. The sandboxed renderer has no clipboard
-  // of its own; this takes text only, and only from our window.
-  ipcMain.handle("clipboard:write", (event, text: unknown) => {
-    if (event.sender !== window?.webContents) return;
+  // of its own; this takes text only.
+  handle("clipboard:write", (text: unknown) => {
     if (typeof text === "string" && text.length <= 5_000_000) clipboard.writeText(text);
   });
 
-  ipcMain.handle("dialog:pick-folder", async () => {
+  handle("dialog:pick-folder", async () => {
     if (!window) return null;
     const result = await dialog.showOpenDialog(window, {
       properties: ["openDirectory", "createDirectory"],
@@ -137,7 +297,7 @@ function registerHandlers(): void {
     return config.cwd;
   });
 
-  ipcMain.handle("venice:models", async () => {
+  handle("venice:models", async () => {
     const apiKey = await resolveApiKey(config);
     if (!apiKey) return { ok: false, error: "No API key." };
     try {
@@ -160,21 +320,29 @@ function registerHandlers(): void {
     }
   });
 
-  ipcMain.handle("session:list", async (_e, cwd: string) => Daybook.list(cwd || config.cwd));
+  // Read here, not by the core's own listing: that one trusts every
+  // meta.json it finds, and the folder may be somebody else's repository.
+  handle("session:list", async (cwd: unknown) => listSessions(typeof cwd === "string" && cwd ? cwd : config.cwd));
 
-  ipcMain.handle("session:load", async (_e, { cwd, id }: { cwd: string; id: string }) => {
+  handle("session:load", async (asked: { cwd?: unknown; id?: unknown } | null) => {
     try {
-      const db = await Daybook.open(cwd || config.cwd, id);
-      // For showing: what venicode added for the model is not what the user typed.
-      const messages = db.messages.filter((m) => m.role !== "user" || !isOnlyNote(m.content)).map((m) => (m.role === "user" ? { ...m, content: withoutNotes(m.content ?? "") } : m));
-      return { ok: true, meta: db.info, messages, undoable: await db.changes.count() };
+      const db = await Daybook.open(typeof asked?.cwd === "string" && asked.cwd ? asked.cwd : config.cwd, String(asked?.id));
+      return { ok: true, meta: db.info, messages: shownMessages(db.messages), undoable: await db.changes.count() };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
   });
 
-  ipcMain.handle("session:delete", async (_e, id: string) => {
-    if (session?.isRunning && session.sessionId === id) {
+  // Where a task stands, for a window that has just loaded. With `settled`
+  // the answer waits until a task that is still starting has started or not:
+  // the page that asked for it may be gone, and with it the reply.
+  handle("session:state", async (settled: unknown) => {
+    if (settled === true) await session.whenStarted();
+    return { ...session.state(), messages: shownMessages(session.messages), arriving: session.arriving };
+  });
+
+  handle("session:delete", async (id: string) => {
+    if (session.isRunning && session.sessionId === id) {
       return { ok: false, error: "This session is running. Stop it first." };
     }
     if (!window) return { ok: false, error: "No window." };
@@ -195,8 +363,8 @@ function registerHandlers(): void {
     }
   });
 
-  ipcMain.handle("session:undo", async (_e, id: string) => {
-    if (session?.isRunning) return { ok: false, error: "Wait until the task is finished, or stop it." };
+  handle("session:undo", async (id: string) => {
+    if (session.isRunning) return { ok: false, error: "Wait until the task is finished, or stop it." };
     try {
       const db = await Daybook.open(config.cwd, id);
       return { ok: true, text: describeUndo(await db.undo()), undoable: await db.changes.count() };
@@ -205,18 +373,12 @@ function registerHandlers(): void {
     }
   });
 
-  ipcMain.handle("session:start", async (_e, options: {
-    task: string;
-    demo?: boolean;
-    resumeId?: string | null;
-    tier?: PrivacyTier;
-    model?: string;
-    plan?: boolean;
-    images?: { name: string; bytes: Uint8Array }[];
-  }) => {
-    if (!session) return { ok: false, error: "No window." };
+  handle("session:start", async (options: StartRequest | null) => {
+    if (typeof options !== "object" || options === null) return { ok: false, error: "Nothing to start." };
+    const extras: StartExtras = {};
     try {
-      return await startSession(session, options);
+      const started = await session.start((signal) => prepare(options, signal, extras));
+      return started.ok ? { ...started, ...extras } : started;
     } catch (err) {
       // A throw here (unreadable folder, missing ridotto) must come back as an
       // answer; a rejected invoke would leave the window stuck on "working…".
@@ -224,76 +386,14 @@ function registerHandlers(): void {
     }
   });
 
-  async function startSession(session: DesktopSession, options: {
-    task: string;
-    demo?: boolean;
-    resumeId?: string | null;
-    tier?: PrivacyTier;
-    model?: string;
-    plan?: boolean;
-    images?: { name: string; bytes: Uint8Array }[];
-  }): Promise<{ ok: boolean; error?: string; sessionId?: string; model?: string; said?: string }> {
-    const demo = options.demo === true;
-    const cwd = demo ? await createDemoProject() : config.cwd;
-    if (!cwd) return { ok: false, error: "Choose a project folder first." };
-
-    const typed = demo ? null : splitCommand(options.task);
-    const builtIn = typed?.name === "/init" ? INIT_TASK : null;
-    const said = typed && builtIn === null ? expandCommand(options.task, await readOwnCommands(cwd)) : null;
-    if (typed && builtIn === null && said === null) {
-      return { ok: false, error: `There is no command ${typed.name} here. Your own go in .venicode/commands, one text file each.` };
-    }
-
-    // Checked here again: what a picture is gets decided by its bytes, not by the window.
-    const images = demo ? [] : (options.images ?? []).map(({ name, bytes }) => asImage(String(name), new Uint8Array(bytes)));
-
-    const apiKey = demo ? null : await resolveApiKey(config);
-    // Only a tier that exists; the renderer is not trusted to send one.
-    const tier = isTier(options.tier) ? options.tier : config.tier;
-    let model = options.model ?? config.model;
-
-    if (!demo) {
-      if (!apiKey) {
-        return { ok: false, error: "No Venice API key. Add one in settings, or run the demo." };
-      }
-      if (!model) {
-        try {
-          const models = await new VeniceClient({ apiKey }).models();
-          model = pickCodingModel(models, tier, { images: images.length })?.id ?? null;
-        } catch (err) {
-          return { ok: false, error: (err as Error).message };
-        }
-      }
-      if (!model) {
-        return { ok: false, error: noModelMessage(tier, images.length) };
-      }
-    }
-
-    const started = await session.start({
-      task: demo ? DEMO_TASK : builtIn ?? said ?? options.task,
-      cwd,
-      model: model ?? "demo-model",
-      tier,
-      apiKey,
-      demo,
-      effort: config.effort,
-      maxCostUsd: config.maxCostUsd,
-      // The demo always starts clean in its own throwaway folder.
-      resumeId: demo ? null : options.resumeId ?? null,
-      plan: !demo && options.plan === true,
-      images,
-    });
-    return { ...started, ...(model ? { model } : {}), ...(said !== null ? { said } : {}) };
-  }
-
-  ipcMain.handle("commands:list", async () => {
+  handle("commands:list", async () => {
     const own = config.cwd ? (await readOwnCommands(config.cwd)).map(({ name, about }) => ({ name, about })) : [];
     return [...BUILT_IN, ...own.filter((command) => !BUILT_IN.some((b) => b.name === command.name))];
   });
 
   // The conversation as a file the user chooses. What tools returned stays out
   // of it, as it does in the terminal's /export.
-  ipcMain.handle("session:export", async (_e, id: string) => {
+  handle("session:export", async (id: string) => {
     if (!window) return { ok: false, error: "No window." };
     try {
       const db = await Daybook.open(config.cwd, String(id));
@@ -311,13 +411,15 @@ function registerHandlers(): void {
     }
   });
 
-  ipcMain.handle("session:abort", () => {
-    session?.abort();
+  handle("session:abort", () => {
+    session.abort();
     return { ok: true };
   });
 
-  ipcMain.handle("approval:respond", (_e, { id, decision }: { id: string; decision: ApprovalDecision }) => {
-    session?.respond(id, decision);
+  handle("approval:respond", (answer: { id?: unknown; decision?: unknown } | null) => {
+    const { id, decision } = answer ?? {};
+    // Anything that is not one of the three answers is a "no": silence is not consent.
+    session.respond(String(id), decision === "yes" || decision === "always" ? (decision as ApprovalDecision) : "no");
     return { ok: true };
   });
 }

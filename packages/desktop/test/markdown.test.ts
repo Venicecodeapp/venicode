@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseInline, parseMarkdown } from "../src/renderer/markdown.js";
+import { parseInline, parseMarkdown, renderBlocks, unchangedBlocks, updateBlocks } from "../src/renderer/markdown.js";
+import { FakeText, fakeDocument, fakeElement, write, type FakeElement } from "./dom.js";
 
 describe("blocks", () => {
   it("keeps prose, lists and code apart", () => {
@@ -76,5 +77,93 @@ describe("hostile text", () => {
     expect(blocks.every((b) => b.kind === "paragraph")).toBe(true);
     expect(json).toContain("<img src=x onerror");
     expect(json).not.toContain('"kind":"html"');
+  });
+});
+
+const ANSWER = [
+  "Use this:",
+  "",
+  "```sh",
+  "npm run build",
+  "```",
+  "",
+  "See [the docs](https://example.com/docs) and `README.md`, then:",
+  "",
+  "1. run it",
+  "2. read **all** of the output",
+  "",
+  "> a note",
+  "",
+  "```ts",
+  "const a = 1;",
+  "const b = 2;",
+].join("\n");
+
+const keys = (source: string) => parseMarkdown(source).map((block) => JSON.stringify(block));
+
+describe("an answer that is still arriving", () => {
+  it("changes only at its end: the blocks before the last stay what they were", () => {
+    for (let n = 1; n < ANSWER.length; n++) {
+      const before = keys(ANSWER.slice(0, n));
+      const after = keys(ANSWER.slice(0, n + 1));
+      expect(unchangedBlocks(before, after)).toBeGreaterThanOrEqual(Math.min(before.length, after.length) - 1);
+    }
+  });
+
+  it("counts the blocks two drawings share at the start", () => {
+    expect(unchangedBlocks([], ["a"])).toBe(0);
+    expect(unchangedBlocks(["a", "b"], ["a", "b", "c"])).toBe(2);
+    expect(unchangedBlocks(["a", "b"], ["a", "x", "c"])).toBe(1);
+    expect(unchangedBlocks(["a", "b"], ["a"])).toBe(1);
+  });
+
+  it("keeps the nodes of what is finished, so a selection or a pressed button is still there", () => {
+    const el = fakeElement();
+    const upTo = (text: string) => ANSWER.slice(0, ANSWER.indexOf(text) + text.length);
+    updateBlocks(el as unknown as Element, upTo("See [the docs](https://example.com/docs) and"), fakeDocument, { copy: () => {} });
+    const [first, code, growing] = el.children as [FakeElement, FakeElement, FakeElement];
+    const firstText = first.childNodes[0];
+    const copyButton = code.children[0]!.children[1];
+    const [see, link] = growing.childNodes;
+    expect(copyButton?.textContent).toBe("Copy");
+
+    updateBlocks(el as unknown as Element, upTo("2. read **all**"), fakeDocument, { copy: () => {} });
+
+    expect(el.children[0]).toBe(first);
+    expect(first.childNodes[0]).toBe(firstText);
+    expect(el.children[1]).toBe(code);
+    expect(code.children[0]!.children[1]).toBe(copyButton);
+    // The paragraph that was still growing is the same paragraph, and its link the same link.
+    expect(el.children[2]).toBe(growing);
+    expect(growing.childNodes[0]).toBe(see);
+    expect(growing.childNodes[1]).toBe(link);
+    expect(el.children).toHaveLength(4);
+  });
+
+  it("adds to the text that is growing in place of putting new text there", () => {
+    const el = fakeElement();
+    updateBlocks(el as unknown as Element, "```ts\nconst a", fakeDocument);
+    const text = el.children[0]!.children[1]!.children[0]!.childNodes[0] as FakeText;
+    updateBlocks(el as unknown as Element, "```ts\nconst a = 1;\nconst b", fakeDocument);
+    expect(el.children[0]!.children[1]!.children[0]!.childNodes[0]).toBe(text);
+    expect(text.data).toBe("const a = 1;\nconst b");
+  });
+
+  it("draws exactly what drawing it all at once would, at every step", () => {
+    const el = fakeElement();
+    for (let n = 1; n <= ANSWER.length; n++) {
+      const soFar = ANSWER.slice(0, n);
+      updateBlocks(el as unknown as Element, soFar, fakeDocument, { copy: () => {} });
+      const fresh = fakeElement();
+      fresh.append(...(renderBlocks(parseMarkdown(soFar), fakeDocument, { copy: () => {} }) as unknown as FakeElement).childNodes.slice());
+      expect(write(el)).toBe(write(fresh));
+    }
+  });
+
+  it("takes text back when the answer is replaced by a shorter one", () => {
+    const el = fakeElement();
+    updateBlocks(el as unknown as Element, "one\n\ntwo\n\nthree", fakeDocument);
+    updateBlocks(el as unknown as Element, "one", fakeDocument);
+    expect(write(el)).toBe('<DIV><P>"one"</P></DIV>');
   });
 });

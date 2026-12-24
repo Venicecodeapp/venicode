@@ -180,6 +180,73 @@ export function renderBlocks(blocks: Block[], doc: Document, opts: RenderOptions
   return frag;
 }
 
+/** How many blocks at the start are the same in both. Each block is given as its JSON. */
+export function unchangedBlocks(before: readonly string[], after: readonly string[]): number {
+  let same = 0;
+  while (same < before.length && same < after.length && before[same] === after[same]) same++;
+  return same;
+}
+
+/** The blocks each message was last drawn from, as JSON. */
+const drawn = new WeakMap<Element, string[]>();
+
+/**
+ * Draw `source` into `el`, changing only what is different from last time.
+ *
+ * An answer arrives a few words at a time and is drawn again with each frame.
+ * Building it anew every time replaces what the user is looking at sixty
+ * times a second: a selection is gone before it can be copied, and a button
+ * pressed in one frame is another button by the time it is let go. A block
+ * that is finished does not change, so it keeps its nodes; in the block that
+ * is still growing, only the end is touched.
+ */
+export function updateBlocks(el: Element, source: string, doc: Document, opts: RenderOptions = {}): void {
+  const blocks = parseMarkdown(source);
+  const keys = blocks.map((block) => JSON.stringify(block));
+  const same = unchangedBlocks(drawn.get(el) ?? [], keys);
+  drawn.set(el, keys);
+
+  for (let i = same; i < blocks.length; i++) {
+    const fresh = renderBlock(blocks[i]!, doc, opts) as Element;
+    const old = el.children[i];
+    if (!old) el.append(fresh);
+    else if (sameShell(old, fresh)) patch(old, fresh);
+    else old.replaceWith(fresh);
+  }
+  while (el.children.length > blocks.length) el.lastElementChild!.remove();
+}
+
+const ELEMENT = 1;
+const TEXT = 3;
+
+/** The same element with the same attributes, whatever is inside. */
+function sameShell(a: Node, b: Node): boolean {
+  return a.cloneNode(false).isEqualNode(b.cloneNode(false));
+}
+
+/**
+ * Make `old` read like `fresh`, keeping every node that already does. Text
+ * that only grew is added to, so a selection that began in it holds.
+ */
+function patch(old: Node, fresh: Node): void {
+  const olds = [...old.childNodes];
+  const news = [...fresh.childNodes];
+  news.forEach((next, i) => {
+    const now = olds[i];
+    if (!now) old.appendChild(next);
+    else if (now.isEqualNode(next)) return;
+    else if (now.nodeType === TEXT && next.nodeType === TEXT) grow(now as Text, (next as Text).data);
+    else if (now.nodeType === ELEMENT && sameShell(now, next)) patch(now, next);
+    else old.replaceChild(next, now);
+  });
+  for (const extra of olds.slice(news.length)) old.removeChild(extra);
+}
+
+function grow(node: Text, text: string): void {
+  if (text.startsWith(node.data)) node.appendData(text.slice(node.data.length));
+  else node.data = text;
+}
+
 function renderBlock(block: Block, doc: Document, opts: RenderOptions): Node {
   switch (block.kind) {
     case "paragraph": {
@@ -230,9 +297,9 @@ function renderBlock(block: Block, doc: Document, opts: RenderOptions): Node {
         button.className = "code-copy";
         button.type = "button";
         button.textContent = "Copy";
-        const text = block.text;
+        // What is copied is what the block shows when the button is pressed.
         button.addEventListener("click", () => {
-          opts.copy!(text);
+          opts.copy!(wrap.querySelector("code")?.textContent ?? "");
           button.textContent = "Copied";
           setTimeout(() => (button.textContent = "Copy"), 1200);
         });
