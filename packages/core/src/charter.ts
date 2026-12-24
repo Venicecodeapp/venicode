@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import picomatch from "picomatch";
 import { projectFile, userDir } from "./appdir.js";
 import { isPlainCommand, staysInProject } from "./command.js";
@@ -132,7 +132,12 @@ export class Charter {
    */
   ignoredRules: CharterRule[] = [];
 
-  constructor(readonly config: CharterConfig = DEFAULT_CHARTER) {}
+  readonly config: CharterConfig;
+
+  constructor(config: CharterConfig = DEFAULT_CHARTER) {
+    // A copy: a rule saved later must not end up in the defaults.
+    this.config = { ...config, rules: [...config.rules], denyAlways: [...config.denyAlways] };
+  }
 
   /**
    * Built-in rules, then the user's own ~/.venicode/charter.json (trusted,
@@ -234,6 +239,43 @@ export class Charter {
       if (matches(tool, pattern, target)) return true;
     }
     return false;
+  }
+
+  /**
+   * "Allow this from now on": the same as for the session, and written to the
+   * user's own charter so the next session knows it too. Only this exact
+   * target is saved, never a pattern. Returns why it could not be saved, in
+   * which case it still holds for the session.
+   */
+  async allowAlways(tool: string, target: string, opts: CharterLoadOptions = {}): Promise<string | null> {
+    if (this.isDeniedAlways(tool, target)) return "It is one of the things that are never allowed.";
+    this.allowForSession(tool, target);
+    if (!target) return "There is nothing to name in a rule.";
+    if (tool === "bash" && !isPlainCommand(target)) return "A saved rule covers one plain command, and this is more than one.";
+    if (PATH_TOOLS.has(tool) ? /[*?[\]{}()!]/.test(target) : target.includes("*")) {
+      return "It contains characters that a rule reads as a pattern.";
+    }
+    const path = join(userDir(opts.home ?? homedir()), "charter.json");
+    let file: Partial<CharterConfig> | null;
+    try {
+      file = await readCharterFile(path);
+    } catch (err) {
+      return (err as Error).message;
+    }
+    const rules = [...(file?.rules ?? [])];
+    if (!rules.some((r) => r.tool === tool && r.match === target && r.decision === "allow")) {
+      rules.push({ tool, match: target, decision: "allow" });
+      try {
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, `${JSON.stringify({ ...file, rules, denyAlways: file?.denyAlways ?? [] }, null, 2)}\n`, "utf8");
+      } catch (err) {
+        return `${path} could not be written (${(err as Error).message}).`;
+      }
+    }
+    if (!this.config.rules.some((r) => r.source === "user" && r.tool === tool && r.match === target)) {
+      this.config.rules.push({ tool, match: target, decision: "allow", source: "user" });
+    }
+    return null;
   }
 
   /** "allow this for the rest of the session" — never overrides denyAlways. */

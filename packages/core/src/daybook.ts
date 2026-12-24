@@ -17,6 +17,10 @@ export interface RidottoMeta {
   tier: string;
   /** The first thing the user asked, so a session list is readable. */
   task: string;
+  /** A name the user gave it, shown in place of the first request. */
+  title?: string;
+  /** The session this one was copied from. */
+  forkedFrom?: string;
   turns: number;
   /** What Venice charged for it, in US dollars, when that is known. */
   costUsd?: number;
@@ -112,6 +116,29 @@ export class Daybook {
     return daybook;
   }
 
+  /**
+   * A new session that starts as a copy of another, whole or up to a point.
+   * The record is never rewritten, so going back in a conversation is this:
+   * a copy that ends earlier, with the original left as it was. `upTo` counts
+   * messages; a cut never lands between a call and its results. What the
+   * tasks did to files is not copied, so the copy has nothing to undo yet.
+   */
+  static async fork(cwd: string, id: string, opts: DaybookOptions & { upTo?: number; title?: string } = {}): Promise<Daybook> {
+    const from = await Daybook.open(cwd, id, opts);
+    let end = Math.max(0, Math.min(opts.upTo ?? from.messages.length, from.messages.length));
+    while (end > 0 && end < from.messages.length && from.messages[end]!.role === "tool") end--;
+    const kept = from.messages.slice(0, end);
+    const { id: _id, createdAt: _c, updatedAt: _u, turns: _t, seal: _s, foreign: _f, note: _n, costUsd: _cost, ...rest } = from.info;
+    const copy = await Daybook.create(cwd, { ...rest, forkedFrom: id, ...(opts.title ? { title: opts.title } : {}) }, opts);
+    if (kept.length > 0) {
+      await writeFile(join(copy.dir, "daybook.jsonl"), kept.map((m) => JSON.stringify(m)).join("\n") + "\n", "utf8");
+      copy.messages.push(...kept);
+    }
+    if (from.ledger && from.ledger.folded <= kept.length) await copy.saveLedger(from.ledger);
+    await copy.setTurns(kept.filter((m) => m.role === "assistant").length);
+    return copy;
+  }
+
   /** Delete a session for good, with everything recorded in it. */
   static async remove(cwd: string, id: string): Promise<void> {
     await rm(folderOf(cwd, id), { recursive: true, force: true });
@@ -202,6 +229,14 @@ export class Daybook {
 
   async setTurns(turns: number): Promise<void> {
     this.meta = { ...this.meta, turns, updatedAt: new Date().toISOString() };
+    await this.saveMeta();
+  }
+
+  /** Name the session, or pass nothing to go back to showing its first request. */
+  async setTitle(title?: string): Promise<void> {
+    const { title: _old, ...meta } = this.meta;
+    const name = title?.replace(/\s+/g, " ").trim().slice(0, 120);
+    this.meta = name ? { ...meta, title: name } : meta;
     await this.saveMeta();
   }
 
@@ -404,6 +439,8 @@ function wellFormed(value: unknown, id: string, cwd: string): RidottoMeta | null
     model: text(v.model, ""),
     tier: text(v.tier, DEFAULT_TIER),
     task: text(v.task, ""),
+    ...(typeof v.title === "string" && v.title.trim() ? { title: v.title.slice(0, 120) } : {}),
+    ...(typeof v.forkedFrom === "string" && /^[\w-]+$/.test(v.forkedFrom) ? { forkedFrom: v.forkedFrom } : {}),
     turns: typeof v.turns === "number" && Number.isFinite(v.turns) && v.turns >= 0 ? Math.floor(v.turns) : 0,
     ...(typeof v.costUsd === "number" && Number.isFinite(v.costUsd) && v.costUsd >= 0 ? { costUsd: v.costUsd } : {}),
     ...(typeof v.note === "string" ? { note: v.note } : {}),
