@@ -2,6 +2,7 @@ import { app, safeStorage } from "electron";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULTS, readSettings, type AppConfig } from "./settings.js";
+import { chooseKey, keyInEnvFile, storeProblem, type KeyChoice } from "./keys.js";
 
 function configPath(): string {
   return join(app.getPath("userData"), "config.json");
@@ -43,12 +44,22 @@ export async function saveConfig(config: AppConfig): Promise<void> {
 }
 
 /**
+ * Why a key cannot be stored here, or null. Only Linux has more than one way
+ * to keep secrets, and only there does Electron say which one it took.
+ */
+export function keyStoreProblem(): string | null {
+  const available = safeStorage.isEncryptionAvailable();
+  const backend = available && process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : null;
+  return storeProblem({ available, backend });
+}
+
+/**
  * The API key is stored through the OS keychain-backed safeStorage, never as
- * plaintext on disk. If the platform cannot encrypt, we refuse to persist it
- * rather than quietly writing a secret into a json file.
+ * plaintext on disk. If the platform cannot encrypt, or only pretends to, we
+ * refuse to persist it rather than quietly writing a secret into a json file.
  */
 export function sealApiKey(key: string): string | null {
-  if (!safeStorage.isEncryptionAvailable()) return null;
+  if (keyStoreProblem() !== null) return null;
   return safeStorage.encryptString(key).toString("base64");
 }
 
@@ -61,18 +72,19 @@ export function openApiKey(sealed: string | null): string | null {
   }
 }
 
-/** Env and .env.local still win, so the desktop app matches the CLI. */
-export async function resolveApiKey(config: AppConfig): Promise<string | null> {
-  if (process.env.VENICE_API_KEY) return process.env.VENICE_API_KEY;
+/** The key a task would be sent with now, and where it comes from. The order is `chooseKey`'s. */
+export async function resolveKey(config: AppConfig): Promise<KeyChoice> {
+  let project: string | null = null;
   if (config.cwd) {
     try {
-      const text = await readFile(join(config.cwd, ".env.local"), "utf8");
-      const match = text.match(/^\s*VENICE_API_KEY\s*=\s*(.+)\s*$/m);
-      const value = match?.[1]?.trim().replace(/^["']|["']$/g, "");
-      if (value) return value;
+      project = keyInEnvFile(await readFile(join(config.cwd, ".env.local"), "utf8"));
     } catch {
-      // fall through to the stored key
+      // no such file: nothing from the project
     }
   }
-  return openApiKey(config.apiKeySealed);
+  return chooseKey({ environment: process.env.VENICE_API_KEY, stored: openApiKey(config.apiKeySealed), project });
+}
+
+export async function resolveApiKey(config: AppConfig): Promise<string | null> {
+  return (await resolveKey(config)).key;
 }

@@ -39,4 +39,24 @@ linux:
   target: [AppImage]
   category: Development
 
+# Fuses are switches in the Electron binary itself, set when the app is packed
+# and not changeable afterwards. Without them the packed app is also a general
+# Node.js: ELECTRON_RUN_AS_NODE=1 runs any script with the app's name, its
+# place in the keychain and whatever the system has allowed it; NODE_OPTIONS
+# and --inspect load code into the real app. And it would run an `app` folder
+# put next to app.asar in place of the code that was shipped.
+# venicode starts no copy of itself (MCP servers and commands are other
+# programs), so nothing here is given up.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+  # The build is not signed with a developer identity (see mac.identity), so
+  # nothing signs it again after the fuses change the binary. An Apple Silicon
+  # Mac refuses to start a binary whose signature no longer fits; this puts a
+  # fresh ad-hoc one on it.
+  resetAdHocDarwinSignature: true
+
 npmRebuild: false

@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daybook } from "@venicode/core";
 import { replayText, replayToolCalls } from "@venicode/venice";
-import { DesktopSession } from "../src/main/session.js";
+import { homedir } from "node:os";
+import { readFile } from "node:fs/promises";
+import { DesktopSession, asDecision, savedRuleNotice } from "../src/main/session.js";
 import { fakeWindow } from "./helpers.js";
 
 vi.mock("electron", () => ({ dialog: {} }));
@@ -79,6 +81,52 @@ describe("continuing a session on the desktop", () => {
     void next("approval:request").then((req) => session.respond(req.id, "no"));
     await run(null);
     expect(asked()).toBe(2);
+  });
+
+  it('"always, from now on" saves a rule for exactly that, and no later session asks', async () => {
+    const cwd = await project();
+    const { window, sent, next } = fakeWindow();
+    const session = new DesktopSession(window);
+    const run = async (command: string) => {
+      replies.push(replayToolCalls([{ name: "bash", args: { command } }]), replayText("done"));
+      const finished = next("agent:finished");
+      await session.start({ ...start, cwd, tier: "private" });
+      await finished;
+    };
+    const asked = () => sent.filter((s) => s.channel === "approval:request").length;
+    const notices = () => sent.filter((s) => s.channel === "app:notice").map((s) => s.payload.text as string);
+
+    void next("approval:request").then((req) => session.respond(req.id, "forever"));
+    const saved = next("app:notice");
+    await run("echo from-now-on");
+    expect((await saved).text).toContain("Saved in your own charter");
+    const charter = JSON.parse(await readFile(join(homedir(), ".venicode", "charter.json"), "utf8"));
+    expect(charter.rules).toContainEqual({ tool: "bash", match: "echo from-now-on", decision: "allow" });
+
+    // A new session, with the charter read from disk again: not asked.
+    await run("echo from-now-on");
+    expect(asked()).toBe(1);
+
+    // More than one command cannot be a rule: it holds for the session, and the window says why.
+    void next("approval:request").then((req) => session.respond(req.id, "forever"));
+    const refused = next("app:notice");
+    await run("echo one && echo two");
+    expect((await refused).text).toMatch(/^Allowed for this session only, and not saved as a rule\. .*one plain command/);
+    expect(notices()).toHaveLength(2);
+    expect(JSON.parse(await readFile(join(homedir(), ".venicode", "charter.json"), "utf8")).rules).toHaveLength(1);
+  });
+
+  it("an answer that is none of the four is a no", () => {
+    expect(["yes", "always", "forever", "no"].map(asDecision)).toEqual(["yes", "always", "forever", "no"]);
+    for (const odd of [undefined, null, true, "YES", "allow", { toString: () => "yes" }]) expect(asDecision(odd)).toBe("no");
+  });
+
+  it("says what was saved, or why it holds for this session only", () => {
+    expect(savedRuleNotice("bash", "npm test", null)).toContain('bash is allowed for "npm test" from now on');
+    expect(savedRuleNotice("bash", "x".repeat(500), null).length).toBeLessThan(500);
+    expect(savedRuleNotice("bash", "a && b", "A saved rule covers one plain command, and this is more than one.")).toBe(
+      "Allowed for this session only, and not saved as a rule. A saved rule covers one plain command, and this is more than one.",
+    );
   });
 
   it("a broken charter is an answer, not a stuck window", async () => {

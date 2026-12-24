@@ -10,6 +10,7 @@
  * time and is re-rendered as it grows, so a fence whose closing ``` has not
  * arrived yet is a code block that is still open, not an error.
  */
+import { highlight } from "./highlight.js";
 
 export type Inline =
   | { kind: "text"; text: string }
@@ -24,7 +25,11 @@ export type Block =
   | { kind: "code"; text: string; lang?: string; open: boolean }
   | { kind: "list"; ordered: boolean; start: number; items: Inline[][] }
   | { kind: "quote"; lines: Inline[][] }
+  | { kind: "table"; head: Inline[][]; align: Align[]; rows: Inline[][][] }
   | { kind: "rule" };
+
+/** How a table's column is lined up; null where the table does not say. */
+export type Align = "left" | "center" | "right" | null;
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
 const CLOSE = /^\s{0,3}(`{3,}|~{3,})\s*$/;
@@ -33,6 +38,55 @@ const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const NUMBERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
+
+/** The row under a table's head: dashes, with a colon where a column is lined up. */
+const DIVIDER = /^\s{0,3}\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/**
+ * A table row's cells. A bar inside `code` or after a backslash is part of
+ * the cell; the bars at the two ends of the row are not cells.
+ */
+export function splitRow(line: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  let inCode = false;
+  const text = line.trim();
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\\" && text[i + 1] === "|") {
+      cell += "|";
+      i++;
+    } else if (ch === "|" && !inCode) {
+      cells.push(cell);
+      cell = "";
+    } else {
+      if (ch === "`") inCode = !inCode;
+      cell += ch;
+    }
+  }
+  cells.push(cell);
+  if (cells.length > 1 && cells[0]!.trim() === "") cells.shift();
+  if (cells.length > 1 && cells.at(-1)!.trim() === "") cells.pop();
+  return cells.map((part) => part.trim());
+}
+
+/**
+ * A table starts where a line with a bar in it is followed by a divider with
+ * as many columns. The count is what keeps a sentence with a bar in it,
+ * followed by a rule, a sentence.
+ */
+function startsTable(lines: readonly string[], i: number): boolean {
+  const head = lines[i]!;
+  const divider = lines[i + 1];
+  if (!head.includes("|") || divider === undefined || !DIVIDER.test(divider)) return false;
+  return splitRow(head).length === splitRow(divider).length;
+}
+
+function alignOf(cell: string): Align {
+  const left = cell.startsWith(":");
+  const right = cell.endsWith(":");
+  return left && right ? "center" : right ? "right" : left ? "left" : null;
+}
 
 export function parseMarkdown(source: string): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -71,6 +125,21 @@ export function parseMarkdown(source: string): Block[] {
     if (heading) {
       blocks.push({ kind: "heading", level: heading[1]!.length, children: parseInline(heading[2]!) });
       i++;
+      continue;
+    }
+
+    if (startsTable(lines, i)) {
+      const head = splitRow(line).map(parseInline);
+      const align = splitRow(lines[i + 1]!).map(alignOf);
+      const rows: Inline[][][] = [];
+      i += 2;
+      while (i < lines.length && lines[i]!.trim() !== "" && lines[i]!.includes("|")) {
+        const cells = splitRow(lines[i]!);
+        // Every row has the head's columns: a short one is filled out, a long one cut.
+        rows.push(head.map((_, column) => parseInline(cells[column] ?? "")));
+        i++;
+      }
+      blocks.push({ kind: "table", head, align, rows });
       continue;
     }
 
@@ -124,7 +193,8 @@ export function parseMarkdown(source: string): Block[] {
         RULE.test(current) ||
         BULLET.test(current) ||
         NUMBERED.test(current) ||
-        QUOTE.test(current)
+        QUOTE.test(current) ||
+        (para.length > 0 && startsTable(lines, i))
       ) {
         break;
       }
@@ -283,6 +353,32 @@ function renderBlock(block: Block, doc: Document, opts: RenderOptions): Node {
       }
       return list;
     }
+    case "table": {
+      // The table sits in a box that scrolls sideways, so a wide one does not
+      // push the conversation off the window.
+      const wrap = doc.createElement("div");
+      wrap.className = "table-wrap";
+      const table = doc.createElement("table");
+      const row = (tag: "th" | "td", cells: Inline[][]): HTMLElement => {
+        const tr = doc.createElement("tr");
+        cells.forEach((cell, column) => {
+          const el = doc.createElement(tag);
+          // A class, not a style: the page's policy allows no inline styles.
+          const align = block.align[column];
+          if (align) el.className = align;
+          appendInline(el, cell, doc, opts);
+          tr.append(el);
+        });
+        return tr;
+      };
+      const head = doc.createElement("thead");
+      head.append(row("th", block.head));
+      const body = doc.createElement("tbody");
+      for (const cells of block.rows) body.append(row("td", cells));
+      table.append(head, body);
+      wrap.append(table);
+      return wrap;
+    }
     case "code": {
       const wrap = doc.createElement("div");
       wrap.className = block.open ? "code-block open" : "code-block";
@@ -307,7 +403,21 @@ function renderBlock(block: Block, doc: Document, opts: RenderOptions): Node {
       }
       const pre = doc.createElement("pre");
       const code = doc.createElement("code");
-      code.textContent = block.text;
+      // Colour comes when the block is whole. While it arrives it is drawn
+      // again with every frame, and plain text is what can be added to.
+      if (block.open) code.textContent = block.text;
+      else {
+        for (const token of highlight(block.text, block.lang)) {
+          if (token.kind === null) {
+            code.append(doc.createTextNode(token.text));
+            continue;
+          }
+          const span = doc.createElement("span");
+          span.className = `tok-${token.kind}`;
+          span.textContent = token.text;
+          code.append(span);
+        }
+      }
       pre.append(code);
       wrap.append(bar, pre);
       return wrap;
