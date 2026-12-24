@@ -193,7 +193,7 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
       return {
         text: ctx.daybook
           ? `This session is ridotto ${ctx.daybook.id}.\nReopen it later with: venicode --resume ${ctx.daybook.id}`
-          : "No session is being recorded.",
+          : "No session yet. One is recorded from your first message on.",
       };
 
     case "/clear":

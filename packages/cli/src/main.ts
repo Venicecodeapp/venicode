@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -40,6 +40,7 @@ import {
   hasServers,
   isProjectTrusted,
   trustProject,
+  visible,
   type AgentResult,
   type McpConfig,
 } from "@venicode/core";
@@ -50,6 +51,8 @@ import { renderEvent, statusLine, bold, dim, red, yellow } from "./ui.js";
 import { checkForUpdate, formatNotice } from "./update.js";
 import { startTui, type TuiHandle } from "./tui/run.js";
 import { dollars } from "./tui/render.js";
+import { clip } from "./tui/width.js";
+import { readPiped } from "./stdin.js";
 import { COMMANDS, isCommand, runCommand } from "./commands.js";
 import { parseCli } from "./args.js";
 import { describeModels } from "./models.js";
@@ -62,6 +65,7 @@ ${bold("venicode")} — masked coding agent
 
   venicode                       start an interactive session
   venicode "<task>"              run one task and exit
+  <command> | venicode "<task>"  the same, with what is piped in after the task
   venicode --resume              continue the most recent session
   venicode --resume <id> "<task>"  continue a specific session
   venicode --sessions            list sessions in this directory
@@ -92,11 +96,25 @@ Options
 In an interactive session: /help /plan /go /undo /init /image /charter /ledger /compact /cost /budget /export
                            /model /models /effort /privacy /resume /clear /exit
 Your own commands are text files: .venicode/commands/<name>.md
-Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Ctrl-C interrupts
+Enter sends · \\ or Alt-Enter for a new line · up arrow for history · Esc or Ctrl-C interrupts
+You can type while it works: what you send then goes out when the task ends.
 `;
+
+/** How long a task given on the command line waits for piped input to begin. */
+const PIPE_PATIENCE_MS = 1000;
 
 export async function main(argv: string[]): Promise<number> {
   const { values, positionals, resumeId, updateCheck } = parseCli(argv);
+
+  // `venicode "task" | head` closes the pipe while there is more to print.
+  // That is no failure to report with a stack trace: stop the task, say nothing.
+  let stopTask = (): void => {};
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code !== "EPIPE") throw err;
+      stopTask();
+    });
+  }
 
   if (values.version) {
     process.stdout.write(`${VERSION}\n`);
@@ -114,13 +132,21 @@ export async function main(argv: string[]): Promise<number> {
   // Kicked off here and awaited at the very end: the check must never delay
   // the task, and a slow or dead endpoint must never block it either.
   // The demo promises no network at all, so it does not check either.
-  const update = checkForUpdate({ current: VERSION, disabled: !updateCheck || values.demo });
+  // The notice is for a person at a terminal, on stderr so that it never ends
+  // up in piped output. With nobody to read it, nothing is asked either.
+  const update = checkForUpdate({ current: VERSION, disabled: !updateCheck || values.demo || process.stderr.isTTY !== true });
   // The demo runs through exactly the same path as a real session — same
   // interface, same charter, same approvals — with the model replaced by a
   // recording and the project thrown away afterwards. Routing it anywhere else
   // would mean demonstrating code the user does not actually run.
   const demo = values.demo;
   const cwd = demo ? await createDemoProject() : values.cwd ?? process.cwd();
+  // A folder that is not there is a typing mistake. Working in it would mean
+  // creating it, and a session and files in a place nobody meant.
+  if (!demo && values.cwd !== undefined && !(await isFolder(cwd))) {
+    process.stderr.write(`${red(`--cwd: there is no folder at ${visible(cwd)}.`)}\n`);
+    return 2;
+  }
 
   if (values.sessions) return listSessions(cwd);
   if (values.delete !== undefined) return deleteSession(cwd, values.delete, values.yes);
@@ -142,19 +168,26 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
 
+  // An id that was given and leads nowhere is an error wherever it is used.
+  // Carrying on with another session instead would be acting on the wrong one.
+  const named = resumeId !== null && resumeId !== "latest";
+  const reopened = resumeId === null && !values.undo && !values.export ? null : await sessionFor(cwd, resumeId ?? "latest");
+  if (named && !reopened) {
+    process.stderr.write(`${red(`No session "${visible(resumeId)}" here.`)} ${dim("Try venicode --sessions")}\n`);
+    return 1;
+  }
+
   if (values.undo) {
-    const session = resumeId && resumeId !== "latest" ? await Daybook.open(cwd, resumeId).catch(() => null) : await Daybook.latest(cwd);
-    process.stdout.write(`${session ? describeUndo(await session.undo()) : "No session here, so nothing to undo."}\n`);
+    process.stdout.write(`${reopened ? visible(describeUndo(await reopened.undo())) : "No session here, so nothing to undo."}\n`);
     return 0;
   }
 
   if (values.export) {
-    const session = resumeId && resumeId !== "latest" ? await Daybook.open(cwd, resumeId).catch(() => null) : await Daybook.latest(cwd);
-    if (!session) {
+    if (!reopened) {
       process.stderr.write(`${red("No session to export here.")} ${dim("Try venicode --sessions")}\n`);
       return 1;
     }
-    process.stdout.write(transcriptMarkdown(session.messages, session.info));
+    process.stdout.write(transcriptMarkdown(reopened.messages, reopened.info));
     return 0;
   }
 
@@ -167,8 +200,41 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
 
+  let maxTurns: number | undefined;
+  if (values["max-turns"] !== undefined) {
+    if (!/^[1-9]\d*$/.test(values["max-turns"])) {
+      process.stderr.write(`${red("--max-turns takes a whole number above zero, for example 30.")}\n`);
+      return 2;
+    }
+    maxTurns = Number(values["max-turns"]);
+  }
+
   const typed = positionals.join(" ").trim();
-  const task = demo ? typed || DEMO_TASK : expandCommand(typed, await readOwnCommands(cwd)) ?? typed;
+  // Something piped in is the task, or goes with the one on the command line.
+  // The demo's model is a recording and takes neither.
+  let piped = "";
+  if (!demo && process.stdin.isTTY !== true) {
+    // With a task to run already, or a session to carry on, an input that is
+    // open and silent must not hold things up.
+    const got = await readPiped(process.stdin, { patienceMs: typed || resumeId ? PIPE_PATIENCE_MS : null });
+    if (got.kind === "too-large") {
+      process.stderr.write(
+        `${red("What was piped in is larger than 1 MB, so nothing was sent.")} ${dim("Save it to a file in the project and ask for that file to be read.")}\n`,
+      );
+      return 1;
+    }
+    if (got.kind === "silent") {
+      process.stderr.write(`${dim("Nothing was piped in within a second, so the task goes without it. Add < /dev/null to skip the wait.")}\n`);
+    } else {
+      piped = got.text.trim() === "" ? "" : got.text.trimEnd();
+    }
+  }
+  const commands = demo ? [] : await readOwnCommands(cwd);
+  const task = demo
+    ? typed || DEMO_TASK
+    : typed
+      ? [expandCommand(typed, commands) ?? typed, piped].filter(Boolean).join("\n\n")
+      : expandCommand(piped, commands) ?? piped;
   // No task and no terminal to ask at: there is nothing to do but explain.
   if (!task && !resumeId && !(process.stdout.isTTY === true && process.stdin.isTTY === true && !values.plain)) {
     process.stdout.write(USAGE);
@@ -208,14 +274,9 @@ export async function main(argv: string[]): Promise<number> {
 
   // A resumed ridotto keeps the tier it was recorded at: resuming replays the
   // whole transcript, so a lower tier would send all of it at that tier.
-  let reopened: Daybook | null = null;
-  if (resumeId) {
-    reopened = resumeId === "latest" ? await Daybook.latest(cwd) : await Daybook.open(cwd, resumeId).catch(() => null);
-    if (!reopened) {
-      process.stderr.write(`${red("No session to resume here.")} ${dim("Try venicode --sessions")}
-`);
-      return 1;
-    }
+  if (resumeId && !reopened) {
+    process.stderr.write(`${red("No session to resume here.")} ${dim("Try venicode --sessions")}\n`);
+    return 1;
   }
   const recordedTier = reopened && isTier(reopened.info.tier) ? reopened.info.tier : null;
   if (requestedTier && weakensTier(recordedTier, requestedTier)) {
@@ -314,22 +375,25 @@ export async function main(argv: string[]): Promise<number> {
     );
   }
 
-  let daybook: Daybook;
+  // A session is recorded from its first message on, with that message as
+  // what it is about. Opening venicode and leaving again records nothing: an
+  // empty session would be the latest one, and the one --resume carries on.
+  let daybook: Daybook | null = null;
   if (reopened) {
     daybook = reopened;
     await daybook.raiseTier(tier);
     process.stdout.write(
       `${dim(`resumed ridotto ${daybook.id} — ${daybook.messages.length} messages, ${daybook.info.turns} turns`)}\n`,
     );
-  } else {
-    daybook = await Daybook.create(cwd, { cwd, model, tier, task });
+  } else if (task) {
+    daybook = await Daybook.create(cwd, { cwd, model, tier, task: about(task) });
   }
 
   // MCP servers from .venicode/mcp.json. One that will not start is reported and
   // skipped; the session continues with the tools that did come up.
   const mcp = await McpHub.connect(await trustedMcpConfig(cwd), { cwd });
   for (const failure of mcp.errors) {
-    process.stderr.write(`${yellow(`MCP server "${failure.server}" did not start.`)} ${dim(failure.message)}\n`);
+    process.stderr.write(`${yellow(`MCP server "${visible(failure.server)}" did not start.`)} ${dim(visible(failure.message))}\n`);
   }
   if (mcp.tools().length > 0) {
     process.stdout.write(`${dim(`${mcp.tools().length} MCP tools available`)}\n`);
@@ -350,14 +414,31 @@ export async function main(argv: string[]): Promise<number> {
   let tuiRef: TuiHandle | null = null;
   let controller = new AbortController();
   let interrupted = false;
-  const onInterrupt = (): void => {
-    if (interrupted) process.exit(130);
+  let quit = false;
+  /** Stop the task that is running. Asked a second time, there is nothing more to stop. */
+  const interrupt = (): void => {
+    if (interrupted) return;
     interrupted = true;
     controller.abort();
     if (tuiRef) tuiRef.setInterrupting(true);
     else process.stdout.write(`\n${yellow("Interrupting… press Ctrl-C again to quit.")}\n`);
   };
-  process.on("SIGINT", onInterrupt);
+  /** Leave with the code a shell gives a program that Ctrl-C ended. */
+  const leave = (): void => {
+    quit = true;
+    // At the prompt the session ends the way /exit ends it, and tidies up.
+    // In the middle of a task there is nothing to wait for: it was asked to
+    // stop once already and has not.
+    if (!tuiRef?.leave()) process.exit(130);
+  };
+  // In the full-screen interface Ctrl-C arrives as a key and the interface
+  // decides what it means. A signal sent from outside is treated the same.
+  process.on("SIGINT", () => {
+    if (tuiRef) tuiRef.ctrlC();
+    else if (interrupted) leave();
+    else interrupt();
+  });
+  stopTask = () => controller.abort();
 
   const tui = useTui
     ? startTui({
@@ -365,11 +446,12 @@ export async function main(argv: string[]): Promise<number> {
         model,
         version: VERSION,
         contextLimit: contextLimit ?? null,
-        ridotto: daybook.id,
-        costUsd: daybook.info.costUsd ?? null,
+        ...(daybook ? { ridotto: daybook.id } : {}),
+        costUsd: daybook?.info.costUsd ?? null,
         plan: values.plan,
         interactive,
-        onInterrupt,
+        onInterrupt: interrupt,
+        onQuit: leave,
       })
     : null;
   tuiRef = tui;
@@ -386,9 +468,9 @@ export async function main(argv: string[]): Promise<number> {
       cwd,
       charter,
       registry,
-      daybook,
+      ...(daybook ? { daybook } : {}),
       cacheKey,
-      maxTurns: values["max-turns"] ? Number(values["max-turns"]) : undefined,
+      ...(maxTurns !== undefined ? { maxTurns } : {}),
       ...(contextLimit !== undefined ? { contextLimit } : {}),
       ...(maxImages !== undefined ? { maxImages } : {}),
       ...(effort !== null ? { effort } : {}),
@@ -408,7 +490,8 @@ export async function main(argv: string[]): Promise<number> {
     });
   }
 
-  async function runTask(what: string): Promise<AgentResult> {
+  /** `shown` is what the user sees as their message, where that is not what is sent. */
+  async function runTask(what: string, shown = what): Promise<AgentResult> {
     // A fresh controller per task: an interrupted task must not leave the next
     // one cancelled before it starts.
     controller = new AbortController();
@@ -416,6 +499,12 @@ export async function main(argv: string[]): Promise<number> {
     tui?.setInterrupting(false);
     tui?.setBusy(true);
     try {
+      if (!daybook) {
+        // The first message of a session: this is where it starts to exist.
+        daybook = await Daybook.create(cwd, { cwd, model, tier, task: about(shown) });
+        agent = makeAgent();
+        tui?.setSession(daybook.id);
+      }
       const attached = images;
       images = [];
       return await agent.run(what, { signal: controller.signal, plan, images: attached });
@@ -424,12 +513,16 @@ export async function main(argv: string[]): Promise<number> {
       // the prompt back.
       const message = (err as Error).message;
       if (tui) tui.say({ kind: "warning", text: message });
-      else process.stderr.write(`\n${red(message)}\n`);
+      else process.stderr.write(`\n${red(visible(message))}\n`);
       return { messages: agent.messages, turns, reason: "aborted", finalText: "", usage: null };
     } finally {
+      // The task is over, however it ended: Ctrl-C means what it means at an
+      // idle prompt again, and nothing is being interrupted any more.
+      interrupted = false;
+      tui?.setInterrupting(false);
       tui?.setBusy(false);
       tui?.setUsage(agent.wireTokens, contextLimit ?? null);
-      await daybook.flush();
+      await daybook?.flush();
     }
   }
 
@@ -453,7 +546,7 @@ export async function main(argv: string[]): Promise<number> {
 
   async function converse(message: string, shown = message): Promise<void> {
     tui!.say({ kind: "user", text: spoken(shown) });
-    last = await runTask(message);
+    last = await runTask(message, shown);
     afterPlan(last);
     tui!.nextTask();
   }
@@ -529,6 +622,7 @@ export async function main(argv: string[]): Promise<number> {
           } catch (err) {
             tui!.say({ kind: "warning", text: controller.signal.aborted ? "Interrupted; nothing was folded." : (err as Error).message });
           } finally {
+            interrupted = false;
             tui!.setInterrupting(false);
             tui!.setBusy(false);
             tui!.setUsage(agent.wireTokens, contextLimit ?? null);
@@ -537,6 +631,10 @@ export async function main(argv: string[]): Promise<number> {
         }
 
         if (result.exportTo !== undefined) {
+          if (!daybook) {
+            tui!.say({ kind: "note", text: "There is no conversation to save yet." });
+            continue;
+          }
           const file = resolve(cwd, result.exportTo || `venicode-${daybook.id}.md`);
           try {
             // The usual name is ours to write again; a file the user named is never written over.
@@ -633,7 +731,7 @@ export async function main(argv: string[]): Promise<number> {
             continue;
           }
           tier = result.setTier;
-          await daybook.raiseTier(tier);
+          await daybook?.raiseTier(tier);
           client = new VeniceClient({ apiKey, tier });
           tui!.setTier(tier);
           agent = makeAgent();
@@ -641,12 +739,13 @@ export async function main(argv: string[]): Promise<number> {
 
         if (result.clear) {
           // A new ridotto rather than a rewritten one: the old daybook stays
-          // on disk exactly as it was written.
-          daybook = await Daybook.create(cwd, { cwd, model, tier, task: "(cleared)" });
+          // on disk exactly as it was written. The new one begins with the
+          // next message, as the first one did.
+          daybook = null;
           cacheKey = randomUUID();
           agent = makeAgent();
           tui!.setUsage(0, contextLimit ?? null);
-          tui!.setSession(daybook.id);
+          tui!.setSession(null);
         }
         continue;
       }
@@ -656,19 +755,49 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   await mcp.close();
+  // Read here because TypeScript cannot see that a task, run inside a function, sets it.
+  const recorded = daybook as Daybook | null;
   if (tui) await tui.stop();
   else {
     const cost = agent.costUsd === null ? "" : `· ${dollars(agent.costUsd)} `;
-    process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`${cost}· ridotto ${daybook.id}`)}\n`);
+    process.stdout.write(`\n${statusLine(tier, model, turns)} ${dim(`${cost}${recorded ? `· ridotto ${recorded.id}` : ""}`)}\n`);
   }
-  if (plan && !interactive && last?.reason === "stop") {
-    process.stdout.write(`${dim(`Nothing was changed. To carry the plan out: venicode --resume ${daybook.id} "go ahead"`)}\n`);
+  if (plan && !interactive && last?.reason === "stop" && recorded) {
+    process.stdout.write(`${dim(`Nothing was changed. To carry the plan out: venicode --resume ${recorded.id} "go ahead"`)}\n`);
   }
 
   const notice = await update;
-  if (notice) process.stdout.write(`\n${dim(formatNotice(notice))}\n`);
+  if (notice) process.stderr.write(`\n${dim(formatNotice(notice))}\n`);
 
+  if (quit) return 130;
   return last === null || last.reason === "stop" ? 0 : 1;
+}
+
+async function isFolder(path: string): Promise<boolean> {
+  return stat(path).then((found) => found.isDirectory(), () => false);
+}
+
+/** The session `--resume` names, or the latest one. Null when there is none: an id that leads nowhere is no session. */
+async function sessionFor(cwd: string, id: string): Promise<Daybook | null> {
+  return id === "latest" ? Daybook.latest(cwd) : Daybook.open(cwd, id).catch(() => null);
+}
+
+/**
+ * What a session is about, for the list of sessions: its first message. Kept
+ * short, because it is written again with every turn and a message can be a
+ * megabyte of piped text.
+ */
+function about(message: string): string {
+  if (message.length <= ABOUT_LENGTH) return message;
+  const cut = message.charCodeAt(ABOUT_LENGTH - 1) >= 0xd800 && message.charCodeAt(ABOUT_LENGTH - 1) <= 0xdbff ? ABOUT_LENGTH - 1 : ABOUT_LENGTH;
+  return `${message.slice(0, cut)}…`;
+}
+
+const ABOUT_LENGTH = 400;
+
+/** One line of a session's first message, safe to print and cut between characters. */
+function oneLine(text: string, columns: number): string {
+  return clip(visible(text).replace(/\s+/g, " ").trim(), columns);
 }
 
 /** Where to turn when the model in use cannot look at pictures. */
@@ -698,7 +827,7 @@ async function listSessions(cwd: string): Promise<number> {
   for (const s of sessions) {
     const when = new Date(s.updatedAt).toLocaleString("sv-SE", { dateStyle: "short", timeStyle: "short" });
     process.stdout.write(
-      `${bold(s.id)}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${s.task.slice(0, 60)}\n`,
+      `${bold(visible(s.id))}  ${dim(when)}  ${dim(`${s.turns} ${s.turns === 1 ? "turn" : "turns"}`)}  ${oneLine(s.task, 60)}\n`,
     );
   }
   return 0;
@@ -708,7 +837,7 @@ async function listSessions(cwd: string): Promise<number> {
 async function deleteSession(cwd: string, id: string, yes: boolean): Promise<number> {
   const session = (await Daybook.list(cwd)).find((s) => s.id === id);
   if (!session) {
-    process.stderr.write(`${red(`No session "${id}" here.`)} ${dim("Try venicode --sessions")}\n`);
+    process.stderr.write(`${red(`No session "${visible(id)}" here.`)} ${dim("Try venicode --sessions")}\n`);
     return 1;
   }
   if (!yes) {
@@ -717,7 +846,7 @@ async function deleteSession(cwd: string, id: string, yes: boolean): Promise<num
       return 1;
     }
     const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await rl.question(`Delete ${bold(id)} (${session.task.slice(0, 60)}) for good? Your project's files stay as they are. ${dim("[y/N] ")}`);
+    const answer = await rl.question(`Delete ${bold(id)} (${oneLine(session.task, 60)}) for good? Your project's files stay as they are. ${dim("[y/N] ")}`);
     rl.close();
     if (!/^y(es)?$/i.test(answer.trim())) {
       process.stdout.write("Kept.\n");
@@ -753,7 +882,7 @@ if (isEntrypoint() || process.env.VENICODE_FORCE_MAIN) {
   main(process.argv.slice(2))
     .then((code) => process.exit(code))
     .catch((err) => {
-      process.stderr.write(`${red("venicode failed:")} ${(err as Error).message}\n`);
+      process.stderr.write(`${red("venicode failed:")} ${visible((err as Error).message)}\n`);
       process.exit(1);
     });
 }
@@ -769,10 +898,12 @@ if (isEntrypoint() || process.env.VENICODE_FORCE_MAIN) {
  */
 export async function trustedMcpConfig(cwd: string): Promise<McpConfig> {
   const { config, problems } = await readMcpConfig(cwd);
-  for (const problem of problems) process.stderr.write(`${yellow(".venicode/mcp.json:")} ${problem}.\n`);
+  for (const problem of problems) process.stderr.write(`${yellow(".venicode/mcp.json:")} ${visible(problem)}.\n`);
   if (!hasServers(config) || (await isProjectTrusted(cwd, config))) return config;
 
-  const lines = describeServers(config).map((l) => `  ${l}`).join("\n");
+  // What is asked about comes from a file in the repository, and is shown as
+  // it is written: a command must not be able to hide part of itself.
+  const lines = describeServers(config).map((l) => `  ${visible(l)}`).join("\n");
   process.stdout.write(`${yellow("This project wants to start MCP servers:")}\n${lines}\n`);
 
   if (!(process.stdin.isTTY && process.stdout.isTTY)) {

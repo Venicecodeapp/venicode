@@ -1,12 +1,13 @@
-import React from "react";
-import { Box, Static, Text, useInput, useStdout } from "ink";
+import React, { useEffect, useRef, useState } from "react";
+import { Box, Static, Text, useInput, useWindowSize } from "ink";
 import type { PrivacyTier } from "@venicode/venice";
 import { tierBadge } from "@venicode/venice";
 import type { ApprovalRequest, Preview } from "@venicode/core";
-import { dollars, lastRows, settle, statusIcon, type Line, type TuiState } from "./render.js";
+import { APPROVAL_QUIET_MS, answerKey, dollars, lastRows, settle, statusIcon, type Answer, type Line, type TuiState } from "./render.js";
 import { inline, segment } from "./markdown.js";
-import { Prompt } from "./Prompt.js";
+import { Prompt, promptLook } from "./Prompt.js";
 import type { InputState, Key } from "./input.js";
+import { clip } from "./width.js";
 
 export interface AppProps {
   state: TuiState;
@@ -17,37 +18,54 @@ export interface AppProps {
   wireTokens?: number;
   /** Set while the charter is waiting on the user. */
   pending: ApprovalRequest | null;
-  onAnswer: (answer: "yes" | "no" | "always") => void;
+  onAnswer: (answer: Answer) => void;
   interrupting: boolean;
+  /** Ctrl-C was pressed at an empty prompt: once more, soon, and the session ends. */
+  quitHint?: boolean;
   /** Plan mode is on. */
   plan?: boolean;
   ridotto?: string;
   /** Present in interactive mode; absent for a one-shot run. */
   input?: InputState;
   onKey?: (input: string, key: Key) => void;
-  /** True while the agent is working, so the box stops taking keys. */
+  onPaste?: (text: string) => void;
+  /** True while the agent is working: what is typed now is sent when it is done. */
   busy?: boolean;
+  /** Messages typed while it worked, waiting their turn. */
+  queued?: number;
   /** What can follow a slash. */
   commands?: ReadonlyArray<{ name: string; about: string }>;
+  /** Ctrl-C. What it means depends on what is going on, which the session knows. */
   onInterrupt?: () => void;
+  /** Esc while the agent is working and nothing is being asked. */
+  onEscape?: () => void;
+  /** How long an approval prompt must be left alone before a key answers it. */
+  approvalQuietMs?: number;
 }
 
-/** Room kept for the input box, the status line and the gaps around them. */
-const ROWS_BELOW = 8;
+/** Rows an approval prompt takes: two of text inside a border. */
+const APPROVAL_ROWS = 4;
 
 /**
  * Two regions, on purpose.
  *
  * `Static` prints a line once and never touches it again — that is what makes
  * the scrollback copyable and the redraws cheap. So only lines that are final
- * go there; everything that still changes lives in the Box below it, which has
- * to stay shorter than the screen.
+ * go there; everything that still changes lives in the Box below it.
+ *
+ * That Box has to stay shorter than the screen. The moment it is as tall, ink
+ * can no longer redraw it in place: it wipes the screen and prints everything
+ * again on every frame, which leaves a copy in the scrollback for each word of
+ * the answer. So its height is worked out here, not hoped for. What is under
+ * the answer never wraps and is counted row by row; the answer and the tools
+ * still running get the rows that are left and are cut off at the top beyond
+ * them.
  */
 export function App(props: AppProps): React.ReactElement {
   const { state, pending } = props;
-  // ink types this as any writable stream; a terminal knows its size.
-  const { rows = 24, columns = 80 } = useStdout().stdout as Partial<Pick<NodeJS.WriteStream, "rows" | "columns">>;
+  const { rows, columns } = useWindowSize();
   const { settled, live } = settle(state.done);
+  const busy = props.busy ?? false;
 
   // Ctrl-C has to be caught here. With ink in raw mode the terminal no longer
   // turns it into SIGINT, so a process-level handler never fires and the first
@@ -55,37 +73,57 @@ export function App(props: AppProps): React.ReactElement {
   useInput(
     (input, key) => {
       if (key.ctrl && input === "c") props.onInterrupt?.();
+      // At an approval prompt Esc is an answer, and belongs to the prompt.
+      else if (key.escape && busy && pending === null) props.onEscape?.();
     },
     { isActive: Boolean(props.onInterrupt) },
   );
 
+  const gap = rows >= 12;
+  const look =
+    props.input && props.onKey
+      ? promptLook({
+          state: props.input,
+          columns,
+          rows,
+          busy,
+          disabled: pending !== null,
+          ...(props.queued !== undefined ? { queued: props.queued } : {}),
+          ...(props.commands ? { commands: props.commands } : {}),
+        })
+      : null;
+  const notice = props.interrupting || props.quitHint;
+  const under = (pending ? APPROVAL_ROWS : 0) + (notice ? 1 : 0) + (look ? look.height : 0) + (gap ? 2 : 1);
+  const room = Math.max(0, rows - 1 - under);
+
   return (
     <Box flexDirection="column">
       <Static items={settled}>{(line, i) => <LineView key={i} line={line} />}</Static>
-      {live.map((line, i) => <LineView key={i} line={line} />)}
 
-      {state.streaming ? (
-        <Markdown text={lastRows(state.streaming, rows - ROWS_BELOW, columns)} />
+      {room > 0 ? (
+        <Box flexDirection="column" maxHeight={room} overflow="hidden" justifyContent="flex-end">
+          <Box flexDirection="column" flexShrink={0}>
+            {live.map((line, i) => <LineView key={i} line={line} />)}
+            {/* One column less than there is: a block of code is drawn one column in. */}
+            {state.streaming ? <Markdown text={lastRows(state.streaming, room, columns - 1)} /> : null}
+            {state.thinking && !state.streaming ? <Text dimColor>thinking…</Text> : null}
+          </Box>
+        </Box>
       ) : null}
-      {state.thinking && !state.streaming ? <Text dimColor>thinking…</Text> : null}
 
-      {pending ? <Approval request={pending} onAnswer={props.onAnswer} /> : null}
+      {pending ? <Approval request={pending} onAnswer={props.onAnswer} quietMs={props.approvalQuietMs ?? APPROVAL_QUIET_MS} /> : null}
 
       {props.interrupting ? (
-        <Text color="yellow">Interrupting… press Ctrl-C again to quit.</Text>
+        <Text color="yellow" wrap="truncate">Interrupting… press Ctrl-C again to quit.</Text>
+      ) : props.quitHint ? (
+        <Text dimColor wrap="truncate">Press Ctrl-C again to quit.</Text>
       ) : null}
 
-      {props.input && props.onKey ? (
-        <Prompt
-          state={props.input}
-          onKey={props.onKey}
-          disabled={props.busy || pending !== null}
-          {...(props.commands ? { commands: props.commands } : {})}
-          {...(props.busy ? { placeholder: "working… Ctrl-C to interrupt" } : {})}
-        />
+      {look && props.onKey ? (
+        <Prompt look={look} onKey={props.onKey} disabled={pending !== null} {...(props.onPaste ? { onPaste: props.onPaste } : {})} />
       ) : null}
 
-      <Status {...props} />
+      <Status {...props} gap={gap} />
     </Box>
   );
 }
@@ -116,7 +154,7 @@ function LineView({ line }: { line: Line }): React.ReactElement {
     <Box flexDirection="column">
       <Text>
         <Text color={colour}>{statusIcon(line.status)}</Text> <Text bold>{line.name}</Text>{" "}
-        <Text dimColor>{truncate(line.label ?? line.target, 70)}</Text>
+        <Text dimColor>{clip(line.label ?? line.target, 70)}</Text>
       </Text>
       {/* While it runs only the latest, so that this stays shorter than the screen. */}
       {line.looked ? <Text dimColor>{`  · ${line.status === "running" ? line.looked.at(-1) : line.looked.join(" · ")}`}</Text> : null}
@@ -156,29 +194,63 @@ export function Markdown({ text }: { text: string }): React.ReactElement {
 function Approval({
   request,
   onAnswer,
+  quietMs,
 }: {
   request: ApprovalRequest;
-  onAnswer: (answer: "yes" | "no" | "always") => void;
+  onAnswer: (answer: Answer) => void;
+  quietMs: number;
 }): React.ReactElement {
+  // A key answers only once the prompt has been on screen, untouched, for a
+  // moment. Without that, a key that bounces approves the next question
+  // before it has been read, and so does the next letter of a message that was
+  // being typed when the prompt appeared. Each key that comes too early starts
+  // the wait again.
+  const asked = useRef<ApprovalRequest | null>(null);
+  const quietUntil = useRef(0);
+  const [live, setLive] = useState(quietMs <= 0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const wait = (): void => {
+    quietUntil.current = Date.now() + quietMs;
+    if (timer.current) clearTimeout(timer.current);
+    if (quietMs <= 0) return;
+    setLive(false);
+    timer.current = setTimeout(() => setLive(true), quietMs);
+  };
+  // A second question straight after the first is a new prompt, even where
+  // React keeps the same component for it.
+  if (asked.current !== request) {
+    asked.current = request;
+    quietUntil.current = Date.now() + quietMs;
+  }
+  useEffect(() => {
+    wait();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [request]);
+
   useInput((input, key) => {
-    const char = input.toLowerCase();
-    if (key.ctrl) return; // Ctrl-C belongs to the app, not to this prompt
-    if (char === "y" || key.return) onAnswer("yes");
-    else if (char === "a") onAnswer("always");
-    else if (char === "n" || key.escape) onAnswer("no");
+    if (key.ctrl && input === "c") return; // Ctrl-C belongs to the app, not to this prompt
+    if (Date.now() < quietUntil.current) {
+      wait();
+      return;
+    }
+    const answer = answerKey(input, key);
+    if (answer) onAnswer(answer);
   });
 
   const { added, removed } = request.preview.stats;
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="yellow" paddingX={1}>
-      <Text>
+      <Text wrap="truncate">
         <Text color="yellow" bold>
           unmask
         </Text>{" "}
-        <Text bold>{request.tool}</Text> <Text dimColor>{truncate(request.target, 60)}</Text>
+        <Text bold>{request.tool}</Text> <Text dimColor>{clip(request.target, 60)}</Text>
         {added || removed ? <Text dimColor>{`  +${added} -${removed}`}</Text> : null}
       </Text>
-      <Text dimColor>[y]es · [n]o · [a]lways this session</Text>
+      <Text dimColor wrap="truncate">{live ? "[y]es · [n]o · [a]lways this session" : "one moment…"}</Text>
     </Box>
   );
 }
@@ -208,7 +280,7 @@ function prefix(kind: string): string {
   return " ";
 }
 
-function Status(props: AppProps): React.ReactElement {
+function Status(props: AppProps & { gap: boolean }): React.ReactElement {
   const { state, tier, model } = props;
   const parts = [model, `turn ${state.turns}`];
 
@@ -221,22 +293,23 @@ function Status(props: AppProps): React.ReactElement {
   if (state.costUsd !== null) parts.push(dollars(state.costUsd));
   if (props.ridotto) parts.push(`ridotto ${props.ridotto}`);
 
+  // One row, whatever the width: the left side gives way, the version does not.
   return (
-    <Box marginTop={1} justifyContent="space-between">
-      <Text>
+    <Box marginTop={props.gap ? 1 : 0} justifyContent="space-between">
+      <Text wrap="truncate">
         <Text color={tier === "sealed" ? "green" : "yellow"}>{tierBadge(tier)}</Text>
         {props.plan ? <Text color="cyan">{" plan"}</Text> : null}
         <Text dimColor>{` ${parts.join(" · ")}`}</Text>
       </Text>
-      {props.version ? <Text dimColor>{`v${props.version}`}</Text> : null}
+      {props.version ? (
+        <Box flexShrink={0}>
+          <Text dimColor>{` v${props.version}`}</Text>
+        </Box>
+      ) : null}
     </Box>
   );
 }
 
 function thousands(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
-function truncate(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }

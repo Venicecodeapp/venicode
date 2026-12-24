@@ -1,6 +1,7 @@
-import type { AgentEvent } from "@venicode/core";
+import { visible, type AgentEvent } from "@venicode/core";
 import { tierBadge, type PrivacyTier } from "@venicode/venice";
-import { nudgeNote, retryNote, stopNote } from "./tui/render.js";
+import { cleanPiece, nudgeNote, retryNote, stopNote } from "./tui/render.js";
+import { clip } from "./tui/width.js";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code: string) => (s: string) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -18,22 +19,41 @@ export function statusLine(tier: PrivacyTier, model: string, turns: number): str
   return dim(`${badge} · ${model} · turn ${turns}`);
 }
 
+/** A carriage return at the end of the last piece of the answer, held until the next piece shows what it was. */
+let held = "";
+
+/**
+ * What `--plain` prints for an event.
+ *
+ * Everything in an event that came from the model, a tool or a file is made
+ * visible before it is written. Printed raw, an answer could retitle the
+ * window, write to the clipboard or wipe what stands above it, and a command
+ * could paint over its own name, in a terminal and in a log read with `cat`.
+ */
 export function renderEvent(event: AgentEvent): void {
+  if (event.type === "text") {
+    const piece = cleanPiece(held, event.text);
+    held = piece.held;
+    process.stdout.write(piece.text);
+    return;
+  }
+  // Nothing more follows on that line of the answer, so what was held is shown.
+  if (held) {
+    process.stdout.write(visible(held));
+    held = "";
+  }
   switch (event.type) {
-    case "text":
-      process.stdout.write(event.text);
-      break;
     case "tool-start":
-      process.stdout.write(`\n${dim("⏺")} ${bold(event.name)} ${dim(truncate(event.label ?? event.target, 70))}`);
+      process.stdout.write(`\n${dim("⏺")} ${bold(visible(event.name))} ${dim(truncate(visible(event.label ?? event.target), 70))}`);
       break;
     case "helper":
-      process.stdout.write(`\n  ${dim(`· ${event.name} ${truncate(event.target || ".", 70)}`)}`);
+      process.stdout.write(`\n  ${dim(`· ${visible(event.name)} ${truncate(visible(event.target || "."), 70)}`)}`);
       break;
     case "tool-end":
-      process.stdout.write(event.ok ? ` ${green("✓")}\n` : ` ${red("✗")}\n  ${dim(firstLine(event.result))}\n`);
+      process.stdout.write(event.ok ? ` ${green("✓")}\n` : ` ${red("✗")}\n  ${dim(firstLine(visible(event.result.slice(0, 400))))}\n`);
       break;
     case "retry":
-      process.stdout.write(`\n${dim(`⎯ ${retryNote(event)}`)}\n`);
+      process.stdout.write(`\n${dim(`⎯ ${visible(retryNote(event))}`)}\n`);
       break;
     case "nudge":
       process.stdout.write(`\n${dim(`⎯ ${nudgeNote(event.why)}`)}\n`);
@@ -54,9 +74,9 @@ export function renderEvent(event: AgentEvent): void {
   }
 }
 
+/** One line, cut between characters so that half of an emoji is never printed. */
 function truncate(s: string, n: number): string {
-  const flat = s.replace(/\s+/g, " ").trim();
-  return flat.length > n ? `${flat.slice(0, n)}…` : flat;
+  return clip(s.replace(/\s+/g, " ").trim(), n + 1);
 }
 
 function firstLine(s: string): string {

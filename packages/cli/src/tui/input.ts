@@ -1,3 +1,6 @@
+import { visible } from "@venicode/core";
+import { TAB, firstGrapheme, graphemes, hardWrap, lastGrapheme, width } from "./width.js";
+
 /**
  * Line editing, as a pure function.
  *
@@ -8,6 +11,7 @@
  */
 export interface InputState {
   value: string;
+  /** An offset into `value`, always between two characters as a person counts them. */
   cursor: number;
   /** Submitted lines, oldest first. */
   history: string[];
@@ -22,6 +26,8 @@ export interface Key {
   downArrow?: boolean;
   leftArrow?: boolean;
   rightArrow?: boolean;
+  home?: boolean;
+  end?: boolean;
   return?: boolean;
   backspace?: boolean;
   delete?: boolean;
@@ -63,13 +69,14 @@ function sharedStart(words: string[]): string {
   return shared;
 }
 
+/** Half of a character that lost its other half. Never sent: an API answers it with an error. */
+const TORN = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 export function applyKey(state: InputState, input: string, key: Key = {}, commands: readonly string[] = []): KeyResult {
   // A paste arrives as one chunk, newlines and all. It must never submit —
   // pasting a four-line stack trace should put four lines in the box, not fire
   // the first line off to the model and leave the rest behind.
-  if (input.length > 1 && !key.ctrl && !key.meta) {
-    return { state: insert(state, input.replace(/\r\n?/g, "\n")) };
-  }
+  if (input.length > 1 && !key.ctrl && !key.meta) return { state: paste(state, input) };
 
   if (key.return) {
     // Alt/Option-Enter, and a trailing backslash, both mean "keep typing".
@@ -77,7 +84,7 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
     if (state.value.endsWith("\\")) {
       return { state: insert(withValue(state, state.value.slice(0, -1), state.cursor - 1), "\n") };
     }
-    const line = state.value;
+    const line = state.value.replace(TORN, "\uFFFD");
     if (!line.trim()) return { state };
     return {
       state: {
@@ -86,6 +93,31 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
       },
       submit: line,
     };
+  }
+
+  if (key.home) return { state: { ...state, cursor: lineStart(state) } };
+  if (key.end) return { state: { ...state, cursor: lineEnd(state) } };
+
+  // By word: Option or Ctrl with an arrow. macOS Terminal sends Esc b and
+  // Esc f for Option with an arrow, which arrive as meta with a letter.
+  if (key.meta || key.ctrl) {
+    if (key.leftArrow) return { state: { ...state, cursor: wordStart(state) } };
+    if (key.rightArrow) return { state: { ...state, cursor: wordEnd(state) } };
+  }
+  if (key.meta) {
+    if (key.backspace) return { state: remove(state, wordStart(state), state.cursor) };
+    if (key.delete) return { state: remove(state, state.cursor, wordEnd(state)) };
+    switch (input) {
+      case "b":
+        return { state: { ...state, cursor: wordStart(state) } };
+      case "f":
+        return { state: { ...state, cursor: wordEnd(state) } };
+      case "d":
+        return { state: remove(state, state.cursor, wordEnd(state)) };
+      default:
+        // Option with any other key is a shortcut we do not have, not a letter to type.
+        return { state };
+    }
   }
 
   if (key.ctrl) {
@@ -97,37 +129,28 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
       case "u":
         return { state: withValue(state, "", 0) };
       case "w":
-        return { state: deleteWord(state) };
+        return { state: remove(state, wordStart(state), state.cursor) };
       case "k":
         return { state: withValue(state, state.value.slice(0, state.cursor), state.cursor) };
+      case "d":
+        return { state: remove(state, state.cursor, after(state)) };
       default:
         return { state };
     }
   }
 
-  if (key.backspace || (key.delete && !key.shift)) {
-    if (state.cursor === 0) return { state };
-    return {
-      state: withValue(
-        state,
-        state.value.slice(0, state.cursor - 1) + state.value.slice(state.cursor),
-        state.cursor - 1,
-      ),
-    };
-  }
+  if (key.backspace) return { state: remove(state, before(state), state.cursor) };
+  // Delete takes the character under the cursor, and leaves the one before it alone.
+  if (key.delete) return { state: remove(state, state.cursor, after(state)) };
 
-  if (key.leftArrow) return { state: { ...state, cursor: Math.max(0, state.cursor - 1) } };
-  if (key.rightArrow) {
-    return { state: { ...state, cursor: Math.min(state.value.length, state.cursor + 1) } };
-  }
+  if (key.leftArrow) return { state: { ...state, cursor: before(state) } };
+  if (key.rightArrow) return { state: { ...state, cursor: after(state) } };
 
-  // Up and down walk history only while the box holds a single line; once it
-  // is multi-line they move between those lines, which is what you want when
-  // you have just pasted something and need to fix line three.
-  if (key.upArrow) return { state: state.value.includes("\n") ? moveLine(state, -1) : back(state) };
-  if (key.downArrow) {
-    return { state: state.value.includes("\n") ? moveLine(state, 1) : forward(state) };
-  }
+  // Up and down move between the lines of the box. From its first line, up
+  // goes on to what was sent before; from its last, down comes back. A message
+  // of several lines in the history is then one more thing to pass, not a wall.
+  if (key.upArrow) return { state: position(state).row === 0 ? back(state) : moveLine(state, -1) };
+  if (key.downArrow) return { state: onLastLine(state) ? forward(state) : moveLine(state, 1) };
 
   if (key.tab) {
     // As far as the candidates agree; all the way, with room for an argument, when there is one.
@@ -142,6 +165,11 @@ export function applyKey(state: InputState, input: string, key: Key = {}, comman
   return { state: insert(state, input) };
 }
 
+/** Text from the clipboard goes in whole, whatever is in it, and is never sent by itself. */
+export function paste(state: InputState, text: string): InputState {
+  return insert(state, text.replace(/\r\n?/g, "\n"));
+}
+
 function insert(state: InputState, text: string): InputState {
   return withValue(
     state,
@@ -150,8 +178,36 @@ function insert(state: InputState, text: string): InputState {
   );
 }
 
+/** Take out what lies between two offsets, and leave the cursor where it was. */
+function remove(state: InputState, from: number, to: number): InputState {
+  if (from === to) return state;
+  return withValue(state, state.value.slice(0, from) + state.value.slice(to), from);
+}
+
 function withValue(state: InputState, value: string, cursor: number): InputState {
   return { ...state, value, cursor: clamp(cursor, 0, value.length), historyIndex: null };
+}
+
+/**
+ * Where the character before the cursor begins. A character is what a person
+ * sees as one: an emoji is two or more units of the string, and half of one is
+ * not text.
+ */
+function before(state: InputState): number {
+  const { value, cursor } = state;
+  if (cursor === 0) return 0;
+  const start = lineStart(state);
+  if (start === cursor) return cursor - 1;
+  return cursor - lastGrapheme(value.slice(start, cursor)).length;
+}
+
+/** Where the character under the cursor ends. */
+function after(state: InputState): number {
+  const { value, cursor } = state;
+  if (cursor === value.length) return cursor;
+  const end = lineEnd(state);
+  if (end === cursor) return cursor + 1;
+  return cursor + firstGrapheme(value.slice(cursor, end)).length;
 }
 
 /** One step back through history, parking the current line on the way out. */
@@ -188,7 +244,21 @@ function moveLine(state: InputState, direction: -1 | 1): InputState {
 
   let offset = 0;
   for (let i = 0; i < target; i++) offset += lines[i]!.length + 1;
-  return { ...state, cursor: offset + Math.min(column, lines[target]!.length) };
+  // Straight up or down on the screen, which is not the same offset when a line has wide characters.
+  return { ...state, cursor: offset + offsetAt(lines[target]!, width(lines[row]!.slice(0, column))) };
+}
+
+/** The offset in a line that is this many columns in, or as near before it as a character begins. */
+function offsetAt(line: string, columns: number): number {
+  let used = 0;
+  let offset = 0;
+  for (const grapheme of graphemes(line)) {
+    const next = width(grapheme);
+    if (used + next > columns) break;
+    used += next;
+    offset += grapheme.length;
+  }
+  return offset;
 }
 
 export function position(state: InputState): { row: number; column: number } {
@@ -197,9 +267,13 @@ export function position(state: InputState): { row: number; column: number } {
   return { row: lines.length - 1, column: lines.at(-1)!.length };
 }
 
+function onLastLine(state: InputState): boolean {
+  return !state.value.includes("\n", state.cursor);
+}
+
 function lineStart(state: InputState): number {
   const index = state.value.lastIndexOf("\n", state.cursor - 1);
-  return index === -1 ? 0 : index + 1;
+  return index === -1 || state.cursor === 0 ? 0 : index + 1;
 }
 
 function lineEnd(state: InputState): number {
@@ -207,12 +281,162 @@ function lineEnd(state: InputState): number {
   return index === -1 ? state.value.length : index;
 }
 
-function deleteWord(state: InputState): InputState {
-  const before = state.value.slice(0, state.cursor);
-  const trimmed = before.replace(/\S*\s*$/, "");
-  return withValue(state, trimmed + state.value.slice(state.cursor), trimmed.length);
+/** A word is what stands between spaces, as Ctrl-W has always taken it. */
+function wordStart(state: InputState): number {
+  return state.value.slice(0, state.cursor).replace(/\S*\s*$/, "").length;
+}
+
+function wordEnd(state: InputState): number {
+  return state.cursor + /^\s*\S*/.exec(state.value.slice(state.cursor))![0].length;
 }
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(Math.max(n, min), max);
+}
+
+/** One row of the box as it is drawn. */
+export interface BoxRow {
+  /** The text of the row, when the cursor is not on it. */
+  text: string;
+  /** The row split around the cursor, when it is here. */
+  cursor?: { before: string; at: string; after: string };
+  /** The very first row of the message, which carries the prompt sign. */
+  first: boolean;
+}
+
+export interface BoxView {
+  rows: BoxRow[];
+  /** Lines of the message that are out of sight above and below. */
+  above: number;
+  below: number;
+}
+
+/**
+ * The part of the box that is drawn: the rows around the cursor, at most
+ * `most` of them.
+ *
+ * Everything that changes on screen has to stay shorter than the terminal, or
+ * each keystroke prints the whole box again into the scrollback. A pasted
+ * stack trace of two hundred lines is still all there, and all of it is sent;
+ * only this window of it is on screen.
+ */
+export function boxView(state: InputState, columns: number, most: number): BoxView {
+  const lines = state.value.split("\n");
+  const { row, column } = position(state);
+  // Two columns for the prompt sign, one so that the cursor has room after a full row.
+  const room = Math.max(4, columns - 3);
+  const height = Math.max(1, most);
+
+  // The cursor's own line first, then its neighbours while there is room, so
+  // that a paste of thousands of lines costs no more to draw than ten.
+  const own = wrapAround(lines[row]!, column, room);
+  let rows = own.rows.map((text, index): BoxRow => ({
+    text,
+    first: row === 0 && index === 0 && own.above === 0,
+    ...(index === own.cursorRow ? { cursor: own.cursor } : {}),
+  }));
+  let cursorRow = own.cursorRow;
+  let { above, below } = own;
+  let top = row;
+  let bottom = row;
+  while (rows.length < height && (top > 0 || bottom < lines.length - 1)) {
+    if (bottom < lines.length - 1) {
+      const next = someRows(lines[++bottom]!, room, height, "start");
+      rows = [...rows, ...next.rows.map((text): BoxRow => ({ text, first: false }))];
+      below += next.hidden;
+    }
+    if (rows.length < height && top > 0) {
+      const next = someRows(lines[--top]!, room, height, "end");
+      const added = next.rows.map((text, index): BoxRow => ({ text, first: top === 0 && index === 0 && next.hidden === 0 }));
+      rows = [...added, ...rows];
+      cursorRow += added.length;
+      above += next.hidden;
+    }
+  }
+
+  // More than fits: keep the cursor's row in the middle, without leaving a gap at either end.
+  const from = clamp(cursorRow - Math.floor(height / 2), 0, Math.max(0, rows.length - height));
+  const drawn = rows.slice(from, from + height);
+  return {
+    rows: drawn,
+    above: top + above + from,
+    below: lines.length - 1 - bottom + below + (rows.length - from - drawn.length),
+  };
+}
+
+/** Nothing in it needs care: no control character, no tab, nothing wide. */
+const PLAIN = /^[\x20-\x7e]*$/;
+
+/** Text as the box draws it: nothing in it acts on the terminal, and a tab has a width. */
+function shown(text: string): string {
+  return PLAIN.test(text) ? text : visible(text, { prose: true }).replaceAll("\t", TAB);
+}
+
+/** Rows of a line, each as wide as it will be once drawn. */
+function rowsOf(line: string, room: number): string[] {
+  return hardWrap(line, room, (grapheme) => width(shown(grapheme)));
+}
+
+/** How many rows of a long line are worked out on either side of the cursor. */
+const ROWS_AROUND = 12;
+
+/**
+ * The first or the last rows of a line next to the cursor's. A pasted line can
+ * be a megabyte long, so only as much of it as can be on screen is measured;
+ * `hidden` is about how many rows the rest would take.
+ */
+function someRows(line: string, room: number, want: number, which: "start" | "end"): { rows: string[]; hidden: number } {
+  const span = room * want;
+  if (line.length <= span) return { rows: rowsOf(line, room).map(shown), hidden: 0 };
+  const cut = which === "start" ? wholeUnits(line, span) : wholeUnits(line, line.length - span);
+  const part = which === "start" ? line.slice(0, cut) : line.slice(cut);
+  return { rows: rowsOf(part, room).map(shown), hidden: Math.ceil((line.length - part.length) / room) };
+}
+
+/** One line cut into rows around the cursor, with the row the cursor is on split around it. */
+function wrapAround(
+  line: string,
+  column: number,
+  room: number,
+): { rows: string[]; cursorRow: number; cursor: { before: string; at: string; after: string }; above: number; below: number } {
+  // The rows far before the cursor are skipped a row's worth of characters at
+  // a time, which keeps the others where they were while the cursor moves.
+  const span = room * ROWS_AROUND;
+  const skipped = column > span ? wholeUnits(line, Math.floor((column - span) / room) * room) : 0;
+  const until = wholeUnits(line, column + span);
+
+  const rows = rowsOf(line.slice(skipped, until), room);
+  let offset = skipped;
+  let cursorRow = rows.length - 1;
+  for (let i = 0; i < rows.length; i++) {
+    const end = offset + rows[i]!.length;
+    // At the seam between two rows the cursor belongs to the start of the second.
+    if (column < end || i === rows.length - 1) {
+      cursorRow = i;
+      break;
+    }
+    offset = end;
+  }
+  const text = rows[cursorRow]!;
+  const inRow = clamp(column - offset, 0, text.length);
+  const under = shown(firstGrapheme(text.slice(inRow)));
+  return {
+    rows: rows.map(shown),
+    cursorRow,
+    cursor: {
+      before: shown(text.slice(0, inRow)),
+      // Past the end of the line, or on a mark that takes no room, there would be nothing to light up.
+      at: width(under) === 0 ? ` ${under}` : under,
+      after: shown(text.slice(inRow + firstGrapheme(text.slice(inRow)).length)),
+    },
+    above: Math.floor(skipped / room),
+    below: Math.ceil((line.length - until) / room),
+  };
+}
+
+/** An offset moved back if it would otherwise fall between the two halves of a character. */
+function wholeUnits(text: string, offset: number): number {
+  const at = clamp(offset, 0, text.length);
+  const code = text.charCodeAt(at);
+  return at > 0 && code >= 0xdc00 && code <= 0xdfff ? at - 1 : at;
 }
