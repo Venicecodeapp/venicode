@@ -219,7 +219,7 @@ describe("the agent applies all of this to real files", () => {
     await agent.run("write the notes");
 
     expect(titles[0]).toMatch(/^replace docs\/notes\.txt → .*profile\.sh \(outside the project\)$/);
-    expect(titles[1]).toBe(`replace docs/alias.ts → ${join("src", "app.ts")}`);
+    expect(titles[1]).toBe("replace docs/alias.ts → src/app.ts");
     // The same file under another spelling is not a link, wherever the disk ignores case.
     expect(titles[2]).toMatch(/^(replace|create) readme\.MD$/);
     expect(await readFile(join(outside, "profile.sh"), "utf8")).toBe("export A=1\n");

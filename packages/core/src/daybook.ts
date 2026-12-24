@@ -260,12 +260,21 @@ export class Daybook {
       const path = join(this.dir, "meta.json");
       const draft = `${path}.${process.pid}.tmp`;
       await writeFile(draft, JSON.stringify(stored, null, 2), "utf8");
-      try {
-        await rename(draft, path);
-      } catch {
-        // Windows will not rename onto a file somebody is reading.
-        await writeFile(path, JSON.stringify(stored, null, 2), "utf8");
-        await rm(draft, { force: true });
+      // Windows will not always rename onto a file somebody has open, so it
+      // is tried a few times before the description is written in place.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(draft, path);
+          break;
+        } catch {
+          if (attempt < 4) {
+            await new Promise((done) => setTimeout(done, 10 * (attempt + 1)));
+            continue;
+          }
+          await writeFile(path, JSON.stringify(stored, null, 2), "utf8");
+          await rm(draft, { force: true });
+          break;
+        }
       }
     });
     this.queue = written.catch(() => undefined);
