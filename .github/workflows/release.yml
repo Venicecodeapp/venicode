@@ -62,6 +62,12 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          # A tag is also what a GitHub release is made from. Until the npm
+          # organisation and its token exist, that is all it does.
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::notice::No NPM_TOKEN secret, so nothing was published to npm."
+            exit 0
+          fi
           for pkg in venice core cli; do
             (cd "packages/$pkg" && npm publish)
           done
