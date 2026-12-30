@@ -131,10 +131,11 @@ venicode "fix the failing test in src/auth.ts"
 
 ## What it can do
 
-- **Ten tools:** read, write, edit, bash, glob, grep, a to-do list, `explore` (a read-only
-  helper for large codebases), `fetch` (reads a web page) and `search` (searches the web).
-  The last two ask first, every time. Plus any [MCP server](https://venicode.com/docs/mcp)
-  you trust.
+- **Twelve tools:** read, write, edit, `notebook` (changes one cell of a Jupyter notebook),
+  bash, `process` (looks after commands left running in the background), glob, grep, a to-do
+  list, `explore` (a read-only helper for large codebases), `fetch` (reads a web page) and
+  `search` (searches the web). The last two ask first, every time. Plus any
+  [MCP server](https://venicode.com/docs/mcp) you trust.
 - **Plan first.** `/plan` looks around and changes nothing; `/go` does the work.
 - **Any model that fits the mask.** `venicode --models` lists them with price and privacy.
 - **Sessions that last.** Each one is kept on your disk and can be resumed. Long ones are
