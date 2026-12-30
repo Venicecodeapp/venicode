@@ -22,7 +22,7 @@ export const MENU = [
   ["Use it", [["terminal", "Terminal"], ["desktop", "Desktop app"], ["sessions", "Sessions"]]],
   ["Stay in control", [["privacy", "Privacy tiers"], ["permissions", "Permissions"], ["tools", "What the agent can do"]]],
   ["Set up a project", [["instructions", "Project instructions"], ["mcp", "MCP servers"]]],
-  ["Reference", [["files", "Files and variables"], ["troubleshooting", "Troubleshooting"], ["limits", "Known limits"]]],
+  ["Reference", [["files", "Files and variables"], ["troubleshooting", "Troubleshooting"], ["limits", "Known limits"], ["code-signing", "Code signing policy"]]],
 ];
 export const PAGES = MENU.flatMap(([, pages]) => pages);
 

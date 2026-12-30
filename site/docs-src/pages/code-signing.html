@@ -1,0 +1,28 @@
+<!-- title: Code signing policy -->
+<!-- description: Which venicode downloads are signed, who may change and approve a release, how the installer is built, and what the program sends. -->
+<p class="lead">A signature shows who published a file and that nobody changed it since. This page says what is signed today, and the rules a release follows.</p>
+
+<h2>What is signed today</h2>
+<p><b>Nothing yet.</b> The Windows installer of version 0.1.0 has no signature, so Windows warns about an unknown publisher. We plan to apply to <a href="https://signpath.org" rel="noopener noreferrer">SignPath Foundation</a>, which signs open-source projects for free. We have not been accepted, and this page will say so when we are. There is no macOS download, because the app isn't signed for macOS.</p>
+<p>Until then, compare the file's checksum with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/Venicecodeapp/venicode/releases" rel="noopener noreferrer">release page</a>. <a href="/docs/install#desktop-app-for-windows">Install</a> shows how.</p>
+
+<h2>Who does what</h2>
+<ul>
+  <li><b>Committers and reviewers:</b> <a href="https://github.com/Venicecodeapp" rel="noopener noreferrer">Venicecodeapp</a> and <a href="https://github.com/vvveity" rel="noopener noreferrer">vvveity</a>. A change proposed by anyone else is reviewed by one of them before it goes in.</li>
+  <li><b>Approver:</b> <a href="https://github.com/Venicecodeapp" rel="noopener noreferrer">Venicecodeapp</a>. Every signature will need this account's approval, release by release.</li>
+</ul>
+
+<h2>How a signed release will be made</h2>
+<ul>
+  <li>Only files built by <a href="https://github.com/Venicecodeapp/venicode/blob/main/.github/workflows/windows-installer.yml" rel="noopener noreferrer">the public workflow</a> on GitHub, from the source in our repository, will be signed. The 0.1.0 installer was built on our own computer, before that workflow existed.</li>
+  <li>We sign only venicode. Open-source parts it contains, such as Electron, keep the signatures of their own makers, if they have any.</li>
+</ul>
+
+<h2>Privacy</h2>
+<p>venicode sends what you give it to the Venice API, with your key, because that is its job. The terminal version also asks venicode.com for the latest version number, at most once a day, and you can turn that off. There is no telemetry. <a href="/docs/privacy#what-leaves-your-computer">What leaves your computer</a> is the full list.</p>
+
+<h2>Removing it</h2>
+<p>Uninstall venicode in Windows' settings, like any other app. <a href="/docs/install#remove-it">Remove it</a> lists the files it leaves behind.</p>
+
+<h2>Report a file</h2>
+<p>If you find a file that claims to be venicode and doesn't match our checksums, write to <a href="mailto:security@venicode.com">security@venicode.com</a>.</p>

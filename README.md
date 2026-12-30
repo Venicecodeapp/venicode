@@ -269,7 +269,8 @@ secret, survive compaction halfway.
 
 To build an installable desktop app, run `pnpm --filter @venicode/desktop package`. The
 builds are **unsigned**: signing needs a developer identity, and a build that pretends to be
-signed is worse than one that admits it is not.
+signed is worse than one that admits it is not. The
+[code signing policy](https://venicode.com/docs/code-signing) says what is signed and who approves it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) is the way in, [SECURITY.md](SECURITY.md) says what counts
 as a security bug and how to report one, and [RELEASING.md](RELEASING.md) how a release is cut.

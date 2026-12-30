@@ -62,6 +62,7 @@
         <li><a href="/docs/files">Files and variables</a></li>
         <li><a href="/docs/troubleshooting">Troubleshooting</a></li>
         <li><a href="/docs/limits">Known limits</a></li>
+        <li><a href="/docs/code-signing">Code signing policy</a></li>
       </ul>
   </nav>
 
@@ -76,7 +77,7 @@
 <div class="code"><pre tabindex="0"><code>venicode --demo</code></pre></div>
 
 <h2 id="desktop-app-for-windows">Desktop app for Windows <a class="anchor" href="#desktop-app-for-windows" aria-label="Link to this section">#</a></h2>
-<p>Download <a href="https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-setup-0.1.0.exe" rel="noopener noreferrer">venicode-setup-0.1.0.exe</a> (122 MB) and open it. It isn’t signed, so Windows may warn you first. To make sure the file is the one we published, compare its checksum with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/Venicecodeapp/venicode/releases/tag/v0.1.0" rel="noopener noreferrer">release page</a>:</p>
+<p>Download <a href="https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-setup-0.1.0.exe" rel="noopener noreferrer">venicode-setup-0.1.0.exe</a> (122 MB) and open it. It <a href="/docs/code-signing">isn’t signed yet</a>, so Windows warns you first: choose <b>More info</b>, then <b>Run anyway</b>. To make sure the file is the one we published, compare its checksum with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/Venicecodeapp/venicode/releases/tag/v0.1.0" rel="noopener noreferrer">release page</a>:</p>
 <div class="code"><p class="code-label">PowerShell</p><pre tabindex="0"><code>Get-FileHash venicode-setup-0.1.0.exe</code></pre></div>
 <p>There is no download for macOS, because the app isn’t signed and macOS would block it.</p>
 

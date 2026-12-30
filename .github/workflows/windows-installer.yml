@@ -1,0 +1,51 @@
+name: windows installer
+
+# Builds the Windows installer from the source in this repository, so that the
+# file people download can be traced to a commit. It publishes nothing: the
+# result is kept with the run. Signing will be added here, see
+# https://venicode.com/docs/code-signing
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # The pnpm version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm -r build
+      - run: pnpm --filter @venicode/desktop package:win
+
+      - name: name and version, as Windows shows them
+        shell: pwsh
+        run: |
+          $version = (Get-Content packages/desktop/package.json | ConvertFrom-Json).version
+          foreach ($file in "packages/desktop/release/venicode Setup $version.exe", "packages/desktop/release/win-unpacked/venicode.exe") {
+            $info = (Get-Item $file).VersionInfo
+            "$file | $($info.ProductName) | $($info.ProductVersion) | $((Get-FileHash $file).Hash)"
+            if ($info.ProductName.Trim() -ne "venicode") { throw "product name is '$($info.ProductName)'" }
+            if (-not $info.ProductVersion.Trim().StartsWith($version)) { throw "product version is '$($info.ProductVersion)'" }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: venicode-windows-installer
+          path: packages/desktop/release/venicode Setup *.exe
+          if-no-files-found: error
+          compression-level: 0
