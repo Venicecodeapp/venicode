@@ -11,7 +11,7 @@
   <tr><td><code>venicode -i "&lt;task&gt;"</code></td><td>Does the task, then stays open for the next one.</td></tr>
   <tr><td><code>venicode --resume</code></td><td>Reopens the latest session in this folder and carries on right away.</td></tr>
   <tr><td><code>venicode --resume &lt;id&gt; "&lt;task&gt;"</code></td><td>Reopens a particular session with a new task. An ID that doesn't exist is an error, and nothing is sent.</td></tr>
-  <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder, each by the name you gave it or else by its first request.</td></tr>
+  <tr><td><code>venicode --sessions</code></td><td>Lists the sessions recorded in this folder, each by the name you gave it or else by its first request. Add <code>--json</code> to print them as one JSON array, for a script.</td></tr>
   <tr><td><code>venicode --delete &lt;id&gt;</code></td><td>Deletes a session for good, after asking. Add <code>--yes</code> to skip the question.</td></tr>
   <tr><td><code>venicode --models</code></td><td>Lists the models for code with their price and privacy. Needs no key. Add <code>--privacy</code> to see it for another tier.</td></tr>
   <tr><td><code>venicode --export</code></td><td>Prints the latest session as Markdown. Add <code>--resume &lt;id&gt;</code> for another one. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
@@ -36,6 +36,7 @@
   <tr><td><code>--unbound</code></td><td>Use the model Venice marks as most uncensored.</td></tr>
   <tr><td><code>--interactive</code>, <code>-i</code></td><td>Stay open after the task.</td></tr>
   <tr><td><code>--plain</code></td><td>Print plain text instead of drawing the full-screen interface.</td></tr>
+  <tr><td><code>--json</code></td><td>Only with <code>--sessions</code>: prints the list as one JSON array, newest first, and nothing else. Each session has <code>id</code>, <code>name</code>, <code>createdAt</code>, <code>updatedAt</code>, <code>turns</code>, <code>forkedFrom</code> (the session it was copied from, or <code>null</code>) and <code>foreign</code> (<code>true</code> when it was not made on this computer). With nothing to list it prints <code>[]</code>. Without <code>--sessions</code> it is an error. See <a href="/docs/sessions#resume-one">Sessions</a>.</td></tr>
   <tr><td><code>--no-update-check</code></td><td>Don't look for a newer version.</td></tr>
   <tr><td><code>--version</code>, <code>--help</code></td><td>Print the version, or a short summary of this page.</td></tr>
 </table>
@@ -161,7 +162,7 @@ venicode "explain this error" &lt; build.log
 <table>
   <tr><th>Exit code</th><th>Meaning</th></tr>
   <tr><td><code>0</code></td><td>The agent finished.</td></tr>
-  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit, the spending limit or a content filter. Also when <code>--doctor</code> finds something in the way.</td></tr>
+  <tr><td><code>1</code></td><td>It could not start, or it stopped early: an error, an interruption, the turn limit, the spending limit or a content filter. Also when <code>--doctor</code> finds something in the way, or <code>--json</code> is given without <code>--sessions</code>.</td></tr>
   <tr><td><code>2</code></td><td>An option has a value venicode can't use: a privacy tier that doesn't exist, a spending limit that isn't an amount, a turn limit or <code>--compact-at</code> size that isn't a whole number above zero, or a <code>--cwd</code> folder that isn't there.</td></tr>
   <tr><td><code>130</code></td><td>You quit with <kbd>Ctrl</kbd> <kbd>C</kbd>.</td></tr>
 </table>

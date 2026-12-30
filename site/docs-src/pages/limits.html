@@ -4,7 +4,14 @@
 
 <h2>What has been tested</h2>
 <p>The agent, the tools, the permission rules, sessions, summaries, MCP servers, the terminal interface and the desktop app work, and an automated test suite covers them on Linux and Windows. All of those tests use recorded model replies.</p>
-<p><b>It has had only a first short run on the live Venice API.</b> On 30 December 2026 two models, <code>z-ai-glm-5-4</code> and <code>deepseek-v4-pro-0813</code>, fixed bugs, wrote code and ran tests in a project of a few files, and the costs venicode showed matched the balance Venice reported. How it does on large projects, over long sessions and with other models is not known.</p>
+<p><b>It has had only a first day of runs on the live Venice API.</b> They were made on 30 December 2026 with two models, <code>z-ai-glm-5-4</code> and <code>deepseek-v4-pro-0813</code>:</p>
+<ul>
+  <li><b>Small projects.</b> They fixed bugs, wrote code and ran the tests in projects of a few files.</li>
+  <li><b>One larger project</b>, venicode's own code of about 28,000 lines. From a user's complaint alone, <code>z-ai-glm-5-4</code> found a bug we had hidden there, for 5 cents. It also wrote <code>venicode --sessions --json</code>, with its tests and documentation, for 37 cents. We checked it, corrected one comment and kept it.</li>
+  <li><b>One long session</b> of ten requests, with the limit for summaries set low on purpose. After two summaries the model made up one of two rules it had been given. venicode now <a href="/docs/sessions">carries what you typed through each summary</a>, and a shorter repeat of that session got both rules right after three.</li>
+  <li><b>Costs.</b> What venicode showed matched the balance Venice reported.</li>
+</ul>
+<p>How it does on much larger projects, over sessions of many hours and with other models is not known. The desktop app has not been run on the live API yet.</p>
 
 <h2>Not built yet</h2>
 <h3>Privacy</h3>
@@ -28,7 +35,7 @@
 <h2>What the safety rules can't promise</h2>
 <ul>
   <li>Commands aren't run in a sandbox. Once you approve one, it can do what you can do.</li>
-  <li>The rule that keeps secrets out of commands reads the text of the command. A script can still open a file the command doesn't name.</li>
+  <li>The rule that keeps secrets out of commands reads the text of the command. A script can still open a file the command doesn't name, and so can a search through every file in a folder.</li>
   <li>What the agent reads goes to the model at the tier you chose, including any secret in a file whose name doesn't give it away.</li>
 </ul>
 

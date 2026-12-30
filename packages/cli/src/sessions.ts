@@ -48,6 +48,33 @@ export function sessionItems(metas: RidottoMeta[], now: Date): PickerItem[] {
   return metas.map((meta) => ({ label: sessionName(meta), detail: sessionDetail(meta, now) }));
 }
 
+/** A session as `--sessions --json` prints it, for a program that reads the list. */
+export interface SessionJson {
+  id: string;
+  /** The name it was given, or else its first request: what the list shows. */
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  turns: number;
+  /** The session this one was copied from, or null. */
+  forkedFrom: string | null;
+  /** Whether it was made on another computer. */
+  foreign: boolean;
+}
+
+/** The sessions as `--sessions --json` prints them, in the order they were given. */
+export function sessionJson(metas: readonly RidottoMeta[]): SessionJson[] {
+  return metas.map((meta) => ({
+    id: meta.id,
+    name: sessionName(meta),
+    createdAt: meta.createdAt,
+    updatedAt: meta.updatedAt,
+    turns: meta.turns,
+    forkedFrom: meta.forkedFrom ?? null,
+    foreign: meta.foreign === true,
+  }));
+}
+
 export interface Said {
   /** Where the message stands in the record. */
   index: number;

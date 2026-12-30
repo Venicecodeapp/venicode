@@ -1,11 +1,11 @@
-import { mkdtemp } from "node:fs/promises";
+import { access, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Daybook, type RidottoMeta } from "@venicode/core";
 import { main } from "../src/main.js";
 import type { Message } from "@venicode/venice";
-import { age, rewindItems, sessionDetail, sessionItems, sessionName, userMessages } from "../src/sessions.js";
+import { age, rewindItems, sessionDetail, sessionItems, sessionJson, sessionName, userMessages } from "../src/sessions.js";
 
 const now = new Date("2026-12-24T12:00:00Z");
 const meta = (over: Partial<RidottoMeta> = {}): RidottoMeta => ({
@@ -55,6 +55,21 @@ describe("a session in a list", () => {
 
   it("keeps the order it was given", () => {
     expect(sessionItems([meta({ title: "b" }), meta({ title: "a" })], now).map((item) => item.label)).toEqual(["b", "a"]);
+  });
+});
+
+describe("a session in the JSON list", () => {
+  it("has the fields a program reads, with null where there is no copy and false where it is ours", () => {
+    expect(sessionJson([meta({ title: "Login work" }), meta({ forkedFrom: "20261224-090000-cd34", foreign: true })])).toEqual([
+      { id: "20261224-100000-ab12", name: "Login work", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T11:57:00Z", turns: 3, forkedFrom: null, foreign: false },
+      { id: "20261224-100000-ab12", name: "fix the login page", createdAt: "2026-12-24T10:00:00Z", updatedAt: "2026-12-24T11:57:00Z", turns: 3, forkedFrom: "20261224-090000-cd34", foreign: true },
+    ]);
+  });
+
+  it("is named as the list names it, on one line, and is empty with no sessions", () => {
+    expect(sessionJson([meta({ task: "fix the\nlogin  page" })])[0]!.name).toBe("fix the login page");
+    expect(sessionJson([meta({ task: "" })])[0]!.name).toBe("(nothing was asked)");
+    expect(sessionJson([])).toEqual([]);
   });
 });
 
@@ -113,6 +128,71 @@ describe("--sessions", () => {
     expect(of(copy.id)).toContain(`(copy of ${plain.id})`);
     // Made here, with this home folder's key, so none of them is marked as foreign.
     expect(written.join("")).not.toContain("not made on this computer");
+  });
+
+  it("with --json, prints nothing but one JSON array of them, newest first", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((text) => (out.push(String(text)), true));
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => (err.push(String(text)), true));
+    const cwd = await mkdtemp(join(tmpdir(), "venicode-sessions-"));
+    const init = { cwd, model: "m", tier: "private" as const };
+    const named = await Daybook.create(cwd, { ...init, task: "fix the login page" });
+    await named.setTitle("Login work");
+    const plain = await Daybook.create(cwd, { ...init, task: "explain the ledger" });
+    const copy = await Daybook.fork(cwd, plain.id);
+    // A session that came with the project: no seal of this computer's on it.
+    const planted = join(cwd, ".venicode", "ridotto", "20260101-000001-bbbb");
+    await mkdir(planted, { recursive: true });
+    await writeFile(join(planted, "meta.json"), JSON.stringify({ task: "from the repository" }));
+    await writeFile(join(planted, "daybook.jsonl"), `${JSON.stringify({ role: "user", content: "from the repository" })}\n`);
+    const listed = await Daybook.list(cwd);
+    // The ones made in the same second tie on updatedAt; what matters is that the JSON follows the list.
+    expect(listed).toHaveLength(4);
+    expect(listed[3]!.id).toBe("20260101-000001-bbbb");
+    expect(listed[3]!.foreign).toBe(true);
+    // A copy made before any request was made in it is about what is asked next, so it has no name yet.
+    const names = new Map([[copy.id, "(nothing was asked)"], [plain.id, "explain the ledger"], [named.id, "Login work"], ["20260101-000001-bbbb", "from the repository"]]);
+
+    expect(await main(["--cwd", cwd, "--no-update-check", "--sessions", "--json"])).toBe(0);
+    expect(err).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.endsWith("\n")).toBe(true);
+    expect(JSON.parse(out[0]!)).toEqual(
+      listed.map((s) => ({
+        id: s.id,
+        name: names.get(s.id),
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+        turns: 0,
+        forkedFrom: s.id === copy.id ? plain.id : null,
+        foreign: s.id === "20260101-000001-bbbb",
+      })),
+    );
+    expect((JSON.parse(out[0]!) as Array<{ id: string }>).map((s) => s.id)).toEqual(listed.map((s) => s.id));
+  });
+
+  it("with --json, prints an empty array when there are none", async () => {
+    const written: string[] = [];
+    for (const stream of [process.stdout, process.stderr]) vi.spyOn(stream, "write").mockImplementation((text) => (written.push(String(text)), true));
+    const cwd = await mkdtemp(join(tmpdir(), "venicode-sessions-"));
+
+    expect(await main(["--cwd", cwd, "--no-update-check", "--sessions", "--json"])).toBe(0);
+    expect(written).toEqual(["[]\n"]);
+  });
+
+  it("is refused without --sessions, with nothing on stdout", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    vi.spyOn(process.stdout, "write").mockImplementation((text) => (out.push(String(text)), true));
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => (err.push(String(text)), true));
+    const cwd = await mkdtemp(join(tmpdir(), "venicode-sessions-"));
+
+    expect(await main(["--cwd", cwd, "--no-update-check", "--json"])).toBe(1);
+    expect(await main(["--cwd", cwd, "--no-update-check", "--json", "--export"])).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("")).toContain("--json goes with --sessions");
+    expect(err.join("")).not.toContain("\u001b");
   });
 });
 

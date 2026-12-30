@@ -98,6 +98,9 @@ describe("shell commands that name a secret are refused outright", () => {
       "cat certs/server.pem",
       'cat .e"n"v',
       "cat .en\\v",
+      "cat .e*",
+      "head config/.en?",
+      "cat .[e]nv",
     ]) {
       expect(c.decide("bash", cmd), cmd).toBe("deny");
     }
@@ -109,6 +112,10 @@ describe("shell commands that name a secret are refused outright", () => {
       "cat src/environment.ts",
       "grep -r import.meta.env src",
       "npm test",
+      "sed 's/ .*//' notes.txt",
+      "grep -E '^.*foo' src/a.ts",
+      "ls -d .*",
+      "ls .eslintrc*",
     ]) {
       expect(mentionsSecret(cmd), cmd).toBe(false);
     }

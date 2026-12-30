@@ -62,7 +62,7 @@ import { describeModels } from "./models.js";
 import { describeChecks, examine } from "./doctor.js";
 import { projectFiles } from "./files.js";
 import { readHistory, rememberLine } from "./history.js";
-import { FOREIGN, shortList, rewindItems, sessionItems, sessionName, userMessages } from "./sessions.js";
+import { FOREIGN, sessionJson, sessionItems, sessionName, shortList, userMessages, rewindItems } from "./sessions.js";
 
 export const VERSION = "0.1.0";
 
@@ -75,6 +75,7 @@ ${bold("venicode")} — masked coding agent
   venicode --resume              continue the most recent session
   venicode --resume <id> "<task>"  continue a specific session
   venicode --sessions            list sessions in this directory
+  venicode --sessions --json     the same as one JSON array, for a program to read
   venicode --delete <id>         delete a session
   venicode --models              list the models for code, no API key needed
   venicode --undo                undo the last task's changes to files
@@ -96,6 +97,7 @@ Options
   --unbound          use the uncensored model
   --interactive, -i  keep the session open after the task instead of exiting
   --plain            stream to stdout instead of the full-screen interface
+  --json             with --sessions: print the list as one JSON array, nothing else
   --no-update-check  skip the version check (also: VENICODE_NO_UPDATE_CHECK=1, CI)
   --version
   --help
@@ -133,6 +135,13 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
 
+  // --json changes how --sessions prints; with anything else there is nothing
+  // it could apply to, and quietly running the task would not be what was meant.
+  if (values.json && !values.sessions) {
+    process.stderr.write(`${red("--json goes with --sessions.")} ${dim("venicode --sessions --json prints the sessions as one JSON array.")}\n`);
+    return 1;
+  }
+
   // Before anything reads ~/.venicode: bring over ~/.bauta from before the
   // rename, once.
   await migrateUserDir();
@@ -156,7 +165,7 @@ export async function main(argv: string[]): Promise<number> {
     return 2;
   }
 
-  if (values.sessions) return listSessions(cwd);
+  if (values.sessions) return listSessions(cwd, values.json);
   if (values.delete !== undefined) return deleteSession(cwd, values.delete, values.yes);
   if (values.models) return listModels(values.privacy);
   if (values.doctor) {
@@ -1069,8 +1078,13 @@ async function listModels(privacy: string | undefined): Promise<number> {
   }
 }
 
-async function listSessions(cwd: string): Promise<number> {
+/** The sessions of a directory for a person to read, or as one JSON array when `json` is set. */
+async function listSessions(cwd: string, json: boolean): Promise<number> {
   const sessions = await Daybook.list(cwd);
+  if (json) {
+    process.stdout.write(`${JSON.stringify(sessionJson(sessions))}\n`);
+    return 0;
+  }
   if (sessions.length === 0) {
     process.stdout.write(`${dim("No sessions recorded in this directory.")}\n`);
     return 0;

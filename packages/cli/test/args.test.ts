@@ -29,6 +29,11 @@ describe("parseCli", () => {
     expect(parsed.values.yes).toBe(true);
   });
 
+  it("takes --json as a flag", () => {
+    expect(parseCli(["--sessions", "--json"]).values.json).toBe(true);
+    expect(parseCli(["--sessions"]).values.json).toBe(false);
+  });
+
   it("is null when --resume is absent", () => {
     expect(parseCli(["task"]).resumeId).toBeNull();
   });

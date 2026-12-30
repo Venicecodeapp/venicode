@@ -33,8 +33,9 @@ is wearing, and when it cannot keep a promise it refuses instead of pretending.
 
 > [!NOTE]
 > **In development.** Everything on this page is covered by tests against a scripted model, no key
-> needed. It has also had a first short run on the live Venice API, on small tasks with two
-> models. How well it does on large projects is not known yet.
+> needed. On the live Venice API it has had a first day of runs with two models: on small tasks,
+> on its own code of 28,000 lines and through a session long enough to be summarised three times.
+> [What was tried and what is still unknown](https://venicode.com/docs/limits).
 
 <img src=".github/media/eyes.svg" width="100%" alt="">
 
@@ -157,6 +158,7 @@ venicode "<task>"            run one task and exit
 venicode --resume            continue the most recent session
 venicode --resume <id> "…"   continue a specific session
 venicode --sessions          list sessions recorded in this directory
+venicode --sessions --json    the same as one JSON array, for a script
 venicode --delete <id>       delete a session
 venicode --undo              undo the last task's changes to files
 venicode --export            print the last session as Markdown
@@ -175,6 +177,7 @@ venicode --models            list the models for code, with price and privacy
   --cwd <path>            working directory
   --interactive, -i       keep the session open after the task
   --plain                 stream to stdout instead of the full-screen interface
+  --json                  with --sessions: print the list as one JSON array
   --no-update-check       skip the version check
 ```
 
@@ -258,7 +261,7 @@ There is no one there. Only the source.
 `@venicode/core` must be testable with no terminal, `@venicode/venice` with no agent.
 
 ```bash
-pnpm test          # 1018 tests, no network, no API key
+pnpm test          # 1036 tests, no network, no API key
 pnpm harness       # 10 task scenarios, the whole agent end to end
 ```
 

@@ -1,5 +1,5 @@
 import type { AssistantTurn, Message, RetryNotice, VeniceClient } from "@venicode/venice";
-import { isOnlyNote } from "./notes.js";
+import { isOnlyNote, withoutNotes } from "./notes.js";
 
 export interface LedgerOptions {
   /** The model's context window, in tokens. */
@@ -223,6 +223,61 @@ function latestRequest(messages: Message[], from: number, to: number): string | 
 
 const PIN_MARK = "[What the user asked for most recently, word for word]";
 
+const SAID_MARK = "[What the user said before that, word for word, oldest first]";
+/** A long message, such as a pasted log, is kept by its beginning: the request is what counts. */
+const SAID_EACH = 500;
+/** All of it together, in characters: some 2,000 tokens, and never more than this share of the window. */
+const SAID_MOST = 8_000;
+const SAID_SHARE = 0.05;
+
+/**
+ * Everything the user typed in the part being folded, apart from the newest
+ * request, which is pinned whole.
+ *
+ * "From now on, new files go in extra/" is one line among thousands, and a
+ * summary of a summary loses it. Asked for it later, the model made a rule up
+ * rather than say it was gone. What was typed is short, so it is carried from
+ * one folding to the next as it was written, and only the oldest is given up
+ * when there is too much of it.
+ */
+function saidBefore(messages: Message[], from: number, to: number, contextLimit: number): string[] {
+  const said: string[] = [];
+  for (const m of messages.slice(from, to)) {
+    if (m.role !== "user" || isOnlyNote(m.content)) continue;
+    const content = m.content ?? "";
+    if (!content.startsWith(SUMMARY_MARK)) {
+      said.push(content);
+      continue;
+    }
+    // An earlier summary: what it carried, and the request that was the newest then.
+    const pin = content.lastIndexOf(PIN_MARK);
+    const start = content.lastIndexOf(`\n\n${SAID_MARK}\n\n`, pin === -1 ? undefined : pin);
+    if (start !== -1) said.push(...unquote(content.slice(start + SAID_MARK.length + 4, pin === -1 ? undefined : pin)));
+    if (pin !== -1) said.push(content.slice(pin + PIN_MARK.length).trim());
+  }
+  said.pop();
+
+  const kept: string[] = [];
+  let room = Math.min(SAID_MOST, Math.floor(contextLimit * SAID_SHARE) * 4);
+  for (const text of said.reverse()) {
+    const plain = withoutNotes(text).trim();
+    if (!plain) continue;
+    const line = plain.length > SAID_EACH ? `${plain.slice(0, SAID_EACH).trimEnd()} […]` : plain;
+    room -= line.length;
+    if (room < 0) break;
+    kept.unshift(line);
+  }
+  return kept;
+}
+
+/** Each message as a quotation, so that where one ends and the next begins can be read back. */
+const quote = (said: string[]): string => said.map((text) => text.replace(/^/gm, "> ")).join("\n\n");
+const unquote = (text: string): string[] =>
+  text
+    .split(/\n\n(?=> )/)
+    .map((part) => part.trim().replace(/^> ?/gm, ""))
+    .filter(Boolean);
+
 /**
  * One summarising request may hold this share of the window, leaving room for
  * the summary so far and the answer. Small windows get a little more, so they
@@ -290,11 +345,12 @@ const SUMMARY_PROMPT = [
   "Summarise the conversation so far for your own future reference.",
   "You are about to lose the detail, so keep what you would need to continue.",
   "",
-  "Write four short sections, no preamble:",
+  "Write these short sections, no preamble:",
   "FILES — paths touched and what changed in each",
   "DECISIONS — choices made and why",
   "OPEN — what is still not done",
   "FAILED — approaches already tried that did not work, so they are not repeated",
+  "RULES — what the user said always or never to do, in their own words; leave it out if they said nothing of the kind",
 ].join("\n");
 
 /**
@@ -381,9 +437,11 @@ export async function compact(
 
   const request = latestRequest(messages, anchor, cut);
   const pinned = request !== null ? `\n\n${PIN_MARK}\n\n${request}` : "";
+  const said = saidBefore(messages, anchor, cut, opts.contextLimit);
+  const carried = said.length > 0 ? `\n\n${SAID_MARK}\n\n${quote(said)}` : "";
   const summary: Message = {
     role: "user",
-    content: `${SUMMARY_MARK}\n\n${summaryText}${pinned}`,
+    content: `${SUMMARY_MARK}\n\n${summaryText}${carried}${pinned}`,
   };
   // The tail is kept verbatim, so what is huge inside it is trimmed rather
   // than left to defeat the whole exercise.

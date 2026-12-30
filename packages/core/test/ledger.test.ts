@@ -7,7 +7,9 @@ import {
   estimateTokens,
   findCutPoint,
   shouldCompact,
+  SUMMARY_MARK,
 } from "../src/ledger.js";
+import { addNote } from "../src/notes.js";
 
 function user(content: string): Message {
   return { role: "user", content };
@@ -299,6 +301,51 @@ describe("compact", () => {
     const roles = result.messages.map((m) => m.role);
     expect(roles).not.toContain("tool");
     expect(result.messages.at(-1)).toEqual(user("next"));
+  });
+});
+
+describe("what the user said, through more than one folding", () => {
+  const client = () => createReplayClient([replayText("FILES\nnone")]);
+  const fold = (messages: Message[], contextLimit = 200_000) => compact(messages, client(), "m", { contextLimit, keepRecent: 2 });
+  const talk = (...said: string[]): Message[] => said.flatMap((text) => [user(text), assistant("ok")]);
+  const summaryOf = (messages: Message[]): string => messages.find((m) => m.content?.startsWith(SUMMARY_MARK))!.content!;
+  const RULE = "From now on:\n\n> new files go in extra/\n\nand start with // gondola";
+
+  it("carries a rule word for word through three", async () => {
+    let messages = (await fold(talk("the task", RULE, "read a.ts", "read b.ts", "read c.ts"))).messages;
+    expect(summaryOf(messages)).toContain(RULE.replace(/^/gm, "> "));
+    for (const next of ["write d.ts", "write e.ts"]) messages = (await fold([...messages, ...talk(next, `check ${next}`, "go on")])).messages;
+
+    const summary = summaryOf(messages);
+    expect(summary.split(RULE.replace(/^/gm, "> "))).toHaveLength(2); // once, not once for each folding
+    const order = ["> From now on:", "> read a.ts", "> read c.ts", "> write d.ts", "> write e.ts"].map((text) => summary.indexOf(text));
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(messages[0]!.content).toBe("the task");
+  });
+
+  it("does not repeat the newest request, and leaves venicode's own notes out", async () => {
+    const { messages } = await fold([...talk("the task", addNote("read a.ts", "plan mode is on"), "read b.ts"), ...talk("last")]);
+    const summary = summaryOf(messages);
+    expect(summary).toContain("> read a.ts");
+    expect(summary).not.toContain("plan mode is on");
+    expect(summary).not.toContain("> read b.ts");
+    expect(summary.endsWith("read b.ts")).toBe(true);
+  });
+
+  it("keeps a long message by its beginning, and gives up the oldest when there is too much", async () => {
+    const log = `why does this fail? ${"x".repeat(5_000)}`;
+    const many = Array.from({ length: 40 }, (_, i) => `request ${i} ${"y".repeat(400)}`);
+    const summary = summaryOf((await fold(talk("the task", ...many, log, "newest", "last"))).messages);
+    expect(summary).toContain("> why does this fail? x");
+    expect(summary).toContain("> request 39 ");
+    expect(summary).not.toContain("> request 0 ");
+    expect(summary.length).toBeLessThan(9_000);
+  });
+
+  it("stays small in a small window", async () => {
+    const many = Array.from({ length: 40 }, (_, i) => `request ${i} ${"y".repeat(100)}`);
+    expect(summaryOf((await fold(talk("the task", ...many, "last"), 4_000)).messages).length).toBeLessThan(1_200);
   });
 });
 

@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit",
-    "dev": "node --experimental-strip-types src/main.ts"
+    "dev": "tsup --silent && node dist/main.js"
   },
   "dependencies": {
     "ink": "^8.0.0",

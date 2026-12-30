@@ -95,6 +95,7 @@ export const PATH_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit",
  */
 const SECRET_IN_COMMAND = [
   /(?<!(?:process|meta))\.env(?![\w-])/i, // .env, .env.local, prod.env — not process.env / import.meta.env
+  /(?:^|[\s\/=<])\.(?:en?[*?[{]|\[e\]n)/i, // what the shell would turn into .env: .e*, .en?, .[e]nv. Not a bare .*, which any search may hold
   /\bid_(?:rsa|ed25519|ecdsa|dsa)\b/i,
   /\.ssh(?:[\\/]|\b)/i,
   /\.aws[\\/]/i,

@@ -85,6 +85,19 @@
 venicode --resume
 venicode --resume 20261222-101500-3fa1 "now do the same for the admin page"</code></pre></div>
 <p>The first line lists the sessions in this folder. The second reopens the latest and carries on with it. The third reopens a particular one with a new task.</p>
+<p>For a script, <code>venicode --sessions --json</code> prints the same list as one JSON array, newest first, and nothing else. With no sessions it prints <code>[]</code>:</p>
+<div class="code output"><p class="code-label">venicode --sessions --json</p><pre tabindex="0"><code>[
+  {
+    "id": "20261222-101500-3fa1",
+    "name": "fix the login page",
+    "createdAt": "2026-12-22T10:15:00.000Z",
+    "updatedAt": "2026-12-22T10:41:02.000Z",
+    "turns": 3,
+    "forkedFrom": null,
+    "foreign": false
+  }
+]</code></pre></div>
+<p><code>name</code> is the name you gave the session or else its first request, as the list shows it. <code>forkedFrom</code> names the session a copy was made from, and is <code>null</code> otherwise. <code>foreign</code> is <code>true</code> for a session that was not made on this computer.</p>
 <p>Inside a session in the terminal, <code>/resume</code> opens the same list to pick from: each session by its name or first request, with its age, its turns and a mark when it was not made on this computer. <kbd>↑</kbd> <kbd>↓</kbd> choose, <kbd>Enter</kbd> carries it on, and <kbd>Esc</kbd> closes the list. <code>/resume &lt;id&gt;</code> goes straight to one. The session you were in is closed as it is, and the model you are using stays.</p>
 <p><code>/rename release notes</code> gives the session a name, which the lists show in place of its first request. <code>/rename</code> alone takes it away.</p>
 <p>A few things to know:</p>
@@ -147,6 +160,7 @@ venicode --compact-at window</code></pre></div>
   <li>The most recent turns are kept as they were.</li>
   <li>The daybook on disk keeps everything. Only what is sent gets shorter.</li>
 </ul>
+<p>What you typed is not left to the summary. Your first request and your newest one are kept whole, and the ones between them go along word for word, long ones by their first 500 characters. In a very long session the oldest of those are dropped.</p>
 <p>A summary loses detail, so when you move on to something unrelated, start fresh with <code>/clear</code>. To see how full the window is, type <code>/ledger</code>.</p>
 <p>You don’t have to wait for 75%. <code>/compact</code> makes the summary now, which makes every later request in a long session smaller and cheaper. Making it costs one request, or a few for a very long session.</p>
 <p>The summary is kept with the session. When you resume, venicode carries on from it and doesn’t pay for the same summary again.</p>
