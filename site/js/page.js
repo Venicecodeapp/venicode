@@ -4,14 +4,13 @@ const root = document.documentElement;
 root.classList.add('js');
 
 // ------------------------------------------------------------ downloads
-// Fill these in when the first release is on GitHub Releases. Until then each
-// button says "soon" instead of linking to a page that does not exist.
+// Files on GitHub Releases. A system without one says "soon" instead of
+// linking to a page that does not exist.
 const DOWNLOADS = {
   mac: '',
-  win: '',
+  win: 'https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-setup-0.1.0.exe',
   linux: '',
 };
-const NPM_PUBLISHED = false;
 
 function platform() {
   const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
@@ -25,10 +24,7 @@ const mine = platform();
 for (const el of document.querySelectorAll('[data-dl]')) {
   const kind = el.dataset.dl;
   const state = el.querySelector('.state');
-  if (kind === 'npm') {
-    state.textContent = NPM_PUBLISHED ? 'on npm' : 'soon';
-    continue;
-  }
+  if (kind === 'cli') continue; // an ordinary link to the install page
   const url = DOWNLOADS[kind];
   if (url) {
     el.href = url;

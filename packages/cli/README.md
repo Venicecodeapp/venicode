@@ -8,7 +8,7 @@ you which privacy mask it is wearing at all times. It talks to
 request is **not sent**.
 
 ```bash
-npm i -g venicode
+npm install -g https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-0.1.0.tgz
 venicode                     # interactive session
 venicode "fix the failing test in src/auth.ts"
 venicode --demo              # see it work with no API key at all

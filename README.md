@@ -92,35 +92,32 @@ back the last task's edits.
 
 ## Meet it without a key
 
-You need [Node 22+](https://nodejs.org) and [pnpm](https://pnpm.io). There are no ready-made
-builds yet.
+You need [Node 22+](https://nodejs.org).
 
 ```bash
-git clone https://github.com/Venicecodeapp/venicode.git && cd venicode
-pnpm install && pnpm -r build
-node packages/cli/dist/main.js --demo
+npm install -g https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-0.1.0.tgz
+venicode --demo
 ```
 
 The demo is the real agent (real files, real tools, real permission rules, real diffs)
 with a scripted model, on a throwaway project. It reads a file, fixes a bug and runs the
 test, and asks you at each step. Add `-i` to stay for a session you can poke at.
 
-**On your desktop.** The same agent, the same rules, in a window:
+**On your desktop.** The same agent, the same rules, in a window. There is an
+[installer for Windows](https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-setup-0.1.0.exe), not signed yet. On macOS and Linux, build it with [pnpm](https://pnpm.io):
 
 ```bash
+git clone https://github.com/Venicecodeapp/venicode.git && cd venicode
+pnpm install && pnpm -r build
 pnpm --filter @venicode/desktop start
 ```
 
 <img src=".github/media/desktop.webp" width="100%" alt="The desktop app after the demo: it read src/sum.ts, edited it, ran the test, and says the test passes now.">
 
 **With your own Venice key.** Paste it into the desktop app's settings, which keep it
-encrypted with your system's keychain. For the terminal, make venicode a command and put the
+encrypted with your system's keychain. For the terminal, put the
 key in a `.env.local` file in the project you are working on. The agent is not allowed to
 read that file; make sure Git ignores it too.
-
-```bash
-mkdir -p ~/.local/bin && ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/venicode
-```
 
 ```bash
 cd ~/code/your-project

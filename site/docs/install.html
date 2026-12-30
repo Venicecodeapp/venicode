@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Install — venicode documentation</title>
-<meta name="description" content="Build venicode from source on macOS, Windows or Linux, add your Venice API key, and start the terminal or the desktop app.">
+<meta name="description" content="Install venicode on macOS, Windows or Linux, or build it from source, add your Venice API key, and start the terminal or the desktop app.">
 <meta property="og:title" content="Install — venicode documentation">
-<meta property="og:description" content="Build venicode from source on macOS, Windows or Linux, add your Venice API key, and start the terminal or the desktop app.">
+<meta property="og:description" content="Install venicode on macOS, Windows or Linux, or build it from source, add your Venice API key, and start the terminal or the desktop app.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://venicode.com/docs/install">
 <meta name="color-scheme" content="dark">
@@ -67,33 +67,18 @@
 
   <main class="docs-main" id="content">
 <h1>Install</h1>
-<p class="lead">For now venicode is built from source. It takes a few minutes and three tools.</p>
+<p class="lead">The terminal version installs with one command on all three systems. The desktop app has an installer for Windows; on macOS and Linux it is built from source for now.</p>
 
-<h2 id="what-you-need">What you need <a class="anchor" href="#what-you-need" aria-label="Link to this section">#</a></h2>
-<ul>
-  <li><a href="https://nodejs.org" rel="noopener noreferrer">Node.js</a> 22 or newer</li>
-  <li><a href="https://git-scm.com" rel="noopener noreferrer">Git</a>. On Windows it also gives the agent a proper shell: commands run in Git Bash when it is installed, and in PowerShell when it isn’t.</li>
-  <li><a href="https://pnpm.io" rel="noopener noreferrer">pnpm</a>, which you can install with <code>npm install -g pnpm</code></li>
-</ul>
-
-<h2 id="build-it">Build it <a class="anchor" href="#build-it" aria-label="Link to this section">#</a></h2>
-<div class="code"><pre tabindex="0"><code>git clone https://github.com/Venicecodeapp/venicode.git
-cd venicode
-pnpm install
-pnpm -r build</code></pre></div>
+<h2 id="terminal">Terminal <a class="anchor" href="#terminal" aria-label="Link to this section">#</a></h2>
+<p>You need <a href="https://nodejs.org" rel="noopener noreferrer">Node.js</a> 22 or newer. On Windows, <a href="https://git-scm.com" rel="noopener noreferrer">Git</a> also gives the agent a proper shell: commands run in Git Bash when it is installed, and in PowerShell when it isn’t.</p>
+<div class="code"><pre tabindex="0"><code>npm install -g https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-0.1.0.tgz</code></pre></div>
 <p>Check that it works. The demo needs no API key:</p>
-<div class="code"><pre tabindex="0"><code>node packages/cli/dist/main.js --demo</code></pre></div>
+<div class="code"><pre tabindex="0"><code>venicode --demo</code></pre></div>
 
-<h2 id="make-it-a-command">Make it a command <a class="anchor" href="#make-it-a-command" aria-label="Link to this section">#</a></h2>
-<h3 id="macos-and-linux">macOS and Linux <a class="anchor" href="#macos-and-linux" aria-label="Link to this section">#</a></h3>
-<p>From the <code>venicode</code> folder, link the program into a folder on your <code>PATH</code>:</p>
-<div class="code"><pre tabindex="0"><code>mkdir -p ~/.local/bin
-ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/venicode
-venicode --version</code></pre></div>
-<p>If the last line says <i>command not found</i>, add <code>~/.local/bin</code> to your <code>PATH</code> and open a new terminal.</p>
-<h3 id="windows">Windows <a class="anchor" href="#windows" aria-label="Link to this section">#</a></h3>
-<p>Create a file named <code>venicode.cmd</code> in a folder that is on your <code>PATH</code>. If you installed Node.js with its installer, <code>%APPDATA%\npm</code> is one. Put this line in it, with the path to your own copy:</p>
-<div class="code"><p class="code-label">venicode.cmd</p><pre tabindex="0"><code>@node "C:\path\to\venicode\packages\cli\dist\main.js" %*</code></pre></div>
+<h2 id="desktop-app-for-windows">Desktop app for Windows <a class="anchor" href="#desktop-app-for-windows" aria-label="Link to this section">#</a></h2>
+<p>Download <a href="https://github.com/Venicecodeapp/venicode/releases/download/v0.1.0/venicode-setup-0.1.0.exe" rel="noopener noreferrer">venicode-setup-0.1.0.exe</a> (122 MB) and open it. It isn’t signed, so Windows may warn you first. To make sure the file is the one we published, compare its checksum with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/Venicecodeapp/venicode/releases/tag/v0.1.0" rel="noopener noreferrer">release page</a>:</p>
+<div class="code"><p class="code-label">PowerShell</p><pre tabindex="0"><code>Get-FileHash venicode-setup-0.1.0.exe</code></pre></div>
+<p>There is no download for macOS, because the app isn’t signed and macOS would block it.</p>
 
 <h2 id="add-your-api-key">Add your API key <a class="anchor" href="#add-your-api-key" aria-label="Link to this section">#</a></h2>
 <p>Create a key at <a href="https://venice.ai/settings/api" rel="noopener noreferrer">venice.ai/settings/api</a>. Venice bills that account for what the agent uses. Then pick one way to hand it over.</p>
@@ -102,19 +87,45 @@ venicode --version</code></pre></div>
 <p><b>An environment variable</b>, if you want one key for every project. Set <code>VENICE_API_KEY</code> the way you set any other variable. It wins over the file.</p>
 <p><b>The desktop app’s settings.</b> Paste the key there and it is stored encrypted by your operating system. The variable and the project file still win over it.</p>
 
-<h2 id="start-the-desktop-app">Start the desktop app <a class="anchor" href="#start-the-desktop-app" aria-label="Link to this section">#</a></h2>
+<h2 id="build-it-from-source">Build it from source <a class="anchor" href="#build-it-from-source" aria-label="Link to this section">#</a></h2>
+<p>This is the way to get the desktop app on macOS and Linux, and to change venicode yourself. You need:</p>
+<ul>
+  <li><a href="https://nodejs.org" rel="noopener noreferrer">Node.js</a> 22 or newer</li>
+  <li><a href="https://git-scm.com" rel="noopener noreferrer">Git</a>. On Windows it also gives the agent a proper shell: commands run in Git Bash when it is installed, and in PowerShell when it isn’t.</li>
+  <li><a href="https://pnpm.io" rel="noopener noreferrer">pnpm</a>, which you can install with <code>npm install -g pnpm</code></li>
+</ul>
+
+<p>Then:</p>
+<div class="code"><pre tabindex="0"><code>git clone https://github.com/Venicecodeapp/venicode.git
+cd venicode
+pnpm install
+pnpm -r build</code></pre></div>
+<p>Check that it works. The demo needs no API key:</p>
+<div class="code"><pre tabindex="0"><code>node packages/cli/dist/main.js --demo</code></pre></div>
+
+<h3 id="make-it-a-command">Make it a command <a class="anchor" href="#make-it-a-command" aria-label="Link to this section">#</a></h3>
+<p><b>macOS and Linux.</b> From the <code>venicode</code> folder, link the program into a folder on your <code>PATH</code>:</p>
+<div class="code"><pre tabindex="0"><code>mkdir -p ~/.local/bin
+ln -sf "$PWD/packages/cli/dist/main.js" ~/.local/bin/venicode
+venicode --version</code></pre></div>
+<p>If the last line says <i>command not found</i>, add <code>~/.local/bin</code> to your <code>PATH</code> and open a new terminal.</p>
+<p><b>Windows.</b> Create a file named <code>venicode.cmd</code> in a folder that is on your <code>PATH</code>. If you installed Node.js with its installer, <code>%APPDATA%\npm</code> is one. Put this line in it, with the path to your own copy:</p>
+<div class="code"><p class="code-label">venicode.cmd</p><pre tabindex="0"><code>@node "C:\path\to\venicode\packages\cli\dist\main.js" %*</code></pre></div>
+
+<h3 id="start-the-desktop-app">Start the desktop app <a class="anchor" href="#start-the-desktop-app" aria-label="Link to this section">#</a></h3>
 <p>From the <code>venicode</code> folder:</p>
 <div class="code"><pre tabindex="0"><code>pnpm --filter @venicode/desktop start</code></pre></div>
 <p>To build an installer for the system you are on, run the next line. The result lands in <code>packages/desktop/release</code>. It is not signed, so macOS and Windows may warn about it.</p>
 <div class="code"><pre tabindex="0"><code>pnpm --filter @venicode/desktop package</code></pre></div>
 
 <h2 id="update">Update <a class="anchor" href="#update" aria-label="Link to this section">#</a></h2>
+<p>A new version is announced on the <a href="https://github.com/Venicecodeapp/venicode/releases" rel="noopener noreferrer">releases page</a>. Install it the same way, over the old one. If you built it from source:</p>
 <div class="code"><pre tabindex="0"><code>git pull
 pnpm install
 pnpm -r build</code></pre></div>
 
 <h2 id="remove-it">Remove it <a class="anchor" href="#remove-it" aria-label="Link to this section">#</a></h2>
-<p>Delete the link or <code>venicode.cmd</code>, the <code>venicode</code> folder, and the <code>.venicode</code> folder in your home folder. Each project you used it in has its own <code>.venicode</code> folder with your past sessions. <a href="/docs/files">Files and variables</a> lists everything, including where the desktop app keeps its settings.</p>
+<p>Run <code>npm uninstall -g venicode</code>, or uninstall the desktop app in Windows’ settings. If you built it from source, delete the link or <code>venicode.cmd</code> and the <code>venicode</code> folder. Then delete the <code>.venicode</code> folder in your home folder. Each project you used it in has its own <code>.venicode</code> folder with your past sessions. <a href="/docs/files">Files and variables</a> lists everything, including where the desktop app keeps its settings.</p>
 
     <nav class="turn" aria-label="Previous and next page">
       <a class="prev" href="/docs"><span>Previous</span>Overview</a>
@@ -130,11 +141,10 @@ pnpm -r build</code></pre></div>
   <nav class="docs-toc" aria-label="On this page">
     <p>On this page</p>
     <ul>
-      <li><a href="#what-you-need">What you need</a></li>
-      <li><a href="#build-it">Build it</a></li>
-      <li><a href="#make-it-a-command">Make it a command</a></li>
+      <li><a href="#terminal">Terminal</a></li>
+      <li><a href="#desktop-app-for-windows">Desktop app for Windows</a></li>
       <li><a href="#add-your-api-key">Add your API key</a></li>
-      <li><a href="#start-the-desktop-app">Start the desktop app</a></li>
+      <li><a href="#build-it-from-source">Build it from source</a></li>
       <li><a href="#update">Update</a></li>
       <li><a href="#remove-it">Remove it</a></li>
     </ul>
