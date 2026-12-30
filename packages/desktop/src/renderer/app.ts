@@ -15,7 +15,8 @@ import type { RecentFolder } from "../main/recent.js";
  * output do not come as they are: the main process cuts and cleans them.
  */
 type WindowEvent =
-  | Exclude<AgentEvent, { type: "tool-start" | "tool-end" }>
+  | Exclude<AgentEvent, { type: "tool-start" | "tool-end" | "usage" }>
+  | (Extract<AgentEvent, { type: "usage" }> & { usedText: string })
   | { type: "tool-start"; name: string; target: string; label?: string; change?: ShownChange }
   | { type: "tool-end"; name: string; target: string; ok: boolean; output: string; cut: number };
 
@@ -69,13 +70,13 @@ declare global {
       forgetRecentFolder(path: string): Promise<RecentFolder[]>;
       matchFiles(typed: string): Promise<{ files: string[]; capped: boolean }>;
       renameSession(id: string, title: string): Promise<{ ok: boolean; error?: string; title?: string | null }>;
-      forkSession(id: string, nth: number, text: string): Promise<{ ok: boolean; error?: string; id?: string }>;
+      forkSession(id: string, nth: number, text: string): Promise<{ ok: boolean; error?: string; cancelled?: boolean; id?: string; files?: string }>;
       setApiKey(key: string): Promise<{ ok: boolean; error?: string; checked?: boolean; text?: string }>;
       forgetApiKey(): Promise<void>;
       pickFolder(): Promise<string | null>;
       listModels(): Promise<{ ok: boolean; models?: ModelRow[]; error?: string }>;
       listSessions(cwd: string): Promise<RidottoMeta[]>;
-      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; meta?: RidottoMeta; messages?: ShownMessage[]; undoable?: number }>;
+      loadSession(cwd: string, id: string): Promise<{ ok: boolean; error?: string; meta?: RidottoMeta; messages?: ShownMessage[]; undoable?: number; usedText?: string }>;
       deleteSession(id: string): Promise<{ ok: boolean; error?: string; deleted?: boolean }>;
       undo(id: string): Promise<{ ok: boolean; error?: string; text?: string; undoable?: number }>;
       exportSession(id: string): Promise<{ ok: boolean; error?: string; saved?: boolean; path?: string }>;
@@ -378,6 +379,7 @@ function newSession(): void {
   setUndoable(0);
   turn = 0;
   costUsd = null;
+  used = "";
   renderTurns();
   clearTranscript();
   transcript.append(empty);
@@ -509,7 +511,7 @@ function decorate(): void {
   });
 }
 
-const GO_BACK_TITLE = "Starts a copy of this session that ends just before the message. Files are not put back, and the session as it is now stays in the list.";
+const GO_BACK_TITLE = "Starts a copy of this session that ends just before the message. If files were changed since, you are asked whether to put them back. The session as it is now stays in the list.";
 
 /** A picture that was shown in the transcript, as one that waits to be sent. */
 function pictureAgain(url: string, n: number): Picture | null {
@@ -526,13 +528,14 @@ function pictureAgain(url: string, n: number): Picture | null {
 /**
  * Go back to one of the user's messages: a copy of the session that ends just
  * before it, with the message back in the box, or sent again as it was. The
- * record is never rewritten, so the session as it was is still in the list;
- * and files are not part of a record, so they stay as they are now.
+ * record is never rewritten, so the session as it was is still in the list.
+ * Where files were changed since, the main process asks whether they go back.
  */
 async function goBack(el: HTMLElement, nth: number, sendAgain: boolean): Promise<void> {
   const message = said.get(el);
   if (running || !activeSessionId || !message) return;
   const copied = await window.venicode.forkSession(activeSessionId, nth, message.text);
+  if (copied.cancelled) return;
   if (!copied.ok || !copied.id) {
     line("msg error", copied.error ?? "The session could not be copied.");
     return;
@@ -540,8 +543,8 @@ async function goBack(el: HTMLElement, nth: number, sendAgain: boolean): Promise
   if (!(await showSession(copied.id))) return;
   line(
     "msg system",
-    "This is a copy of the session that ends just before that message. The earlier session is still in the list, unchanged. " +
-      "Files are not put back: the project is as the later messages left it. To put files back, open the earlier session and use Undo changes.",
+    "This is a copy of the session that ends just before that message. The earlier session is still in the list." +
+      (copied.files ? `\n${copied.files}` : ""),
   );
   pictures = message.urls.map(pictureAgain).filter((picture) => picture !== null);
   renderPictures();
@@ -655,10 +658,13 @@ function hint(text: string): void {
 let turn = 0;
 /** What the open session has cost so far, when Venice's prices are known. */
 let costUsd: number | null = null;
+/** The tokens it has used, in words, for whoever points at the cost. */
+let used = "";
 
 function renderTurns(): void {
   const cost = costUsd === null ? "" : `$${costUsd.toFixed(costUsd < 1 ? 4 : 2)}`;
   turnsLabel.textContent = [turn > 0 ? `turn ${turn}` : "", cost].filter(Boolean).join(" · ") || "idle";
+  turnsLabel.title = used;
 }
 
 /** The calls that have started and not ended: each one's row, and the change it asked for. */
@@ -666,6 +672,7 @@ const pendingTools = new Map<string, { row: HTMLElement; change?: ShownChange }>
 
 const NUDGE = {
   "cut-off": "the answer was cut off at the length limit; carrying on",
+  dropped: "the connection dropped in the middle of the answer; carrying on from there",
   empty: "the answer was empty; asking again",
   unchecked: "code changed but nothing was run; asking for a check",
 };
@@ -700,6 +707,7 @@ function onAgentEvent(event: WindowEvent): void {
       break;
     case "usage":
       costUsd = event.costUsd;
+      used = event.usedText;
       renderTurns();
       break;
     case "text":
@@ -1001,6 +1009,7 @@ async function showSession(id: string): Promise<boolean> {
   setUndoable(loaded.undoable ?? 0);
   turn = 0;
   costUsd = loaded.meta?.costUsd ?? null;
+  used = loaded.usedText ?? "";
   renderTurns();
   clearTranscript();
   showMessages(loaded.messages ?? []);
@@ -1152,6 +1161,7 @@ function wire(): void {
     turn = result.turns;
     renderTurns();
     if (result.reason === "max-turns") line("msg system", "Stopped: turn limit reached.");
+    if (result.reason === "dropped") line("msg system", "Stopped: the connection kept dropping in the middle of the answer. What arrived is kept; send \"continue\" to go on.");
     if (result.reason === "cut-off") line("msg system", "Stopped: the answer kept running into the model's length limit.");
     if (result.reason === "filtered") line("msg system", "Stopped: a content filter on the model's side ended the answer. Another model may not have it.");
     if (result.reason === "budget") line("msg system", "Stopped: this session has reached its spending limit. Raise it in Settings, or start a new session.");

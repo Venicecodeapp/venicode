@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { displayPath, isInside, realPath } from "./tools/paths.js";
 
@@ -25,6 +25,8 @@ interface FileChange {
 
 interface ChangeSet {
   task: string;
+  /** The place of the task's request in the session's record. Older records do not say. */
+  at?: number;
   files: FileChange[];
   /** Commands the task ran that may have changed something. */
   commands: number;
@@ -42,15 +44,23 @@ export interface UndoResult {
   commands: number;
 }
 
+/** What the tasks from one request on have changed. */
+export interface LaterChanges {
+  files: string[];
+  commands: number;
+}
+
 export class Changes {
   private task = "";
+  private at: number | undefined;
   private open: { n: number; set: ChangeSet } | null = null;
 
   constructor(private readonly dir: string, private readonly cwd: string) {}
 
   /** A new task: what changes from here on is undone as one. */
-  begin(task: string): void {
+  begin(task: string, at?: number): void {
     this.task = task;
+    this.at = at;
     this.open = null;
   }
 
@@ -105,7 +115,7 @@ export class Changes {
   async undo(): Promise<UndoResult | null> {
     const n = (await this.numbers()).at(-1);
     if (n === undefined) return null;
-    const set = JSON.parse(await readFile(this.manifest(n), "utf8")) as ChangeSet;
+    const set = await this.read(n);
     const result: UndoResult = { task: set.task, restored: [], removed: [], kept: [], commands: set.commands };
 
     for (const [i, file] of set.files.entries()) {
@@ -132,6 +142,63 @@ export class Changes {
     for (const i of set.files.keys()) await rm(this.copy(n, i), { force: true });
     this.open = null;
     return result;
+  }
+
+  /** What the tasks whose request stands at `place` or after it have changed. */
+  async from(place: number): Promise<LaterChanges> {
+    const files = new Set<string>();
+    let commands = 0;
+    for (const n of (await this.numbers()).reverse()) {
+      const set = await this.read(n);
+      if (set.at === undefined || set.at < place) break;
+      for (const file of set.files) files.add(displayPath(this.cwd, resolve(this.cwd, file.path)));
+      commands += set.commands;
+    }
+    return { files: [...files].sort(), commands };
+  }
+
+  /** Undo those tasks, the last one first, as one. Null when there are none. */
+  async undoFrom(place: number): Promise<UndoResult | null> {
+    const ends = new Map<string, { how: "restored" | "removed" } | { how: "kept"; why: string }>();
+    let task: string | null = null;
+    let commands = 0;
+    for (;;) {
+      const n = (await this.numbers()).at(-1);
+      const at = n === undefined ? undefined : (await this.read(n)).at;
+      if (at === undefined || at < place) break;
+      const result = (await this.undo())!;
+      task = result.task;
+      commands += result.commands;
+      // A file that several tasks changed ends as the earliest of them left it.
+      for (const path of result.restored) ends.set(path, { how: "restored" });
+      for (const path of result.removed) ends.set(path, { how: "removed" });
+      for (const { path, why } of result.kept) ends.set(path, { how: "kept", why });
+    }
+    if (task === null) return null;
+    const result: UndoResult = { task, restored: [], removed: [], kept: [], commands };
+    for (const [path, end] of ends) {
+      if (end.how === "kept") result.kept.push({ path, why: end.why });
+      else result[end.how].push(path);
+    }
+    return result;
+  }
+
+  /** Give another session the records of the tasks before `place`, or all of them. */
+  async copyTo(other: Changes, place?: number): Promise<void> {
+    for (const n of await this.numbers()) {
+      const set = await this.read(n);
+      if (place !== undefined && (set.at === undefined || set.at >= place)) continue;
+      await mkdir(other.dir, { recursive: true });
+      for (const [i, file] of set.files.entries()) {
+        // One that is gone is said to be gone when it is needed.
+        if (file.existed) await copyFile(this.copy(n, i), other.copy(n, i)).catch(() => undefined);
+      }
+      await other.save(n, set);
+    }
+  }
+
+  private async read(n: number): Promise<ChangeSet> {
+    return JSON.parse(await readFile(this.manifest(n), "utf8")) as ChangeSet;
   }
 
   private async putBack(n: number, i: number, file: FileChange, abs: string, shown: string, result: UndoResult): Promise<void> {
@@ -185,7 +252,7 @@ export class Changes {
     if (!this.open) {
       await mkdir(this.dir, { recursive: true });
       const n = ((await this.numbers()).at(-1) ?? 0) + 1;
-      this.open = { n, set: { task: this.task, files: [], commands: 0 } };
+      this.open = { n, set: { task: this.task, ...(this.at !== undefined ? { at: this.at } : {}), files: [], commands: 0 } };
     }
     return this.open;
   }
@@ -255,11 +322,31 @@ export function describeUndo(result: UndoResult | null): string {
   if (restored.length + removed.length > 0) lines.push(`Undid ${task}`);
   else if (kept.length === 0) lines.push(`${task} left no file changes to undo. Undo again for the task before it.`);
   else lines.push(`Could not undo ${task}`);
-  for (const path of restored) lines.push(`  restored  ${path}`);
-  for (const path of removed) lines.push(`  removed   ${path}`);
-  for (const { path, why } of kept) lines.push(`  left      ${path} (${why})`);
+  lines.push(...eachFile(result));
   if (commands > 0) {
     lines.push(`${commands === 1 ? "A command it ran is" : `${commands} commands it ran are`} not undone.`);
   }
   return lines.join("\n");
+}
+
+/** What became of the files when going back to an earlier message took them along, in words. */
+export function describePutBack(result: UndoResult | null): string {
+  if (!result) return "No files had to be put back.";
+  const { restored, removed, kept, commands } = result;
+  const lines = [
+    restored.length + removed.length > 0
+      ? "Files are as they were before that message:"
+      : kept.length > 0 ? "The files could not be put back:" : "The files were already as they were before that message.",
+    ...eachFile(result),
+  ];
+  if (commands > 0) lines.push(`What ${commands === 1 ? "a command" : `${commands} commands`} did since then is not undone.`);
+  return lines.join("\n");
+}
+
+function eachFile({ restored, removed, kept }: UndoResult): string[] {
+  return [
+    ...restored.map((path) => `  restored  ${path}`),
+    ...removed.map((path) => `  removed   ${path}`),
+    ...kept.map(({ path, why }) => `  left      ${path} (${why})`),
+  ];
 }

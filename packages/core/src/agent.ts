@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DROPPED } from "@venicode/venice";
 import type { AssistantTurn, ImagePart, Message, RetryNotice, ToolCall, VeniceClient, Usage } from "@venicode/venice";
 import { LOOKING_TOOLS, ToolRegistry } from "./tools/registry.js";
 import { ToolError, type Tool, type ToolContext } from "./tools/types.js";
@@ -10,12 +11,16 @@ import { buildPreview, type Preview } from "./unmask.js";
 import { gitLookProblem } from "./gitlook.js";
 import { compact, fitWithin, headLength, shouldCompact, estimateTokens, SUMMARY_MARK, type CompactResult, type LedgerOptions } from "./ledger.js";
 import type { Daybook } from "./daybook.js";
+import { countUse, NOTHING_USED, type TokensUsed } from "./use.js";
 import { withinImageLimit } from "./images.js";
-import { addNote, CUT_OFF_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
+import { addNote, CUT_OFF_NOTE, DROPPED_NOTE, EMPTY_NOTE, EXPLORE_NOTE, isOnlyNote, PLAN_NOTE, PLAN_OVER_NOTE, UNCHECKED_NOTE } from "./notes.js";
 import { addressOf } from "./tools/fetch.js";
 import { progress } from "./tools/todo.js";
 import type { UndoResult } from "./changes.js";
 import { INTERRUPTED, repairExchanges, unansweredCalls, unlessAborted } from "./exchanges.js";
+
+/** Why venicode sent the model a message the user did not type. */
+export type NudgeReason = "cut-off" | "dropped" | "empty" | "unchecked";
 
 export type AgentEvent =
   | { type: "turn"; n: number }
@@ -25,7 +30,7 @@ export type AgentEvent =
   /** About to try the request again. Text streamed this turn will be sent anew. */
   | ({ type: "retry" } & RetryNotice)
   /** After each request: what the session has cost so far, when that is known. */
-  | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null; balanceDiem?: number }
+  | { type: "usage"; tokens: number; costUsd: number | null; balanceUsd: number | null; balanceDiem?: number; used?: TokensUsed }
   /** `label` is what to show where the target, which the rules go by, says too little. */
   | { type: "tool-start"; name: string; target: string; label?: string; input: unknown }
   | { type: "tool-end"; name: string; target: string; ok: boolean; result: string }
@@ -34,7 +39,7 @@ export type AgentEvent =
   /** A helper looks at something; `question` is the target of the explore call that sent it. */
   | { type: "helper"; question: string; name: string; target: string }
   /** The model stopped too early, and venicode told it why it should go on. */
-  | { type: "nudge"; why: "cut-off" | "empty" | "unchecked" }
+  | { type: "nudge"; why: NudgeReason }
   /** Something the user should know that is neither an answer nor an error. */
   | { type: "notice"; text: string }
   | { type: "done"; reason: StopReason };
@@ -44,7 +49,7 @@ export type AgentEvent =
  * `filtered`: a content filter on the model's side ended it.
  * `budget`: the session has cost what the user said it may.
  */
-export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off" | "filtered" | "budget";
+export type StopReason = "stop" | "max-turns" | "aborted" | "cut-off" | "dropped" | "filtered" | "budget";
 
 export interface ApprovalRequest {
   tool: string;
@@ -159,6 +164,9 @@ export class Agent {
   private tokenRatio = 1;
   /** Null until a request has had a known price. */
   private spentUsd: number | null;
+  private readonly used: TokensUsed;
+  /** The text of the last answer, whole where it came in pieces. */
+  private answer = "";
   private planning = false;
   private readonly cacheKey: string;
   /** Code was written and nothing has been run since. */
@@ -187,6 +195,7 @@ export class Agent {
     this.window = opts.contextLimit;
     this.toolTokens = Math.ceil(JSON.stringify(this.registry.definitions()).length / 4);
     this.spentUsd = opts.daybook?.info.costUsd ?? null;
+    this.used = { ...(opts.daybook?.info.used ?? NOTHING_USED) };
     this.ctx = {
       cwd: opts.cwd,
       readFiles: new Set<string>(),
@@ -266,7 +275,7 @@ export class Agent {
     this.unchecked = false;
     this.commandRefused = false;
     this.repeats.clear();
-    this.opts.daybook?.changes.begin(task);
+    this.answer = "";
 
     // Close any exchange the last run left open, on disk as well as on the
     // wire, before the new task is added after it.
@@ -289,6 +298,9 @@ export class Agent {
       this.wire = this.wire[0]?.role === "system" ? [fresh, ...this.wire.slice(1)] : [fresh, ...this.wire];
     }
     this.promptIsOurs = true;
+    // Under the place of this request in the record, so that going back to it
+    // can also put back what was changed from here on.
+    this.opts.daybook?.changes.begin(task, this.messages.length);
     await this.record({
       role: "user",
       content: await this.withNotes(task),
@@ -302,6 +314,8 @@ export class Agent {
     let turns = 0;
     let carriedOn = 0;
     let askedToCheck = false;
+    /** The answer so far was cut, and the next message goes on with it. */
+    let unfinished = false;
     /** Requests Venice refused as too long, and that were sent again shorter. */
     let recovered = 0;
 
@@ -330,6 +344,7 @@ export class Agent {
           tools,
           signal,
           cacheKey: this.cacheKey,
+          keepFrom: WORTH_KEEPING,
           ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
           onText: (fragment) => {
             shown += fragment;
@@ -356,6 +371,9 @@ export class Agent {
           recovered++;
           continue;
         }
+        // Venice cannot be reached any more. What came before that was shown,
+        // and paid for, so the next message can go on from it.
+        if (shown.trim()) await this.record({ role: "assistant", content: addNote(shown, LOST_ANSWER_NOTE) });
         throw err;
       }
       if (turn.usage) usage = turn.usage;
@@ -374,7 +392,10 @@ export class Agent {
         ...(turn.toolCalls.length > 0 ? { tool_calls: turn.toolCalls } : {}),
       });
 
-      const cutOff = turn.finishReason === "length";
+      const dropped = turn.finishReason === DROPPED;
+      const cutOff = turn.finishReason === "length" || dropped;
+      if (turn.content) this.answer = (unfinished ? this.answer : "") + turn.content;
+      unfinished = cutOff && turn.toolCalls.length === 0;
       if (turn.toolCalls.length > 0) {
         carriedOn = 0;
         const results = await this.runToolCalls(turn.toolCalls, cutOff);
@@ -387,8 +408,10 @@ export class Agent {
       const empty = turn.content.trim() === "";
       if (turn.finishReason === "content_filter") return this.finish(turns, "filtered", usage);
       if (cutOff || empty) {
-        if (++carriedOn > MAX_CARRY_ON) return this.finish(turns, cutOff ? "cut-off" : "stop", usage);
-        await this.nudge(cutOff ? "cut-off" : "empty", cutOff ? CUT_OFF_NOTE : EMPTY_NOTE);
+        if (++carriedOn > MAX_CARRY_ON) return this.finish(turns, dropped ? "dropped" : cutOff ? "cut-off" : "stop", usage);
+        if (dropped) await this.nudge("dropped", DROPPED_NOTE);
+        else if (cutOff) await this.nudge("cut-off", CUT_OFF_NOTE);
+        else await this.nudge("empty", EMPTY_NOTE);
         continue;
       }
       if (this.opts.checkWork && this.unchecked && !this.commandRefused && !askedToCheck) {
@@ -412,7 +435,7 @@ export class Agent {
     return buildSystemPrompt({ cwd: this.opts.cwd, tools: this.registry.list(), promissione, git, overview });
   }
 
-  private async nudge(why: "cut-off" | "empty" | "unchecked", note: string): Promise<void> {
+  private async nudge(why: NudgeReason, note: string): Promise<void> {
     this.emit({ type: "nudge", why });
     await this.record({ role: "user", content: addNote("", note) });
   }
@@ -505,8 +528,9 @@ export class Agent {
     await this.opts.onAnswer?.(turn);
     if (typeof turn.costUsd === "number") {
       this.spentUsd = (this.spentUsd ?? 0) + turn.costUsd;
-      await this.opts.daybook?.setCost(this.spentUsd);
     }
+    if (turn.usage) countUse(this.used, turn.usage);
+    if (typeof turn.costUsd === "number" || turn.usage) await this.opts.daybook?.setCost(this.spentUsd, { ...this.used });
     if (turn.usage) {
       this.emit({
         type: "usage",
@@ -514,6 +538,7 @@ export class Agent {
         costUsd: this.spentUsd,
         balanceUsd: turn.balanceUsd ?? null,
         ...(turn.balanceDiem !== undefined ? { balanceDiem: turn.balanceDiem } : {}),
+        used: { ...this.used },
       });
     }
   }
@@ -521,6 +546,11 @@ export class Agent {
   private overBudget(): boolean {
     const most = this.opts.maxCostUsd;
     return most !== undefined && this.spentUsd !== null && this.spentUsd >= most;
+  }
+
+  /** The tokens this session has used so far, by kind. */
+  get tokensUsed(): TokensUsed {
+    return { ...this.used };
   }
 
   /** What this session has cost so far in US dollars; null when no price is known. */
@@ -885,7 +915,8 @@ export class Agent {
       messages: this.messages,
       turns,
       reason,
-      finalText: last?.content ?? "",
+      // An answer that came in pieces is given whole.
+      finalText: (reason === "aborted" ? "" : this.answer) || (last?.content ?? ""),
       usage,
     };
   }
@@ -899,6 +930,9 @@ const STILL_FITS = 0.95;
 /** How often one task may be sent again shorter before the refusal is passed on. */
 const MAX_RECOVERIES = 3;
 const INTERRUPTED_ANSWER_NOTE = "The user stopped this answer here.";
+const LOST_ANSWER_NOTE = "The connection was lost here, before the answer was finished.";
+/** Characters of an answer that make it worth going on with; a shorter one is asked for again. */
+const WORTH_KEEPING = 400;
 
 function isOverflow(err: unknown): boolean {
   return (err as { isContextOverflow?: boolean } | null)?.isContextOverflow === true;

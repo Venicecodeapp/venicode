@@ -1,7 +1,9 @@
 export { Agent, DEFAULT_COMPACT_AT } from "./agent.js";
 export type { AgentEvent, AgentOptions, AgentResult, ApprovalRequest, RunOptions, StopReason } from "./agent.js";
-export { describeUndo } from "./changes.js";
-export type { UndoResult } from "./changes.js";
+export { describePutBack, describeUndo } from "./changes.js";
+export type { LaterChanges, UndoResult } from "./changes.js";
+export { describeUse } from "./use.js";
+export type { TokensUsed } from "./use.js";
 export { asImage, loadImage, imageProblem } from "./images.js";
 export { isOnlyNote, withoutNotes } from "./notes.js";
 export { Charter, CharterError, DEFAULT_CHARTER, isPlainCommand, mentionsSecret } from "./charter.js";

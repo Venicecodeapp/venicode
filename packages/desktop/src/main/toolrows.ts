@@ -1,4 +1,4 @@
-import { visible, type AgentEvent, type DiffLine } from "@venicode/core";
+import { describeUse, visible, type AgentEvent, type DiffLine } from "@venicode/core";
 import type { Message, ToolCall } from "@venicode/venice";
 
 /** What a write or an edit did, as far as the call's own arguments say. */
@@ -163,6 +163,7 @@ export function eventForWindow(event: AgentEvent): unknown {
   if (event.type === "tool-end") {
     return { type: event.type, name: visible(event.name), target: visible(event.target), ok: event.ok, ...shownOutput(event.result) };
   }
+  if (event.type === "usage") return { ...event, usedText: event.used ? describeUse(event.used).join("\n") : "" };
   if (event.type === "helper") {
     return { ...event, question: visible(event.question), name: visible(event.name), target: visible(event.target) };
   }

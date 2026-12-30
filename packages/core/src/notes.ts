@@ -25,6 +25,10 @@ export const CUT_OFF_NOTE =
   "Your last message was cut off at the length limit. Carry on from exactly where it stopped. " +
   "If you were about to write a long file, write the first part and add the rest with edit.";
 
+export const DROPPED_NOTE =
+  "The connection dropped in the middle of your last message. What arrived is above, and the user has seen it. " +
+  "Carry on from exactly where it stops, without repeating any of it. If you had begun a tool call, it did not arrive: make it again.";
+
 export const EMPTY_NOTE =
   "Your last message was empty. If the task is finished, say what you did and how you checked it. " +
   "If it is not, carry on with the next step.";

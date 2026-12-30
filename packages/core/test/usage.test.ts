@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { Agent, type AgentEvent } from "../src/agent.js";
 import { Daybook } from "../src/daybook.js";
+import { describeUse } from "../src/use.js";
 import { callsTools, says, scriptedClient, tempProject } from "./helpers.js";
 
 const ev = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
@@ -30,6 +31,22 @@ describe("what a session costs", () => {
     await reopened.run("more");
     expect(reopened.costUsd).toBeCloseTo(0.06);
     expect((await Daybook.open(cwd, daybook.id)).info.costUsd).toBeCloseTo(0.06);
+  });
+
+  it("counts what was sent and written by kind, over restarts and not into a copy", async () => {
+    const cwd = await tempProject();
+    const counted = { prompt_tokens: 1000, completion_tokens: 300, total_tokens: 1300, prompt_tokens_details: { cached_tokens: 750 }, completion_tokens_details: { reasoning_tokens: 200 } };
+    const { client } = scriptedClient([with_({ usage: counted }, says("one")), with_({ usage: counted }, says("two"))]);
+    const daybook = await Daybook.create(cwd, { cwd, model: "m", tier: "private", task: "t" });
+    await new Agent({ client, model: "m", cwd, daybook }).run("go");
+    const again = new Agent({ client, model: "m", cwd, daybook: await Daybook.open(cwd, daybook.id) });
+    await again.run("more");
+    expect(again.tokensUsed).toEqual({ requests: 2, input: 2000, cached: 1500, output: 600, thinking: 400 });
+    expect(describeUse(again.tokensUsed)).toEqual([
+      "Sent: 2,000 tokens in 2 requests, 1,500 of them (75%) from Venice's cache",
+      "Written by the model: 600 tokens, 400 of them thinking",
+    ]);
+    expect((await Daybook.fork(cwd, daybook.id)).info.used).toBeUndefined();
   });
 
   it("is unknown, not free, when nobody says", async () => {

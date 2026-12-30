@@ -345,6 +345,8 @@ export function nudgeNote(why: Extract<AgentEvent, { type: "nudge" }>["why"]): s
   switch (why) {
     case "cut-off":
       return "the answer was cut off at the length limit; carrying on";
+    case "dropped":
+      return "the connection dropped in the middle of the answer; carrying on from there";
     case "empty":
       return "the answer was empty; asking again";
     case "unchecked":
@@ -359,6 +361,8 @@ export function stopNote(reason: StopReason): string | null {
       return "Stopped: turn limit reached.";
     case "cut-off":
       return "Stopped: the answer kept running into the model's length limit.";
+    case "dropped":
+      return "Stopped: the connection kept dropping in the middle of the answer. What arrived is kept; send \"continue\" to go on.";
     case "filtered":
       return "Stopped: a content filter on the model's side ended the answer. Another model may not have it.";
     case "budget":

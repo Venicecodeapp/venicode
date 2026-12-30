@@ -290,3 +290,21 @@ describe("searching the web", () => {
     expect(t.calls()).toBe(1);
   });
 });
+
+describe("an answer that drops half way", () => {
+  const ask = (t: ReturnType<typeof setup>, keepFrom: number) => t.client.chat({ model: "m", messages: [], keepFrom });
+
+  it("is handed over when there is enough of it, and asked for again when there is not", async () => {
+    const kept = setup(() => ok(half), () => ok(good));
+    expect(await ask(kept, 2)).toMatchObject({ content: "do", finishReason: "dropped", toolCalls: [] });
+    expect(kept.calls()).toBe(1);
+    const again = setup(() => ok(half), () => ok(good));
+    expect(await ask(again, 3)).toMatchObject({ content: "done", finishReason: "stop" });
+    expect(again.calls()).toBe(2);
+  });
+
+  it("is not handed over when the request itself was refused", async () => {
+    const t = setup(() => ok(half + sse({ error: { type: "invalid_request_error", message: "no" } }) + DONE));
+    await expect(ask(t, 2)).rejects.toThrow();
+  });
+});

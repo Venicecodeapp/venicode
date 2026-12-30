@@ -102,6 +102,8 @@ export interface Usage {
   prompt_tokens: number;
   completion_tokens: number;
   total_tokens: number;
+  /** Thinking is part of `completion_tokens`, not on top of it. */
+  completion_tokens_details?: { reasoning_tokens?: number };
   prompt_tokens_details?: { cached_tokens?: number; cache_creation_input_tokens?: number; cache_write_tokens?: number };
 }
 
@@ -109,6 +111,7 @@ export interface Usage {
 export interface AssistantTurn {
   content: string;
   toolCalls: ToolCall[];
+  /** What Venice said, or `DROPPED` for the part of an answer that came before the connection went. */
   finishReason: string | null;
   usage: Usage | null;
   reasoning?: string;
@@ -173,6 +176,9 @@ export interface ChatChunk {
   }>;
 }
 
+/** The finish reason of an answer that the connection did not let finish; see `ChatRequest.keepFrom`. */
+export const DROPPED = "dropped";
+
 export interface ChatRequest {
   model: string;
   messages: Message[];
@@ -191,6 +197,13 @@ export interface ChatRequest {
   onThinking?: (fragment: string) => void;
   /** Called the first time each tool call is named, before its arguments finish. */
   onToolCallStart?: (name: string, index: number) => void;
+  /**
+   * When the connection goes in the middle of an answer that has at least this
+   * many characters, hand over what arrived, with `DROPPED` as its finish
+   * reason, in place of asking for all of it again. For a caller that can have
+   * the model carry on.
+   */
+  keepFrom?: number;
   /** Called before waiting to try again. Text streamed so far will be sent anew. */
   onRetry?: (notice: RetryNotice) => void;
 }

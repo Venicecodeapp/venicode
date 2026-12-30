@@ -20,13 +20,13 @@ export const carriesOnAfterCutOff: Scenario = {
     replayToolCalls([{ name: "write", args: { path: "list.txt", content: "one\ntwo\n" } }]),
     replayToolCalls([{ name: "edit", args: { path: "list.txt", old_string: "two\n", new_string: "two\nthree\n" } }]),
     cutOff(replayText("The list")),
-    replayText("now has all three."),
+    replayText(" now has all three."),
   ],
   async check({ read, calls, result }) {
     const text = await read("list.txt");
     assert(text === "one\r\ntwo\r\nthree\r\n", `the file is ${JSON.stringify(text)}`);
     const writes = calls.filter((c) => c.name === "write").map((c) => c.ok);
     assert(writes.filter(Boolean).length === 1, `one write should have gone through, got ${JSON.stringify(writes)}`);
-    assert(result.reason === "stop" && result.finalText === "now has all three.", `ended with ${result.reason}: ${result.finalText}`);
+    assert(result.reason === "stop" && result.finalText === "The list now has all three.", `ended with ${result.reason}: ${result.finalText}`);
   },
 };

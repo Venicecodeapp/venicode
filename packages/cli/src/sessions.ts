@@ -79,3 +79,9 @@ export function rewindItems(said: readonly Said[]): PickerItem[] {
     detail: i === 0 ? "your last message" : `${i + 1} back`,
   }));
 }
+
+/** A few names, and how many more there are. */
+export function shortList(names: readonly string[], most = 3): string {
+  const rest = names.length - most;
+  return names.slice(0, most).join(", ") + (rest > 0 ? ` and ${rest} more` : "");
+}

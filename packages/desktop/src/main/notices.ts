@@ -26,6 +26,7 @@ export function approvalNotice(tool: string, target: string): Notice {
 const ENDINGS: Record<string, Notice> = {
   stop: { title: "venicode has finished", body: "The task is done. The answer is in the window." },
   "max-turns": { title: "venicode stopped", body: "The task reached its turn limit." },
+  dropped: { title: "venicode stopped", body: "The connection kept dropping in the middle of the answer." },
   "cut-off": { title: "venicode stopped", body: "The answer kept running into the model's length limit." },
   filtered: { title: "venicode stopped", body: "A content filter on the model's side ended the answer." },
   budget: { title: "venicode stopped", body: "The session reached its spending limit." },

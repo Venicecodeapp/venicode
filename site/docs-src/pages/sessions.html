@@ -59,7 +59,7 @@ This session is open in another venicode (process 4312). Carry on there, or star
   <li><code>/rewind</code> lists your earlier messages, the last one first. Pick one, and you carry on in a copy that ends just before it. The message is put back in the box, to send again or to change.</li>
 </ul>
 <p>Both say which session you left, and <code>/resume &lt;id&gt;</code> goes back to it. In <code>venicode --sessions</code> a copy is marked with the session it was made from.</p>
-<div class="note"><p><b>Files are not put back.</b> Going back changes what the model remembers, not what is on disk: the files stay as the later tasks left them. Putting files back is <code>/undo</code>, and it works in the session that changed them. A copy starts with nothing to undo. If you want both, undo first and then go back.</p></div>
+<div class="note"><p><b>Files can go back too.</b> If files were changed from that message on, <code>/rewind</code> names them and asks whether to put them back as they were before it. A file you have changed yourself since then is left alone, and so is everything a command did. A copy can <code>/undo</code> the tasks that are in it.</p></div>
 
 <h2>Undo a task</h2>
 <p>Before the agent changes a file, venicode keeps a copy of it in the session's folder. To go back to how things were before the last task, type <code>/undo</code>, press <b>Undo changes</b> in the desktop app, or run:</p>

@@ -55,7 +55,7 @@ export async function withRetry<T>(attempt: () => Promise<T>, opts: RetryOptions
 }
 
 /** Why another attempt could succeed, or null when it could not. */
-function whyRetry(err: unknown): string | null {
+export function whyRetry(err: unknown): string | null {
   if (err instanceof VeniceHttpError) {
     if (err.isRateLimit) return "Venice is limiting requests";
     if (err.status === 408 || err.status >= 500) return `Venice had a problem (${err.status})`;

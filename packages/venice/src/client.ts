@@ -1,7 +1,8 @@
 import type { AssistantTurn, ChatRequest, Message, ModelInfo, ModelPrice, PrivacyTier, SearchResult } from "./types.js";
+import { DROPPED } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
 import { amount, collectStream } from "./stream.js";
-import { withRetry, type RetryOptions } from "./retry.js";
+import { whyRetry, withRetry, type RetryOptions } from "./retry.js";
 import { parseModels, priceOf } from "./models.js";
 import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
 import { PrivacyUnavailableError } from "./errors.js";
@@ -159,9 +160,9 @@ export class VeniceClient {
     };
 
     const payload = JSON.stringify(body);
-    // The whole turn is one attempt: half an answer cannot be continued, so a
-    // stream that drops starts again. Nothing has been acted on by then; tools
-    // run only once a turn is complete.
+    // The whole turn is one attempt: a stream that drops starts again, unless
+    // enough of it came for the caller to go on from. Nothing has been acted
+    // on by then; tools run only once a turn is complete.
     return withRetry(async () => {
       const res = await this.doFetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -170,7 +171,16 @@ export class VeniceClient {
         signal: req.signal ?? null,
       });
       if (!res.ok) throw await VeniceHttpError.from(res);
-      const turn = await collectStream(await eventStream(res), req.onText, req.onToolCallStart, req.onThinking);
+      let shown = "";
+      const onText = (fragment: string): void => {
+        shown += fragment;
+        req.onText?.(fragment);
+      };
+      const turn = await collectStream(await eventStream(res), onText, req.onToolCallStart, req.onThinking).catch((err: unknown): AssistantTurn => {
+        const enough = req.keepFrom !== undefined && shown.trim().length >= req.keepFrom;
+        if (!enough || req.signal?.aborted || whyRetry(err) === null) throw err;
+        return { content: shown, toolCalls: [], finishReason: DROPPED, usage: null };
+      });
       const diem = amount(res.headers.get("x-venice-balance-diem"));
       return {
         ...turn,

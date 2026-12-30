@@ -29,6 +29,7 @@ import {
   ToolRegistry,
   createDemoProject,
   demoScript,
+  describePutBack,
   describeUndo,
   expandCommand,
   transcriptMarkdown,
@@ -61,7 +62,7 @@ import { describeModels } from "./models.js";
 import { describeChecks, examine } from "./doctor.js";
 import { projectFiles } from "./files.js";
 import { readHistory, rememberLine } from "./history.js";
-import { FOREIGN, rewindItems, sessionItems, sessionName, userMessages } from "./sessions.js";
+import { FOREIGN, shortList, rewindItems, sessionItems, sessionName, userMessages } from "./sessions.js";
 
 export const VERSION = "0.1.0";
 
@@ -687,6 +688,7 @@ export async function main(argv: string[]): Promise<number> {
           wireTokens: agent.wireTokens,
           compacted: agent.compacted,
           costUsd: agent.costUsd,
+          used: agent.tokensUsed,
           balanceUsd: tui!.balanceUsd,
           balanceDiem: tui!.balanceDiem,
           contextLimit: contextLimit ?? null,
@@ -755,7 +757,7 @@ export async function main(argv: string[]): Promise<number> {
             kind: "note",
             text:
               `Now in ridotto ${(daybook as Daybook).id}, a copy of ${left}. What you say from here goes into the copy.\n` +
-              `${left} is left as it was: /resume ${left} goes back to it. The copy has no changes to files of its own yet, so /undo has nothing to take back here.`,
+              `${left} is left as it was: /resume ${left} goes back to it. /undo works in either of them.`,
           });
           continue;
         }
@@ -769,14 +771,36 @@ export async function main(argv: string[]): Promise<number> {
           const choice = await tui!.pick(
             "Go back to just before which of your messages?",
             rewindItems(said),
-            "Files are not put back: that is /undo. This session stays as it is; you carry on in a copy.",
+            "This session stays as it is; you carry on in a copy. If files were changed since, you are asked about them next.",
           );
           if (choice === null) continue;
           const message = said[said.length - 1 - choice]!;
-          const left = daybook.id;
+          const from = daybook;
+          const left = from.id;
+          let files = "Files are as they were: no task since then changed any.";
           try {
-            await daybook.flush();
-            await carryOn(await Daybook.fork(cwd, left, { upTo: message.index }));
+            await from.flush();
+            const { files: changed, commands } = await from.changes.from(message.index);
+            let putBack = false;
+            if (changed.length > 0) {
+              const answer = await tui!.pick(
+                `${changed.length === 1 ? "One file was" : `${changed.length} files were`} changed from that message on. Put ${changed.length === 1 ? "it" : "them"} back too?`,
+                [
+                  { label: "No, leave the files as they are now" },
+                  { label: "Yes, put them back as they were before that message", detail: shortList(changed) },
+                ],
+                commands > 0 ? "What commands did cannot be taken back." : undefined,
+              );
+              if (answer === null) continue;
+              putBack = answer === 1;
+              files = "Files are NOT put back: they are as the later tasks left them.";
+            } else if (commands > 0) {
+              files = "Commands were run since then, and what they did is not taken back.";
+            }
+            // The copy first: when it cannot be made, nothing has been touched.
+            const copy = await Daybook.fork(cwd, left, { upTo: message.index });
+            if (putBack) files = describePutBack(await from.undoFrom(message.index));
+            await carryOn(copy);
           } catch (err) {
             tui!.say({ kind: "warning", text: `Not gone back: ${(err as Error).message}` });
             continue;
@@ -786,8 +810,8 @@ export async function main(argv: string[]): Promise<number> {
             kind: "note",
             text:
               `Gone back to just before that message, in a new session: ridotto ${(daybook as Daybook).id}. The message is in the box again, to send or to change.\n` +
-              `Files are NOT put back: they are as the later tasks left them. /undo puts files back, in the session that changed them.\n` +
-              `The session you left is ${left}, whole as it was: /resume ${left} goes back to it.`,
+              `${files}\n` +
+              `The session you left is ${left}: /resume ${left} goes back to it.`,
           });
           continue;
         }

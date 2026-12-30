@@ -24,7 +24,7 @@ linkWorkspacePackages: true
 overrides:
   esbuild@<0.28.1: ^0.28.1
   hono@>=4 <4.13.26: ^4.13.26
-  minimatch@>=7 <11.0.8: ^11.0.8
+  minimatch@>=7 <11.0.25: ^11.0.25
   plist@<5.0.1: ^5.0.1
   semver@>=7 <7.8.6: ^7.8.6
-  tar@<8.0.2: ^8.0.2
+  tar@<8.2.1: ^8.2.1

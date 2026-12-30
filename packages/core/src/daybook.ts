@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { isTier, weakensTier, type Message, type PrivacyTier } from "@venicode/venice";
 import { APP_DIR, migrateProjectSessions, userDir } from "./appdir.js";
 import { Changes, type UndoResult } from "./changes.js";
+import { asTokensUsed, type TokensUsed } from "./use.js";
 import { isOnlyNote, withoutNotes } from "./notes.js";
 
 export interface RidottoMeta {
@@ -24,6 +25,8 @@ export interface RidottoMeta {
   turns: number;
   /** What Venice charged for it, in US dollars, when that is known. */
   costUsd?: number;
+  /** The tokens it has used, by kind. */
+  used?: TokensUsed;
   /** For the model, to go with the next message: its changes were undone. */
   note?: string;
   /** Proof that this copy of venicode made the session; see `sealOf`. */
@@ -120,15 +123,16 @@ export class Daybook {
    * A new session that starts as a copy of another, whole or up to a point.
    * The record is never rewritten, so going back in a conversation is this:
    * a copy that ends earlier, with the original left as it was. `upTo` counts
-   * messages; a cut never lands between a call and its results. What the
-   * tasks did to files is not copied, so the copy has nothing to undo yet.
+   * messages; a cut never lands between a call and its results. The copies
+   * that undo needs come along for the tasks that are in it, so they can be
+   * undone from either session.
    */
   static async fork(cwd: string, id: string, opts: DaybookOptions & { upTo?: number; title?: string } = {}): Promise<Daybook> {
     const from = await Daybook.open(cwd, id, opts);
     let end = Math.max(0, Math.min(opts.upTo ?? from.messages.length, from.messages.length));
     while (end > 0 && end < from.messages.length && from.messages[end]!.role === "tool") end--;
     const kept = from.messages.slice(0, end);
-    const { id: _id, createdAt: _c, updatedAt: _u, turns: _t, seal: _s, foreign: _f, note: _n, costUsd: _cost, ...rest } = from.info;
+    const { id: _id, createdAt: _c, updatedAt: _u, turns: _t, seal: _s, foreign: _f, note: _n, costUsd: _cost, used: _used, ...rest } = from.info;
     // Cut before the first request, the copy is about whatever is asked next.
     const task = kept.some((m) => m.role === "user") ? rest.task : "";
     const copy = await Daybook.create(cwd, { ...rest, task, forkedFrom: id, ...(opts.title ? { title: opts.title } : {}) }, opts);
@@ -137,6 +141,7 @@ export class Daybook {
       copy.messages.push(...kept);
     }
     if (from.ledger && from.ledger.folded <= kept.length) await copy.saveLedger(from.ledger);
+    await from.changes.copyTo(copy.changes, opts.upTo);
     await copy.setTurns(kept.filter((m) => m.role === "assistant").length);
     return copy;
   }
@@ -247,21 +252,35 @@ export class Daybook {
     await this.saveMeta();
   }
 
-  async setCost(costUsd: number): Promise<void> {
-    this.meta = { ...this.meta, costUsd };
+  async setCost(costUsd: number | null, used?: TokensUsed): Promise<void> {
+    this.meta = { ...this.meta, ...(costUsd !== null ? { costUsd } : {}), ...(used ? { used } : {}) };
     await this.saveMeta();
   }
 
   /** Undo the last task's changes to files, and have the model told. */
   async undo(): Promise<UndoResult | null> {
     const result = await this.changes.undo();
-    const back = result ? [...result.restored, ...result.removed] : [];
-    if (back.length > 0) {
-      const note = `The user undid what you did for "${result!.task}". As they were before it: ${back.join(", ")}. Read them again before you edit.`;
-      this.meta = { ...this.meta, note: [this.meta.note, note].filter(Boolean).join(" ") };
-      await this.saveMeta();
-    }
+    if (result) await this.tellUndone(`what you did for "${result.task}"`, result);
     return result;
+  }
+
+  /**
+   * Put files back as they were before the message at this place in the
+   * record, and have the model of this session told. Null when no task from
+   * there on changed any.
+   */
+  async undoFrom(place: number): Promise<UndoResult | null> {
+    const result = await this.changes.undoFrom(place);
+    if (result) await this.tellUndone(`everything you did from "${result.task}" on`, result);
+    return result;
+  }
+
+  private async tellUndone(what: string, { restored, removed }: UndoResult): Promise<void> {
+    const back = [...restored, ...removed];
+    if (back.length === 0) return;
+    const note = `The user undid ${what}. As they were before it: ${back.join(", ")}. Read them again before you edit.`;
+    this.meta = { ...this.meta, note: [this.meta.note, note].filter(Boolean).join(" ") };
+    await this.saveMeta();
   }
 
   /** The note waiting for the model, once. */
@@ -450,6 +469,7 @@ function wellFormed(value: unknown, id: string, cwd: string): RidottoMeta | null
     ...(typeof v.forkedFrom === "string" && /^[\w-]+$/.test(v.forkedFrom) ? { forkedFrom: v.forkedFrom } : {}),
     turns: typeof v.turns === "number" && Number.isFinite(v.turns) && v.turns >= 0 ? Math.floor(v.turns) : 0,
     ...(typeof v.costUsd === "number" && Number.isFinite(v.costUsd) && v.costUsd >= 0 ? { costUsd: v.costUsd } : {}),
+    ...(asTokensUsed(v.used) ? { used: asTokensUsed(v.used)! } : {}),
     ...(typeof v.note === "string" ? { note: v.note } : {}),
     ...(typeof v.seal === "string" ? { seal: v.seal } : {}),
   };

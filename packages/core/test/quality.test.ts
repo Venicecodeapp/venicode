@@ -149,10 +149,30 @@ describe("editing", () => {
   });
 });
 
+describe("an answer whose connection drops", () => {
+  const drop = (text: string) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: text } }] })}\n\n`;
+  const long = "The first half. ".repeat(40);
+
+  it("is carried on from where it stopped, not paid for twice", async () => {
+    const { result, sent, events } = await play([drop(long), says("And the rest.")]);
+    expect(result).toMatchObject({ reason: "stop", turns: 2, finalText: `${long}And the rest.` });
+    expect(sent(1).at(-2)).toMatchObject({ role: "assistant", content: long });
+    expect(sent(1).at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("connection dropped") });
+    expect(events).toContainEqual({ type: "nudge", why: "dropped" });
+    expect(events.some((e) => e.type === "retry")).toBe(false);
+  });
+
+  it("does not go on for ever", async () => {
+    const { result, requests } = await play(Array.from({ length: 9 }, () => drop(long)));
+    expect(result.reason).toBe("dropped");
+    expect(requests).toHaveLength(4);
+  });
+});
+
 describe("an answer cut off at the length limit", () => {
   it("is carried on, not taken for the end", async () => {
     const { result, sent, events } = await play([cutOff(says("The first half")), says(" and the second.")]);
-    expect(result).toMatchObject({ reason: "stop", turns: 2, finalText: " and the second." });
+    expect(result).toMatchObject({ reason: "stop", turns: 2, finalText: "The first half and the second." });
     expect(sent(1).at(-1)).toMatchObject({ role: "user", content: expect.stringContaining("cut off") });
     expect(events).toContainEqual({ type: "nudge", why: "cut-off" });
   });

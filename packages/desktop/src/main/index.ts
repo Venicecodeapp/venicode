@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, Notification, she
 import { writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Charter, Daybook, INIT_TASK, anyInBackground, asImage, describeUndo, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
+import { Charter, Daybook, INIT_TASK, anyInBackground, asImage, describePutBack, describeUndo, describeUse, expandCommand, migrateUserDir, readOwnCommands, splitCommand, transcriptMarkdown } from "@venicode/core";
 import { VeniceClient, VeniceHttpError, isTier, keyVerdict, meetsTier, noModelMessage, pickCodingModel, type PrivacyTier } from "@venicode/venice";
 import { keyStoreProblem, loadConfig, openApiKey, saveConfig, sealApiKey, resolveApiKey, resolveKey } from "./config.js";
 import { checkPatch, type AppConfig } from "./settings.js";
@@ -392,7 +392,7 @@ function registerHandlers(): void {
   handle("session:load", async (asked: { cwd?: unknown; id?: unknown } | null) => {
     try {
       const db = await Daybook.open(typeof asked?.cwd === "string" && asked.cwd ? asked.cwd : config.cwd, String(asked?.id));
-      return { ok: true, meta: db.info, messages: shownMessages(db.messages), undoable: await db.changes.count() };
+      return { ok: true, meta: db.info, messages: shownMessages(db.messages), undoable: await db.changes.count(), usedText: db.info.used ? describeUse(db.info.used).join("\n") : "" };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
@@ -422,8 +422,8 @@ function registerHandlers(): void {
   });
 
   // Going back in a conversation: a copy that ends just before one of the
-  // user's messages. The session it is taken from is left as it is, and so
-  // are the project's files. `nth` counts the user's messages as the window
+  // user's messages. The session it is taken from is left as it is. Where
+  // files were changed since, the user is asked whether they go back too. `nth` counts the user's messages as the window
   // shows them, and `text` is that message, so a window that has drifted from
   // the record is told so in place of cutting somewhere else.
   handle("session:fork", async (asked: { id?: unknown; nth?: unknown; text?: unknown } | null) => {
@@ -438,9 +438,30 @@ function registerHandlers(): void {
       if (upTo === null) {
         return { ok: false, error: "The record of this session does not hold that message where the window shows it. Open the session from the list again, then try once more." };
       }
+      const { files, commands } = await from.changes.from(upTo);
+      const after = commands > 0 ? " What commands did cannot be taken back." : "";
+      let told = commands > 0 ? "Commands were run since then, and what they did is not taken back." : "";
+      let putBack = false;
+      if (files.length > 0 && window) {
+        const shown = files.slice(0, 12).map((path) => `  ${JSON.stringify(path).slice(1, -1)}`);
+        if (files.length > shown.length) shown.push(`  and ${files.length - shown.length} more`);
+        const { response } = await dialog.showMessageBox(window, {
+          type: "question",
+          buttons: ["Leave the files", "Put them back", "Cancel"],
+          defaultId: 0,
+          cancelId: 2,
+          message: "Put the files back too?",
+          detail: `Changed from that message on:\n${shown.join("\n")}\n\nPutting them back leaves each as it was before the message.${after}`,
+        });
+        if (response === 2) return { ok: false, cancelled: true };
+        putBack = response === 1;
+        told = "Files are not put back: the project is as the later messages left it.";
+      }
+      // The copy first: when it cannot be made, nothing has been touched.
       const copy = await Daybook.fork(config.cwd, id, { upTo });
       await copy.close();
-      return { ok: true, id: copy.id };
+      if (putBack) told = describePutBack(await from.undoFrom(upTo));
+      return { ok: true, id: copy.id, files: told };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }

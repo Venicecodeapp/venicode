@@ -1,5 +1,5 @@
-import type { Charter, Daybook, OwnCommand, RuleSource } from "@venicode/core";
-import { estimateTokens, expandCommand, INIT_TASK, splitCommand } from "@venicode/core";
+import type { Charter, Daybook, OwnCommand, RuleSource, TokensUsed } from "@venicode/core";
+import { describeUse, estimateTokens, expandCommand, INIT_TASK, splitCommand } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
 import { TIERS } from "@venicode/venice";
 import { dollars } from "./tui/render.js";
@@ -21,6 +21,8 @@ export interface CommandContext {
   /** Older turns are being sent as a summary. */
   compacted: boolean;
   costUsd: number | null;
+  /** The tokens the session has used, by kind. */
+  used?: TokensUsed;
   /** The account's balance when Venice last mentioned it. */
   balanceUsd: number | null;
   /** What is left of the day's DIEM, when Venice says. */
@@ -276,12 +278,13 @@ function describeCharter(charter: Charter): string {
   return lines.join("\n");
 }
 
-function describeCost({ costUsd, balanceUsd, balanceDiem, maxCostUsd }: CommandContext): string {
+function describeCost({ costUsd, used, balanceUsd, balanceDiem, maxCostUsd }: CommandContext): string {
   const lines = [
     costUsd === null
       ? "Nothing has been charged yet, or the model has no listed price."
       : `This session: ${dollars(costUsd)}`,
   ];
+  if (used) lines.push(...describeUse(used));
   if (maxCostUsd !== null) lines.push(`Its limit: ${dollars(maxCostUsd)} (/budget changes it)`);
   if (balanceUsd !== null) lines.push(`Venice balance before the last request: ${dollars(balanceUsd)}`);
   if (balanceDiem != null) lines.push(`DIEM left before the last request: ${balanceDiem.toFixed(2)}`);

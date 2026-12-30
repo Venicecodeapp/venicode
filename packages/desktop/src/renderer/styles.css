@@ -261,7 +261,7 @@ button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
 .msg-action:hover:not(:disabled) { color: var(--paper); border-color: var(--paper-dim); }
 .msg-action:disabled { opacity: 0.45; cursor: default; }
 .msg.error { color: var(--venetian-text); }
-.msg.system { color: var(--paper-dim); font-size: 12px; }
+.msg.system { color: var(--paper-dim); font-size: 12px; white-space: pre-wrap; }
 
 .tool { display: flex; align-items: baseline; gap: 8px; color: var(--paper-dim); font-size: 12px; margin-bottom: 4px; }
 .tool .name { color: var(--paper); }

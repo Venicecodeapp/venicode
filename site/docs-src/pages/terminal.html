@@ -53,7 +53,7 @@
   <tr><td><code>/charter</code></td><td>Shows the permission rules in force.</td></tr>
   <tr><td><code>/ledger</code></td><td>Shows how full the model's context window is, at which size older turns are summarised, and whether they were.</td></tr>
   <tr><td><code>/compact</code></td><td>Folds the older turns into a summary now. See <a href="/docs/sessions#when-a-conversation-gets-long">When a conversation gets long</a>.</td></tr>
-  <tr><td><code>/cost</code></td><td>Shows what this session has cost, the spending limit if there is one, and your Venice balance when Venice sent it.</td></tr>
+  <tr><td><code>/cost</code></td><td>Shows what this session has cost, the tokens it sent and got back (with the parts that came from Venice's cache or were thinking), the spending limit if there is one, and your Venice balance when Venice sent it.</td></tr>
   <tr><td><code>/budget [usd]</code></td><td>Shows or sets the spending limit for this session. <code>/budget off</code> removes it.</td></tr>
   <tr><td><code>/export [file]</code></td><td>Saves the conversation as a Markdown file. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
   <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
@@ -63,7 +63,7 @@
   <tr><td><code>/resume [id]</code></td><td>Opens a list of the other sessions in this folder to carry one on. With an ID, it carries on that one. See <a href="/docs/sessions#resume-one">Resume one</a>.</td></tr>
   <tr><td><code>/rename [title]</code></td><td>Names this session, so that lists show the name in place of its first request. Alone, it takes the name away.</td></tr>
   <tr><td><code>/fork</code></td><td>Carries on in a copy of this session. The original stays as it was. See <a href="/docs/sessions#go-back-or-make-a-copy">Go back, or make a copy</a>.</td></tr>
-  <tr><td><code>/rewind</code></td><td>Lists your earlier messages. Pick one to carry on in a copy that ends just before it, with that message back in the box. Files are not put back.</td></tr>
+  <tr><td><code>/rewind</code></td><td>Lists your earlier messages. Pick one to carry on in a copy that ends just before it, with that message back in the box. If files were changed since, you are asked whether to put them back too.</td></tr>
   <tr><td><code>/clear</code></td><td>Starts a fresh conversation, and stops commands the agent left running in the background. The old one stays on disk, and the new one is recorded from your next message on.</td></tr>
   <tr><td><code>/exit</code></td><td>Leaves. <kbd>Ctrl</kbd> <kbd>D</kbd> on an empty line does the same.</td></tr>
 </table>

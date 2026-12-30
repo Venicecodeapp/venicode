@@ -105,6 +105,7 @@
 <p>Venice didn’t run the request. Add credit to your account, or raise the limit you set on the key, then type <code>continue</code>.</p>
 <h3 id="could-not-reach-venice">“Could not reach Venice” <a class="anchor" href="#could-not-reach-venice" aria-label="Link to this section">#</a></h3>
 <p>The request never arrived. Check your internet connection, and any VPN, proxy or firewall in between.</p>
+<p>If the connection drops in the middle of an answer, venicode tries again by itself. When a good part of the answer had arrived, it keeps that part and has the model carry on from there.</p>
 <h3 id="venice-is-limiting-requests-on-your-account-or-venice-returned-5">“Venice is limiting requests on your account” or “Venice returned 5…” <a class="anchor" href="#venice-is-limiting-requests-on-your-account-or-venice-returned-5" aria-label="Link to this section">#</a></h3>
 <p>You reached a rate limit, or Venice had a problem. venicode tries up to four more times, waiting longer each time, and tells you so on screen. If you see this message, it gave up. Wait a moment, then type <code>continue</code>, or run <code>venicode --resume</code>. Nothing is lost.</p>
 <h3 id="it-stopped-after-50-turns">It stopped after 50 turns <a class="anchor" href="#it-stopped-after-50-turns" aria-label="Link to this section">#</a></h3>

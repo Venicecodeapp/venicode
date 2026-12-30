@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { access, mkdir, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Agent } from "../src/agent.js";
-import { describeUndo } from "../src/changes.js";
+import { describePutBack, describeUndo } from "../src/changes.js";
 import { Daybook } from "../src/daybook.js";
 import { withoutNotes } from "../src/notes.js";
 import { callsTools, says, scriptedClient, tempProject } from "./helpers.js";
@@ -211,5 +211,47 @@ describe("deleting a session", () => {
     for (const id of ["..", "../..", "", ".", "a/b", "a\\b"]) await expect(Daybook.remove(t.cwd, id), id).rejects.toThrow("is not a session");
     expect(await t.exists("keep.ts")).toBe(true);
     await rm(t.cwd, { recursive: true });
+  });
+});
+
+describe("going back to an earlier message, files too", () => {
+  const three = async () => {
+    const t = await setup({ "a.ts": "one\n", "b.ts": "b\n" });
+    await t.task("first", [read("a.ts")], [edit("a.ts", "one", "two")]);
+    await t.task("second", [edit("a.ts", "two", "three")], [write("new.ts", "n")]);
+    await t.task("third", [edit("a.ts", "three", "four")], [bash("echo hi > made.txt")]);
+    const place = (name: string) => t.daybook.messages.findIndex((m) => m.role === "user" && m.content?.startsWith(name));
+    return { ...t, place };
+  };
+
+  it("names what was changed since, and puts it back over several tasks", async () => {
+    const t = await three();
+    expect(await t.daybook.changes.from(t.place("second"))).toEqual({ files: ["a.ts", "new.ts"], commands: 1 });
+    const result = await t.daybook.undoFrom(t.place("second"));
+    expect(result).toMatchObject({ task: "second", restored: ["a.ts"], removed: ["new.ts"], kept: [], commands: 1 });
+    expect(await t.text("a.ts")).toBe("two\n");
+    expect(await t.exists("new.ts")).toBe(false);
+    // The first task is still there to be undone, and nothing is left from the second on.
+    expect(await t.daybook.changes.count()).toBe(1);
+    expect(await t.daybook.undoFrom(t.place("second"))).toBeNull();
+    expect(await t.daybook.takeNote()).toContain('from "second" on');
+  });
+
+  it("leaves a file the user has changed since", async () => {
+    const t = await three();
+    await writeFile(join(t.cwd, "a.ts"), "mine\n");
+    const result = await t.daybook.undoFrom(t.place("second"));
+    expect(result!.kept).toEqual([{ path: "a.ts", why: "it has been changed since" }]);
+    expect(await t.text("a.ts")).toBe("mine\n");
+    expect(describePutBack(result)).toContain("left      a.ts");
+  });
+
+  it("gives a copy what it needs to undo the tasks that are in it", async () => {
+    const t = await three();
+    const copy = await Daybook.fork(t.cwd, t.daybook.id, { upTo: t.place("second") });
+    await t.daybook.undoFrom(t.place("second"));
+    expect(await copy.changes.count()).toBe(1);
+    expect(await copy.undo()).toMatchObject({ task: "first", restored: ["a.ts"] });
+    expect(await t.text("a.ts")).toBe("one\n");
   });
 });
