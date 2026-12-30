@@ -61,7 +61,13 @@ code { font-family: var(--mono); font-size: 0.92em; padding: 1px 5px; border-rad
 .nav nav a { text-decoration: none; color: var(--paper-dim); }
 .nav nav a:hover { color: var(--paper); }
 .nav .nav-cta { color: var(--paper); border: 1px solid var(--ink-line); padding: 6px 14px; border-radius: 999px; }
-@media (max-width: 640px) { .nav nav a:not(.nav-cta, .nav-docs) { display: none; } }
+.gh { flex: none; display: block; }
+.nav .nav-gh { display: inline-flex; align-items: center; gap: 7px; }
+.button.with-icon { display: inline-flex; align-items: center; gap: 9px; }
+@media (max-width: 640px) {
+  .nav nav a:not(.nav-cta, .nav-docs, .nav-gh) { display: none; }
+  .nav .nav-gh span { display: none; }
+}
 
 /* ---------------------------------------------------------------- panels */
 main { position: relative; z-index: 2; }
