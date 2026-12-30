@@ -121,8 +121,7 @@ function discTexture(draw, size = 256) {
 export function buildVenice(scene, { reduce }) {
   const tint = { value: new THREE.Color('#D9463B') };
   const time = { value: 0 };
-  // top centre: between the text column and the mask in every section
-  const moonPos = new THREE.Vector3(-1.5, 10.6, -46);
+  const MOON_Z = -46;
 
   // ------------------------------------------------------------ sky
   const sky = new THREE.Mesh(
@@ -159,45 +158,56 @@ export function buildVenice(scene, { reduce }) {
   scene.add(sky);
 
   // ------------------------------------------------------------ moon
-  const moon = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: discTexture((g, n) => {
-      const r = n * 0.22;
-      const glow = g.createRadialGradient(n / 2, n / 2, r * 0.9, n / 2, n / 2, n * 0.48);
-      glow.addColorStop(0, 'rgba(242,235,221,0.3)');
-      glow.addColorStop(0.35, 'rgba(242,235,221,0.09)');
-      glow.addColorStop(1, 'rgba(242,235,221,0)');
-      g.fillStyle = glow;
-      g.fillRect(0, 0, n, n);
-      const face = g.createRadialGradient(n / 2 - r * 0.3, n / 2 - r * 0.3, r * 0.1, n / 2, n / 2, r);
-      face.addColorStop(0, '#FBF5E8');
-      face.addColorStop(1, '#D9CDB4');
-      g.fillStyle = face;
-      g.beginPath();
-      g.arc(n / 2, n / 2, r, 0, Math.PI * 2);
-      g.fill();
-      // maria: many soft, faint patches rather than a few hard spots
-      g.save();
-      g.beginPath();
-      g.arc(n / 2, n / 2, r, 0, Math.PI * 2);
-      g.clip();
-      g.filter = 'blur(' + Math.round(n / 90) + 'px)';
-      const mrand = seeded(11);
-      for (let i = 0; i < 26; i++) {
-        const a = mrand() * Math.PI * 2, d = Math.sqrt(mrand()) * 0.75;
-        const rr = (0.06 + mrand() * 0.16) * r;
-        g.fillStyle = `rgba(140,124,100,${0.05 + mrand() * 0.07})`;
-        g.beginPath();
-        g.arc(n / 2 + Math.cos(a) * d * r - r * 0.12, n / 2 + Math.sin(a) * d * r - r * 0.05, rr, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-    }),
-    transparent: true,
+  // Lit from the side by a sun nobody sees, so it has phases. The stage moves
+  // it, sizes it and turns it: 0 is full, a quarter turn is half, half a turn
+  // is dark. `uEclipse` lights the ring that is left when it is covered.
+  const moonU = {
+    uTint: tint, uTime: time, uPhase: { value: 0 }, uEclipse: { value: 0 }, uBright: { value: 1 },
+  };
+  const moon = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    uniforms: moonU,
+    vertexShader: `varying vec2 vP; void main() { vP = position.xy * 3.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uTint; uniform float uTime, uPhase, uEclipse, uBright; varying vec2 vP;
+      ${NOISE}
+      void main() {
+        float r = length(vP);
+        float px = fwidth(r);
+        float disc = 1.0 - smoothstep(1.0 - px, 1.0 + px, r);
+        vec3 n = vec3(vP, sqrt(max(0.0, 1.0 - r * r)));
+        vec3 sun = vec3(sin(uPhase), 0.0, cos(uPhase));
+        // seas and craters, bent around the ball
+        vec2 q = n.xy / (0.65 + 0.5 * n.z);
+        float seas = smoothstep(0.42, 0.7, fbm(q * 1.7 + 3.1));
+        float rough = fbm(q * 9.0) * 0.55 + fbm(q * 23.0) * 0.45;
+        float lit = smoothstep(-0.05, 0.32, dot(n, sun) + (rough - 0.5) * 0.14);
+        vec3 face = vec3(0.90, 0.85, 0.74) * (0.72 + 0.42 * rough) * (1.0 - 0.36 * seas);
+        float full = 0.5 + 0.5 * cos(uPhase);
+        vec3 col = face * (lit * uBright + 0.012) * disc;
+        float outside = max(0.0, r - 1.0);
+        // haze around the lit part
+        float side = 0.5 + 0.5 * dot(normalize(vP + 1e-4), normalize(vec2(sun.x, 0.0) + 1e-4));
+        float haze = exp(-outside * 3.2) * (1.0 - disc) * mix(side * side, 1.0, full);
+        haze *= 1.0 - smoothstep(1.7, 2.9, r);
+        col += vec3(0.78, 0.68, 0.52) * haze * 0.17 * uBright * (0.35 + 0.65 * full);
+        // the corona: long uneven rays and one thin bright edge
+        float ang = atan(vP.y, vP.x);
+        float rays = 0.55 + 0.9 * noise(vec2(cos(ang), sin(ang)) * 3.2 + uTime * 0.03) * noise(vec2(cos(ang), sin(ang)) * 9.0 - uTime * 0.02);
+        float corona = exp(-outside * 5.0) * rays * (1.0 - disc) * (1.0 - smoothstep(1.7, 2.9, r));
+        float edge = exp(-pow((r - 1.004) / 0.012, 2.0));
+        vec3 fire = mix(uTint, vec3(1.0, 0.45, 0.16), 0.16);
+        col += uEclipse * (fire * corona * 0.5 + (fire + vec3(0.2, 0.1, 0.05)) * edge * 0.8);
+        float a = max(disc, 0.0);
+        gl_FragColor = vec4(col, a);
+        #include <colorspace_fragment>
+      }`,
+    // Blended, but drawn with the solid things: the city has to come after it.
+    transparent: false,
     depthWrite: false,
-    fog: false,
+    premultipliedAlpha: true,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
   }));
-  moon.scale.setScalar(8);
-  moon.position.copy(moonPos);
   moon.renderOrder = -9;
   scene.add(moon);
 
@@ -207,14 +217,26 @@ export function buildVenice(scene, { reduce }) {
 
   const rand = seeded(1797);
   const rows = [
-    { z: -42, from: -110, to: 110, scale: 1.35, color: '#1B1513', winAlpha: 0.35 },
-    { z: -30, from: -90, to: 90, scale: 1.0, color: '#0D0A09', winAlpha: 0.8 },
+    { z: -42, from: -110, to: 110, scale: 1.35, color: '#1B1513', winAlpha: 0.3, haze: 1.5 },
+    { z: -30, from: -90, to: 90, scale: 1.0, color: '#0B0808', winAlpha: 0.7, haze: 0.8 },
   ];
+  // Walls lose themselves in the haze that lies on the water.
+  const cityMat = (row) => new THREE.ShaderMaterial({
+    uniforms: { uTint: tint, uColor: { value: new THREE.Color(row.color) }, uHaze: { value: row.haze } },
+    vertexShader: 'varying float vH; void main() { vH = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform vec3 uTint, uColor; uniform float uHaze; varying float vH;
+      void main() {
+        float low = 1.0 - smoothstep(0.0, 3.4, vH);
+        gl_FragColor = vec4(uColor + (vec3(0.045, 0.036, 0.03) + uTint * 0.075) * low * low * uHaze, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    depthWrite: false,
+  });
   const lampXs = [];
   for (const row of rows) {
     const { geos, windows } = skyline(rand, row);
     for (const g of geos) {
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: row.color, fog: false, depthWrite: false }));
+      const m = new THREE.Mesh(g, cityMat(row));
       m.position.set(0, WATER_Y, row.z);
       m.renderOrder = -8;
       travel.add(m);
@@ -258,12 +280,13 @@ export function buildVenice(scene, { reduce }) {
         uTint: tint, uTime: time, uLamps: { value: stripTex },
         uDeep: { value: new THREE.Color('#050607') }, uHorizon: { value: new THREE.Color('#2B1D1A') },
         uMoon: { value: new THREE.Color('#F2EBDD') },
-        uMoonSX: { value: moonPos.x / (CAMERA_Z - moonPos.z) },
+        uMoonSX: { value: 0 }, uMoonLit: { value: 1 }, uMoonWide: { value: 1 },
+        uGlowSX: { value: 0 }, uGlow: { value: 0 }, uBoat: { value: new THREE.Vector3(99, 0, 0) },
         uTravel: { value: 0 },
       },
       vertexShader: `varying vec3 vW;
         void main() { vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform vec3 uTint, uDeep, uHorizon, uMoon; uniform float uTime, uMoonSX, uTravel; uniform sampler2D uLamps; varying vec3 vW;
+      fragmentShader: `uniform vec3 uTint, uDeep, uHorizon, uMoon; uniform vec3 uBoat; uniform float uTime, uMoonSX, uMoonLit, uMoonWide, uGlowSX, uGlow, uTravel; uniform sampler2D uLamps; varying vec3 vW;
         ${NOISE}
         void main() {
           float dist = ${CAMERA_Z.toFixed(1)} - vW.z;
@@ -276,8 +299,14 @@ export function buildVenice(scene, { reduce }) {
           float glint = smoothstep(0.52, 0.8, rip);
           // the moon's path on the water, under the moon wherever you look from
           float mx = uMoonSX * dist;
-          float path = exp(-pow((vW.x - mx) / (0.35 + dist * 0.045), 2.0));
-          col += uMoon * path * glint * (0.25 + 0.9 * far);
+          float path = exp(-pow((vW.x - mx) / (0.35 + dist * 0.045 * uMoonWide), 2.0));
+          col += uMoon * path * glint * (0.25 + 0.9 * far) * uMoonLit;
+          // whatever burns behind the mask, on the water below it
+          float gx = exp(-pow((vW.x - uGlowSX * dist) / (0.5 + dist * 0.075), 2.0));
+          col += uTint * gx * (glint * 0.85 + 0.06) * uGlow * (0.35 + 0.65 * far);
+          // the boat's lantern
+          float bx = vW.x - uBoat.x * dist / uBoat.y;
+          col += vec3(1.0, 0.66, 0.3) * exp(-bx * bx * 9.0) * smoothstep(uBoat.y, uBoat.y - 1.5, dist) * smoothstep(uBoat.y - 13.0, uBoat.y - 1.0, dist) * (glint * 0.9 + 0.05);
           // windows breaking into streaks below the city
           // (perspective: a window at depth 37 reflects at x * dist / 37 here)
           float wx = vW.x * 37.0 / max(dist, 1.0) - uTravel;
@@ -317,9 +346,65 @@ export function buildVenice(scene, { reduce }) {
     }
   }
 
+  // ------------------------------------------------------------ a gondola, going somewhere
+  // One at a time, unhurried, with a lantern at the bow. It is a paper
+  // cut-out like the city; `BOAT_Z` puts it between the mist banks.
+  const BOAT_Z = -15, BOAT_SIZE = 0.62;
+  const boat = new THREE.Group();
+  {
+    const mat = new THREE.MeshBasicMaterial({ color: '#070505', fog: false, side: THREE.DoubleSide });
+    const hull = new THREE.Shape();
+    hull.moveTo(-2.3, 0.62);
+    hull.bezierCurveTo(-2.0, 0.1, -1.4, -0.06, -0.6, -0.08);
+    hull.lineTo(0.9, -0.08);
+    hull.bezierCurveTo(1.6, -0.05, 2.0, 0.2, 2.35, 0.86);
+    hull.bezierCurveTo(2.0, 0.46, 1.5, 0.22, 0.9, 0.17);
+    hull.lineTo(-0.7, 0.17);
+    hull.bezierCurveTo(-1.4, 0.2, -1.9, 0.32, -2.3, 0.62);
+    // the iron at the bow, with its six teeth
+    const iron = new THREE.Shape();
+    iron.moveTo(-2.3, 0.3); iron.lineTo(-2.42, 0.95);
+    iron.bezierCurveTo(-2.4, 1.12, -2.2, 1.1, -2.2, 0.94);
+    for (let i = 0; i < 5; i++) { iron.lineTo(-2.2 + i * 0.01, 0.86 - i * 0.1); iron.lineTo(-2.1 + i * 0.01, 0.84 - i * 0.1); iron.lineTo(-2.1 + i * 0.01, 0.8 - i * 0.1); }
+    // the cabin, the cloak, the tricorne
+    const cabin = new THREE.Shape();
+    cabin.moveTo(-0.62, 0.1); cabin.lineTo(-0.56, 0.6); cabin.bezierCurveTo(-0.45, 0.82, 0.25, 0.82, 0.36, 0.6); cabin.lineTo(0.42, 0.1);
+    const cloak = new THREE.Shape();
+    cloak.moveTo(1.12, 0.2); cloak.bezierCurveTo(1.2, 0.7, 1.24, 1.0, 1.34, 1.2); cloak.lineTo(1.52, 1.2); cloak.bezierCurveTo(1.64, 1.0, 1.7, 0.6, 1.76, 0.3);
+    const hat = new THREE.Shape();
+    hat.moveTo(1.16, 1.45); hat.bezierCurveTo(1.3, 1.42, 1.32, 1.6, 1.43, 1.62); hat.bezierCurveTo(1.55, 1.6, 1.56, 1.42, 1.7, 1.47); hat.bezierCurveTo(1.55, 1.34, 1.3, 1.34, 1.16, 1.45);
+    for (const shape of [hull, iron, cabin, cloak, hat]) boat.add(new THREE.Mesh(new THREE.ShapeGeometry(shape, 10), mat));
+    const head = new THREE.Mesh(new THREE.CircleGeometry(0.1, 14), mat);
+    head.position.set(1.43, 1.32, 0);
+    const oar = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 2.5), mat);
+    oar.position.set(1.75, 0.55, 0.01);
+    oar.rotation.z = 0.62;
+    boat.add(head, oar);
+    boat.userData.oar = oar;
+    const flame = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: discTexture((g, n) => {
+        const glow = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+        glow.addColorStop(0, 'rgba(255,226,170,1)');
+        glow.addColorStop(0.07, 'rgba(250,186,96,0.85)');
+        glow.addColorStop(0.25, 'rgba(230,140,60,0.2)');
+        glow.addColorStop(1, 'rgba(220,120,50,0)');
+        g.fillStyle = glow;
+        g.fillRect(0, 0, n, n);
+      }, 128),
+      transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+    }));
+    flame.scale.setScalar(1.9);
+    flame.position.set(-1.75, 0.72, 0.02);
+    boat.add(flame);
+    boat.userData.flame = flame;
+    boat.scale.setScalar(BOAT_SIZE);
+    boat.traverse((o) => { o.renderOrder = -4.5; });
+    scene.add(boat);
+  }
+
   // ------------------------------------------------------------ mist on the horizon
   const mists = [];
-  for (const [z, y, a, speed] of [[-27, -2.4, 0.16, 0.05], [-19, -2.7, 0.12, -0.035], [-12, -2.9, 0.08, 0.025]]) {
+  for (const [z, y, a, speed] of [[-27, -2.2, 0.22, 0.05], [-19, -2.6, 0.2, -0.035], [-11, -2.9, 0.16, 0.025]]) {
     const m = new THREE.Mesh(
       new THREE.PlaneGeometry(160, 4.5),
       new THREE.ShaderMaterial({
@@ -391,7 +476,34 @@ export function buildVenice(scene, { reduce }) {
 
   return {
     tint: tint.value,
+    /** x and y in fractions of the half-screen, r in fractions of its half height. */
+    setMoon({ x, y, r, phase, eclipse, bright, glow, glowX }, halfTan, aspect) {
+      const half = (CAMERA_Z - MOON_Z) * halfTan;
+      moon.position.set(x * half * aspect, y * half, MOON_Z);
+      moon.scale.setScalar(r * half * 3);
+      moonU.uPhase.value = phase;
+      moonU.uEclipse.value = eclipse;
+      moonU.uBright.value = bright;
+      const u = water.material.uniforms;
+      u.uMoonSX.value = x * halfTan * aspect;
+      u.uMoonLit.value = (0.12 + 0.88 * (0.5 + 0.5 * Math.cos(phase))) * bright;
+      u.uMoonWide.value = 1 + r * 1.2;
+      u.uGlowSX.value = glowX * halfTan * aspect;
+      u.uGlow.value = glow;
+    },
     update(t, dt, travelX) {
+      {
+        // across the lagoon in about a minute and a half, then a while of nothing
+        const span = 30, along = reduce ? 0.36 : ((t + 12) % 110) / 90;
+        const bx = span / 2 - along * span + travelX * 0.12;
+        const rock = reduce ? 0 : Math.sin(t * 0.9) * 0.018;
+        boat.position.set(bx, WATER_Y + 0.04 + rock, BOAT_Z);
+        boat.rotation.z = rock * 0.7;
+        boat.userData.oar.rotation.z = 0.62 + (reduce ? 0 : Math.sin(t * 1.1) * 0.16);
+        const f = reduce ? 1 : 0.88 + 0.12 * Math.sin(t * 7.1) * Math.sin(t * 3.3);
+        boat.userData.flame.material.opacity = f;
+        water.material.uniforms.uBoat.value.set(bx - 1.75 * BOAT_SIZE, CAMERA_Z - BOAT_Z, 0);
+      }
       time.value = reduce ? 0 : t;
       travel.position.x = travelX;
       water.material.uniforms.uTravel.value = travelX;

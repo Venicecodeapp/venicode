@@ -47,6 +47,29 @@ const io = new IntersectionObserver((entries) => {
 }, { threshold: 0.15 });
 for (const el of document.querySelectorAll('.panel')) io.observe(el);
 
+// ------------------------------------------------------------ unmask
+// The approval prompt answers, and the mask on the stage with it.
+const card = document.querySelector('.diff-card');
+const verdict = card?.querySelector('.verdict');
+const SAYS = {
+  1: 'Written. If you change your mind: /undo.',
+  '-1': 'Refused. The file was not touched.',
+  0: 'Try it. What do you say?',
+};
+function answer(value) {
+  card.dataset.answer = value;
+  verdict.textContent = SAYS[value];
+  for (const b of card.querySelectorAll('[data-answer]')) b.setAttribute('aria-pressed', String(Number(b.dataset.answer) === value));
+  dispatchEvent(new CustomEvent('venicode:answer', { detail: value }));
+}
+if (card) {
+  for (const b of card.querySelectorAll('button[data-answer]')) {
+    b.onclick = () => answer(card.dataset.answer === b.dataset.answer ? 0 : Number(b.dataset.answer));
+  }
+  // The mask goes back to its place when the section leaves the screen.
+  new IntersectionObserver(([e]) => { if (!e.isIntersecting) answer(0); }).observe(card);
+}
+
 // ------------------------------------------------------------ tiers
 // The section is tall and its content is pinned; scroll steps through the
 // four tiers, and the stage follows the same steps.

@@ -8,6 +8,16 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#14110F">
 <meta name="referrer" content="no-referrer">
+<meta property="og:type" content="website">
+<meta property="og:title" content="venicode — the private coding agent">
+<meta property="og:description" content="It reads, edits and tests your code, and always shows which privacy mask it is wearing. Open source, runs on Venice AI.">
+<meta property="og:url" content="https://venicode.com/">
+<meta property="og:image" content="https://venicode.com/assets/social.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A gilded Venetian mask with glowing red eyes in front of the moon. venicode: your code never leaves unmasked.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@venicodeapp">
 <link rel="canonical" href="https://venicode.com/">
 <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="css/site.css">
@@ -35,38 +45,44 @@
 
   <section class="panel hero" data-scene="hero">
     <div class="copy">
-      <p class="eyebrow">Coding agent · runs on Venice AI · open source</p>
+      <p class="eyebrow">A private coding agent on Venice AI</p>
       <h1>A coding agent<br>that keeps its <em>mask&nbsp;on.</em></h1>
-      <p class="lede">venicode reads your files, edits them and runs your tests — in a terminal or a desktop window — and always shows which privacy mask it is wearing. When it cannot keep a promise, it refuses instead of pretending.</p>
+      <p class="lede">venicode reads your files, edits them and runs your tests, and always shows which privacy mask it is wearing. When it cannot keep a promise, it refuses instead of pretending.</p>
       <div class="actions">
         <a class="button primary" href="#download">Download</a>
-        <a class="button with-icon" href="https://github.com/Venicecodeapp/venicode" rel="noopener noreferrer"><svg class="gh" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>View on GitHub</a>
-        <a class="button" href="#tiers">How the masks work</a>
+        <a class="button" href="#film">Watch the film</a>
+        <a class="button with-icon" href="https://github.com/Venicecodeapp/venicode" rel="noopener noreferrer"><svg class="gh" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>GitHub</a>
       </div>
-      <p class="platforms">macOS · Windows · Linux terminal · open source, MIT</p>
-      <p class="platforms">An independent project — not made by Venice.ai.</p>
+      <p class="platforms">macOS, Windows and Linux. Open source, MIT. An independent project, not made by Venice.ai.</p>
     </div>
     <p class="scroll-hint" aria-hidden="true">scroll</p>
   </section>
 
   <section class="panel law" data-scene="law">
     <div class="copy narrow">
-      <p class="eyebrow">I · The mask</p>
       <h2>A mask that let you speak.</h2>
       <p>In the Republic of Venice the bauta was a matter of law, not costume. Its jutting chin was shaped so the wearer could eat, drink and <strong>speak</strong> without being known.</p>
       <p>Venice was also where books banned elsewhere were printed. Privacy and free speech, in one object. That is the brief for this tool, and why it wears one.</p>
     </div>
   </section>
 
+  <section class="panel film-room" id="film" data-scene="film">
+    <div class="copy center"><h2>Hear it speak.</h2></div>
+    <video controls playsinline preload="none" width="1280" height="720" poster="assets/film-poster.jpg" aria-label="The venicode film, 93 seconds. A masked voice speaks; every line it says is also written on the picture.">
+      <source src="assets/venicode-film.mp4" type="video/mp4">
+      <a href="/film">Watch the film</a>
+    </video>
+    <p class="film-note">A minute and a half, best with sound. Every spoken line is also on the picture.</p>
+  </section>
+
   <section class="panel agent" id="agent" data-scene="agent">
     <div class="copy">
-      <p class="eyebrow">II · The work</p>
       <h2>Describe the change.<br>It does the rest.</h2>
       <p>venicode reads the code it needs, makes the edit, runs your tests and keeps going until they pass. Errors are information, not the end of the task.</p>
       <ul class="facts">
-        <li><b>Twelve tools</b> read, write, edit, notebook, bash, process, glob, grep, todo, explore, fetch, search — plus any MCP server you trust</li>
-        <li><b>ridotto</b> every session is kept on disk and can be resumed</li>
-        <li><b>ledger</b> long sessions are summarised, never cut off — your request stays word for word</li>
+        <li><b>Twelve tools</b> to read, edit, search and run things, plus any MCP server you trust</li>
+        <li><b>Sessions</b> are kept on your disk and can be resumed</li>
+        <li><b>Long sessions</b> are summarised, never cut off, and your request stays word for word</li>
         <li><b>Two faces</b> a terminal interface and a desktop app, same agent underneath</li>
       </ul>
     </div>
@@ -79,9 +95,8 @@
    <div class="pin">
     <div class="col">
     <div class="copy">
-      <p class="eyebrow">III · The masks</p>
       <h2>Four masks.<br>It never slips one off.</h2>
-      <p>You choose how private a request must be. If that can't be met, nothing is sent — there is no silent fallback to something weaker.</p>
+      <p>You choose how private a request must be. If that can't be met, nothing is sent. There is no silent fallback to something weaker. Watch the moon: it keeps count.</p>
     </div>
     <ol class="tier-list">
       <li data-tier="open"><span class="glyph">○</span><b>open</b><span>Venice's standard service.</span></li>
@@ -95,25 +110,23 @@
 
   <section class="panel unmask" id="unmask" data-scene="unmask">
     <div class="copy">
-      <p class="eyebrow">IV · unmask</p>
       <h2>Nothing changes<br>without your yes.</h2>
       <p>Every write is shown to you as a real diff before it lands. Commands ask first, unless they are one plain, read-only command like <code>git status</code>.</p>
       <p>Secrets — <code>.env</code>, private keys, <code>~/.ssh</code>, cloud credentials — can't be read at any setting, not even with <code>--yes</code>. A repository you clone can't loosen those rules, and can't start its own MCP servers until you say yes.</p>
     </div>
-    <div class="diff-card" role="img" aria-label="The approval prompt from the desktop app: a one-line change to src/sum.ts, with Deny, Always this session and Allow buttons.">
+    <div class="diff-card" role="group" aria-label="An example of the approval prompt: a one-line change to src/sum.ts">
       <div class="diff-head"><span class="diff-title">UNMASK</span> edit src/sum.ts <span class="diff-stat"><i class="add">+1</i> <i class="del">−1</i></span></div>
 <pre class="diff-body"><span class="hunk">@@ -1,3 +1,3 @@</span>
 <span class="ctx"> export function sum(a: number, b: number): number {</span>
 <span class="del">-  return a - b;</span>
 <span class="add">+  return a + b;</span>
 <span class="ctx"> }</span></pre>
-      <div class="diff-actions"><span class="b">Deny</span><span class="b">Always this session</span><span class="b yes">Allow</span></div>
+      <div class="diff-actions"><p class="verdict" role="status">Try it. What do you say?</p><button type="button" class="b" data-answer="-1">Deny</button><button type="button" class="b yes" data-answer="1">Allow</button></div>
     </div>
   </section>
 
   <section class="panel quiet" data-scene="quiet">
     <div class="copy narrow">
-      <p class="eyebrow">V · Quiet</p>
       <h2>Nothing phones home.</h2>
       <p>No telemetry. The terminal's update check is one plain request for a static file — no ID, no version, no query string — and <code>--no-update-check</code> turns it off.</p>
       <p>Commands run with your API key and other secrets taken out of their environment. And the whole thing is MIT licensed: you can read every line.</p>
@@ -124,7 +137,6 @@
   <section class="panel download" id="download" data-scene="download">
    <div class="col">
     <div class="copy">
-      <p class="eyebrow">VI · Wear it</p>
       <h2>Download venicode</h2>
       <p>Bring your own <a href="https://venice.ai" rel="noopener noreferrer">Venice</a> API key. The desktop app keeps it encrypted with your system's keychain; the terminal reads it from your environment. Either way it goes nowhere but Venice, and Venice bills you directly for what you use.</p>
     </div>

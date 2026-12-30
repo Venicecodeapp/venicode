@@ -8,6 +8,9 @@
 //   private — solid paper
 //   tee     — inside an enclosure, eyes lit lagoon
 //   sealed  — the seal ring closes, eyes lit venetian red
+// The moon behind it keeps the same count as the glyphs ○ ◐ ◑ ●: full, one
+// half, the other half, eclipsed. The pointer carries a lantern, and when it
+// rests there is somebody behind the mask.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { paintMask, SPAN } from './decor.js';
@@ -43,11 +46,14 @@ scene.fog = new THREE.Fog(C.ink, 7.5, 15);
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 200);
 camera.position.set(0, 0, 7);
 
-const key = new THREE.DirectionalLight('#FFF1DE', 2.1);
-key.position.set(-3.6, 3.6, 3.8);
+const key = new THREE.DirectionalLight('#FFEBD0', 2.1);
+key.position.set(-4.6, 3.4, 2.2);
 scene.add(key);
 const fill = new THREE.HemisphereLight('#8C8A96', '#14110F', 0.4);
 scene.add(fill);
+// The lantern the visitor carries.
+const lantern = new THREE.PointLight('#FFB765', 0, 7, 1.6);
+scene.add(lantern);
 const back = new THREE.DirectionalLight('#F2EBDD', 0.9);
 back.position.set(3, 2, -4);
 scene.add(back);
@@ -120,7 +126,29 @@ solidMat.onBeforeCompile = (sh) => {
      #include <opaque_fragment>`);
 };
 const wireMat = new THREE.MeshBasicMaterial({ color: C.paper, wireframe: true, transparent: true, opacity: 0, depthWrite: false });
-const glowMat = new THREE.MeshBasicMaterial({ color: C.ink.clone() });
+// What is behind the eyes: darkness, a light in it, and a gaze. `uColor` is
+// the tier's light; `uEmber` is the faint one that shows when nobody moves.
+const eyeU = {
+  uColor: { value: new THREE.Color(0, 0, 0) }, uEmber: { value: 0 }, uLid: { value: 1 },
+  uGaze: { value: new THREE.Vector2() }, uEye: { value: new THREE.Vector2(0.45, 0.3) },
+};
+const glowMat = new THREE.ShaderMaterial({
+  uniforms: eyeU,
+  vertexShader: 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform vec3 uColor; uniform float uEmber, uLid; uniform vec2 uGaze, uEye; varying vec2 vP;
+    void main() {
+      vec2 d = vec2(abs(vP.x) - uEye.x, vP.y - uEye.y);
+      d.x = vP.x < 0.0 ? -d.x : d.x;
+      vec2 g = (d - uGaze) / vec2(1.0, max(0.06, uLid));
+      float r = length(g);
+      float core = exp(-r * r * 900.0), body = exp(-r * r * 60.0);
+      vec3 col = vec3(0.004, 0.003, 0.003);
+      col += uColor * (0.10 + 0.95 * body) + (uColor + 0.12 * dot(uColor, vec3(0.6))) * core;
+      col += vec3(1.0, 0.62, 0.26) * (core * 1.1 + body * 0.09) * uEmber;
+      gl_FragColor = vec4(col, 1.0);
+      #include <colorspace_fragment>
+    }`,
+});
 
 // The enclosure for `tee`: a box drawn in lagoon lines, with corner ticks.
 const cage = new THREE.Group();
@@ -148,7 +176,6 @@ const ringMat = new THREE.ShaderMaterial({
   blending: THREE.AdditiveBlending,
 });
 const ring = new THREE.Mesh(new THREE.TorusGeometry(1.62, 0.007, 6, 320), ringMat);
-ring.position.z = -0.8;
 rig.add(ring);
 
 // A soft halo behind the mask, tinted by the tier.
@@ -193,27 +220,28 @@ const dust = (() => {
 // x and y are fractions of the visible half-width/half-height at the mask's
 // depth, so the composition holds at any window size. Colours are [name, amount].
 const STATES = {
-  hero:     { x: 0.42, y: -0.02, z: 0, rx: 0.1, ry: -0.72, rz: 0, s: 1.0, solid: 1, wire: 0, cage: 0, ring: 0.3, light: 1, glow: ['ink', 0], rim: ['venetian', 0.18], ringC: ['dim', 0.7], halo: ['venetian', 0.09], sky: ['venetian', 1] },
-  law:      { x: -0.46, y: 0, z: 0, rx: 0.04, ry: 1.3, rz: 0, s: 1.0, solid: 1, wire: 0, cage: 0, ring: 0, light: 1, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.08], sky: ['gold', 1] },
-  agent:    { x: 0.24, y: 0.08, z: -5.5, rx: 0.1, ry: -0.3, rz: 0, s: 2.0, solid: 0, wire: 0.35, cage: 0, ring: 0, light: 0.6, glow: ['ink', 0], rim: ['dim', 0], ringC: ['dim', 0], halo: ['lagoon', 0.05], sky: ['lagoon', 0.8] },
-  open:     { x: 0.42, y: 0.02, z: 0, rx: 0.05, ry: -0.55, rz: 0, s: 0.95, solid: 0.06, wire: 1, cage: 0, ring: 0, light: 1, glow: ['ink', 0], rim: ['dim', 0.2], ringC: ['dim', 0], halo: ['paper', 0.04], sky: ['paper', 0.5] },
-  private:  { x: 0.42, y: 0.02, z: 0, rx: 0.04, ry: -0.38, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 0, light: 1, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.09], sky: ['gold', 1] },
-  tee:      { x: 0.42, y: 0.02, z: 0, rx: 0.03, ry: -0.24, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 1, ring: 0, light: 0.95, glow: ['lagoon', 1], rim: ['lagoon', 0.55], ringC: ['dim', 0], halo: ['lagoon', 0.13], sky: ['lagoon', 1.2] },
-  sealed:   { x: 0.42, y: 0.02, z: 0, rx: 0.02, ry: -0.1, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 1, light: 0.9, glow: ['venetian', 1], rim: ['venetian', 0.6], ringC: ['venetian', 1], halo: ['venetian', 0.15], sky: ['venetian', 1.3] },
-  unmask:   { x: 0.4, y: 0.5, z: -0.4, rx: -0.8, ry: -0.35, rz: 0.14, s: 0.52, solid: 1, wire: 0, cage: 0, ring: 0, light: 1, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.07], sky: ['gold', 0.9] },
-  quiet:    { x: -0.44, y: -0.04, z: 0, rx: 0.42, ry: 1.05, rz: -0.08, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.55, glow: ['ink', 0], rim: ['lagoon', 0.25], ringC: ['dim', 0], halo: ['lagoon', 0.04], sky: ['lagoon', 0.6] },
-  download: { x: 0.44, y: 0, z: 0, rx: 0.06, ry: -0.3, rz: 0, s: 0.9, solid: 1, wire: 0, cage: 0, ring: 1, light: 1, glow: ['venetian', 0.85], rim: ['venetian', 0.45], ringC: ['paper', 0.45], halo: ['venetian', 0.1], sky: ['venetian', 1] },
+  hero:     { x: 0.42, y: -0.02, z: 0, rx: 0.1, ry: -0.72, rz: 0, s: 1.0, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.8, mx: 0.42, my: 0.1, mr: 0.8, ph: 0.395, ecl: 0, mb: 0.8, glow: ['ink', 0], rim: ['venetian', 0.18], ringC: ['dim', 0.7], halo: ['venetian', 0.09], sky: ['venetian', 1] },
+  law:      { x: -0.46, y: 0, z: 0, rx: 0.04, ry: 1.3, rz: 0, s: 1.0, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.95, mx: 0.02, my: 0.62, mr: 0.13, ph: 0.1, ecl: 0, mb: 0.95, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.08], sky: ['gold', 1] },
+  film:     { x: 0, y: 0.34, z: -5.5, rx: 0.1, ry: 0, rz: 0, s: 2.5, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.35, mx: 0, my: 0.34, mr: 0.62, ph: -0.5, ecl: 0.5, mb: 0.6, glow: ['gold', 0.7], rim: ['gold', 0.3], ringC: ['dim', 0], halo: ['gold', 0.05], sky: ['gold', 0.8] },
+  agent:    { x: 0.24, y: 0.08, z: -5.5, rx: 0.1, ry: -0.3, rz: 0, s: 2.0, solid: 0, wire: 0.35, cage: 0, ring: 0, light: 0.6, mx: 0.02, my: 0.66, mr: 0.09, ph: -0.36, ecl: 0, mb: 0.8, glow: ['ink', 0], rim: ['dim', 0], ringC: ['dim', 0], halo: ['lagoon', 0.05], sky: ['lagoon', 0.8] },
+  open:     { x: 0.42, y: 0.02, z: 0, rx: 0.05, ry: -0.55, rz: 0, s: 0.95, solid: 0.06, wire: 1, cage: 0, ring: 0, light: 1, mx: 0.42, my: 0.06, mr: 0.8, ph: 0, ecl: 0, mb: 0.42, glow: ['ink', 0], rim: ['dim', 0.2], ringC: ['dim', 0], halo: ['paper', 0.04], sky: ['paper', 0.5] },
+  private:  { x: 0.42, y: 0.02, z: 0, rx: 0.04, ry: -0.38, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.9, mx: 0.42, my: 0.06, mr: 0.8, ph: -0.25, ecl: 0, mb: 0.62, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.09], sky: ['gold', 1] },
+  tee:      { x: 0.42, y: 0.02, z: 0, rx: 0.03, ry: -0.24, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 1, ring: 0, light: 0.8, mx: 0.42, my: 0.06, mr: 0.8, ph: -0.75, ecl: 0, mb: 0.62, glow: ['lagoon', 1], rim: ['lagoon', 0.55], ringC: ['dim', 0], halo: ['lagoon', 0.13], sky: ['lagoon', 1.2] },
+  sealed:   { x: 0.42, y: 0.02, z: 0, rx: 0.02, ry: -0.1, rz: 0, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 1, light: 0.75, mx: 0.42, my: 0.02, mr: 0.822, ph: -0.5, ecl: 1, mb: 0.6, glow: ['venetian', 1], rim: ['venetian', 0.6], ringC: ['venetian', 1], halo: ['venetian', 0.15], sky: ['venetian', 1.3] },
+  unmask:   { x: 0.4, y: 0.5, z: -0.4, rx: -0.8, ry: -0.35, rz: 0.14, s: 0.52, solid: 1, wire: 0, cage: 0, ring: 0, light: 1, mx: 0.4, my: 0.42, mr: 0.42, ph: -0.42, ecl: 0, mb: 0.8, glow: ['ink', 0], rim: ['gold', 0.4], ringC: ['dim', 0], halo: ['gold', 0.07], sky: ['gold', 0.9] },
+  quiet:    { x: -0.44, y: -0.04, z: 0, rx: 0.42, ry: 1.05, rz: -0.08, s: 0.95, solid: 1, wire: 0, cage: 0, ring: 0, light: 0.6, mx: 0.02, my: 0.64, mr: 0.11, ph: 0.37, ecl: 0, mb: 0.9, glow: ['ink', 0], rim: ['lagoon', 0.25], ringC: ['dim', 0], halo: ['lagoon', 0.04], sky: ['lagoon', 0.6] },
+  download: { x: 0.44, y: 0, z: 0, rx: 0.06, ry: -0.3, rz: 0, s: 0.9, solid: 1, wire: 0, cage: 0, ring: 1, light: 0.9, mx: 0.44, my: 0, mr: 0.779, ph: -0.5, ecl: 0.85, mb: 0.6, glow: ['venetian', 0.85], rim: ['venetian', 0.45], ringC: ['paper', 0.45], halo: ['venetian', 0.1], sky: ['venetian', 1] },
 };
-const NUM = ['x', 'y', 'z', 'rx', 'ry', 'rz', 's', 'solid', 'wire', 'cage', 'ring', 'light'];
+const NUM = ['x', 'y', 'z', 'rx', 'ry', 'rz', 's', 'solid', 'wire', 'cage', 'ring', 'light', 'mx', 'my', 'mr', 'ph', 'ecl', 'mb'];
+// Past `light` come the moon's: place, radius, phase in turns, eclipse, brightness.
 const COL = ['glow', 'rim', 'ringC', 'halo', 'sky'];
 
-/** Flatten a state into numbers. `glow` mixes from ink (a dark eye); the
- *  others are added light, so they scale from black. */
+/** Flatten a state into numbers. The colours are added light, so they scale from black. */
 function vec(st) {
   const v = NUM.map((k) => st[k]);
   for (const k of COL) {
     const [name, amt] = st[k];
-    const c = k === 'glow' ? C.ink.clone().lerp(C[name], amt) : C[name].clone().multiplyScalar(amt);
+    const c = C[name].clone().multiplyScalar(amt);
     v.push(c.r, c.g, c.b);
   }
   return v;
@@ -289,7 +317,7 @@ function resize() {
 }
 
 function apply(v, t) {
-  const [x, y, z, rx, ry, rz, s, solid, wire, cageAmt, ringArc, light] = v;
+  const [x, y, z, rx, ry, rz, s, solid, wire, cageAmt, ringArc, light, moonX, moonY, moonR, phase, eclipse, moonB] = v;
   const portrait = aspect < 0.9;
   // On narrow screens the text sits below; the mask takes the top.
   const fit = portrait ? Math.min(0.62, Math.max(0.4, aspect * 0.95)) : Math.min(1, Math.max(0.55, (aspect - 0.9) / 0.9));
@@ -297,12 +325,15 @@ function apply(v, t) {
   const my = portrait ? 0.5 + y * 0.1 : y;
   const sway = reduce ? 0 : Math.sin(t * 0.37) * 0.05;
   const bob = reduce ? 0 : Math.sin(t * 0.8) * 0.025;
-  rig.position.set(mx * halfW, (my + exit) * halfH + bob, z);
+  // The answer given at the approval: down over the face, or lifted away.
+  const lift = answer > 0 ? answer * 0.09 : answer * 0.05;
+  rig.position.set(mx * halfW, (my + exit + lift) * halfH + bob, z);
   rig.scale.setScalar(s * fit);
-  mask.rotation.set(rx + py * 0.07, ry + px * 0.14 + sway, rz);
+  mask.rotation.set(rx + py * 0.07 + (answer < 0 ? -answer * 0.85 : -answer * 0.3), ry + px * 0.14 + sway, rz);
 
   solidMat.opacity = solid;
-  solidMat.transparent = solid < 0.999;
+  // Always in the transparent pass: three compiles an opaque material to
+  // ignore its opacity, and the open mask would then never fade.
   solidMat.depthWrite = solid > 0.5;
   maskMesh && (maskMesh.visible = solid > 0.01);
   wireMat.opacity = 0.13 * wire;
@@ -314,17 +345,56 @@ function apply(v, t) {
 
   // On a phone the text scrolls over the mask, so it sits back a little.
   const dimmer = portrait ? 0.8 : 1;
-  key.intensity = 2.1 * light * dimmer;
-  fill.intensity = 0.4 * light * dimmer;
+  key.intensity = 1.75 * light * dimmer * wake;
+  fill.intensity = 0.16 * light * dimmer * wake;
+  back.intensity = 0.9 * wake;
+  scene.environmentIntensity = 0.46 * light * wake;
+  // In reach of the mask but in front of it, wherever the pointer is.
+  const lx = carried ? px * halfW * 0.86 : Math.sin(t * 0.31) * halfW * 0.7;
+  const ly = carried ? -py * halfH * 0.86 : Math.sin(t * 0.47) * halfH * 0.5;
+  lantern.position.set(lx, ly, 1.35);
+  lantern.intensity = 5.2 * wake * dimmer * (reduce ? 0.6 : 0.93 + 0.07 * Math.sin(t * 9.0) * Math.sin(t * 5.3));
+  lamp.position.set(lx, ly, 0.9);
+  lamp.material.opacity = (carried ? 0.16 : 0.07) * wake;
+  eyeU.uGaze.value.set(px * 0.045, -py * 0.026);
+  eyeU.uEmber.value = ember;
+  eyeU.uLid.value = lid;
   let o = NUM.length;
-  glowMat.color.setRGB(v[o], v[o + 1], v[o + 2]); o += 3;
+  eyeU.uColor.value.setRGB(v[o], v[o + 1], v[o + 2]); o += 3;
   rimColor.value.setRGB(v[o], v[o + 1], v[o + 2]); o += 3;
   ringMat.uniforms.uColor.value.setRGB(v[o], v[o + 1], v[o + 2]); o += 3;
   halo.material.color.setRGB(v[o], v[o + 1], v[o + 2]); o += 3;
   venice.tint.setRGB(v[o], v[o + 1], v[o + 2]);
+  // Behind the mask the moon keeps to it on every screen shape.
+  venice.setMoon({
+    x: portrait ? moonX * 0.1 : moonX,
+    y: (portrait ? 0.5 + moonY * (0.42 - 0.32 * smooth(0.2, 0.75, moonR)) : moonY) + exit,
+    r: moonR * (portrait ? fit : Math.max(0.62, fit)),
+    phase: phase * Math.PI * 2, eclipse, bright: moonB * wake,
+    glow: eclipse, glowX: rig.position.x / halfW,
+  }, halfH / camera.position.z, aspect);
   halo.position.x = rig.position.x * 0.8;
   halo.position.y = rig.position.y * 0.8;
 }
+
+// A glow for the lantern itself, so it reads as a thing in the scene.
+const lamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: halo.material.map, color: '#E9A04E', transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, fog: false }));
+lamp.scale.setScalar(1.5);
+scene.add(lamp);
+
+// Lights come up once, on arrival.
+let wake = reduce ? 1 : 0, since = 0;
+// Whoever is behind the mask shows when the visitor holds still, and blinks.
+let ember = 0, lid = 1, nextBlink = 5, stillFor = 0, carried = false;
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  carried = true;
+  stillFor = 0;
+}, { passive: true });
+
+// The approval on the page answers here too (see page.js).
+let answer = 0, answerTarget = 0;
+addEventListener('venicode:answer', (e) => { answerTarget = e.detail; });
 
 let maskMesh = null, wireMesh = null;
 let last = performance.now();
@@ -344,6 +414,15 @@ function frame(now) {
       if (p.array[i] > 4.5) p.array[i] = -4.5;
     }
     p.needsUpdate = true;
+  }
+  answer += (answerTarget - answer) * (reduce ? 1 : 1 - Math.exp(-dt * 4));
+  if (!reduce) {
+    since += dt;
+    wake = smooth(0.1, 2.8, since);
+    stillFor += dt;
+    ember += ((stillFor > 2.5 ? 1 : 0.12) * wake - ember) * (1 - Math.exp(-dt * (stillFor > 2.5 ? 0.7 : 3)));
+    if (t > nextBlink) nextBlink = t + 3 + Math.random() * 5;
+    lid = 1 - smooth(0.22, 0.0, Math.abs(nextBlink - t - 0.22) ) * 0.96;
   }
   travel += (travelTarget - travel) * (reduce ? 1 : 1 - Math.exp(-dt * 2));
   venice.update(t, dt, travel);
@@ -378,7 +457,17 @@ new GLTFLoader().load('assets/mask.glb', (gltf) => {
   maskMesh = new THREE.Mesh(m.geometry, solidMat);
   wireMesh = new THREE.Mesh(m.geometry, wireMat);
   mask.add(maskMesh, wireMesh);
-  if (g) mask.add(new THREE.Mesh(g.geometry, glowMat));
+  if (g) {
+    // Where the middle of each eye is, from the part itself.
+    const p = g.geometry.attributes.position;
+    let x0 = Infinity, x1 = 0, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < p.count; i++) {
+      const ax = Math.abs(p.getX(i)), y = p.getY(i);
+      x0 = Math.min(x0, ax); x1 = Math.max(x1, ax); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    eyeU.uEye.value.set((x0 + x1) / 2, (y0 + y1) / 2);
+    mask.add(new THREE.Mesh(g.geometry, glowMat));
+  }
   resize();
   cur.splice(0, cur.length, ...target);
   root.classList.add('gl-ready');
