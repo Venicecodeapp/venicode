@@ -176,16 +176,16 @@ describe("continuing a session on the desktop", () => {
 });
 
 describe("effort on the desktop", () => {
-  it("is sent when the model has that level, and left out when it does not", async () => {
+  it("is sent when the model has that level, and is the default when it does not or none is chosen", async () => {
     const cwd = await project();
-    for (const effort of ["high", "max", null]) {
+    for (const effort of ["low", "max", null]) {
       const { window, next } = fakeWindow();
       replies = [replayText("ok")];
       const finished = next("agent:finished");
       expect((await new DesktopSession(window).start({ ...start, cwd, tier: "private", effort })).ok).toBe(true);
       await finished;
     }
-    expect(bodies.map((body) => body.reasoning_effort)).toEqual(["high", undefined, undefined]);
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual(["low", "high", "high"]);
   });
 });
 

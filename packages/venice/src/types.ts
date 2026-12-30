@@ -194,7 +194,7 @@ export interface ChatRequest {
    * catalogue's prices say the money ends, and the turn is marked `outOfMoney`.
    */
   maxCostUsd?: number;
-  /** How hard a reasoning model should think; one of its `efforts`. */
+  /** How hard a reasoning model should think; one of its `efforts`. "high" when not given, where the model has it. */
   effort?: string;
   /** The same for every request of one conversation, so that Venice can reuse what it has already read. */
   cacheKey?: string;

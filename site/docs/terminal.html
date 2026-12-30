@@ -91,7 +91,7 @@
 <div class="table" tabindex="0"><table>
   <tr><th>Option</th><th>What it does</th></tr>
   <tr><td><code>--model &lt;id&gt;</code></td><td>The model to use. See <a href="/docs/models">Choose a model</a>.</td></tr>
-  <tr><td><code>--effort &lt;level&gt;</code></td><td>How hard the model thinks, for example <code>high</code>. See <a href="/docs/models#how-hard-it-thinks">How hard it thinks</a>.</td></tr>
+  <tr><td><code>--effort &lt;level&gt;</code></td><td>How hard the model thinks, for example <code>max</code>. The default is <code>high</code>, where the model has it. See <a href="/docs/models#how-hard-it-thinks">How hard it thinks</a>.</td></tr>
   <tr><td><code>--privacy &lt;tier&gt;</code></td><td><code>open</code>, <code>private</code>, <code>tee</code> or <code>sealed</code>. The default is <code>private</code>, and <code>sealed</code> is always refused for now. See <a href="/docs/privacy">Privacy tiers</a>.</td></tr>
   <tr><td><code>--cwd &lt;path&gt;</code></td><td>Work in this folder instead of the current one. The folder has to exist.</td></tr>
   <tr><td><code>--max-turns &lt;n&gt;</code></td><td>Stop after this many turns: a whole number above zero. The default is 50.</td></tr>
@@ -125,7 +125,7 @@
   <tr><td><code>/export [file]</code></td><td>Saves the conversation as a Markdown file. See <a href="/docs/sessions#save-a-conversation">Save a conversation</a>.</td></tr>
   <tr><td><code>/model [id]</code></td><td>Shows or changes the model.</td></tr>
   <tr><td><code>/models</code></td><td>Lists models for code with their price and privacy.</td></tr>
-  <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to the model’s own setting.</td></tr>
+  <tr><td><code>/effort [level]</code></td><td>Shows or changes how hard the model thinks. <code>/effort default</code> goes back to <code>high</code>, or to the model’s own setting if it doesn’t have that level.</td></tr>
   <tr><td><code>/privacy [tier]</code></td><td>Shows or changes the privacy tier. Going to a weaker one prints a warning.</td></tr>
   <tr><td><code>/resume [id]</code></td><td>Opens a list of the other sessions in this folder to carry one on. With an ID, it carries on that one. See <a href="/docs/sessions#resume-one">Resume one</a>.</td></tr>
   <tr><td><code>/rename [title]</code></td><td>Names this session, so that lists show the name in place of its first request. Alone, it takes the name away.</td></tr>

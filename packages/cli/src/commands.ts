@@ -1,7 +1,7 @@
 import type { Charter, Daybook, OwnCommand, RuleSource, TokensUsed } from "@venicode/core";
 import { describeUse, estimateTokens, expandCommand, INIT_TASK, splitCommand } from "@venicode/core";
 import type { Message, PrivacyTier } from "@venicode/venice";
-import { TIERS } from "@venicode/venice";
+import { defaultEffort, TIERS } from "@venicode/venice";
 import { dollars } from "./tui/render.js";
 
 /**
@@ -191,9 +191,10 @@ export function runCommand(line: string, ctx: CommandContext): CommandResult {
 
     case "/effort": {
       if (ctx.efforts.length === 0) return { text: `${ctx.model} has no effort setting.` };
+      const usual = defaultEffort(ctx.efforts) ?? "the model's own";
       const choices = `Pick one of: ${ctx.efforts.join(", ")}, or default.`;
-      if (!argument) return { text: `effort: ${ctx.effort ?? "the model's default"}. ${choices}` };
-      if (argument === "default") return { setEffort: null, text: "effort → the model's default" };
+      if (!argument) return { text: `effort: ${ctx.effort ?? `${usual} (default)`}. ${choices}` };
+      if (argument === "default") return { setEffort: null, text: `effort → ${usual} (default)` };
       if (!ctx.efforts.includes(argument)) return { text: `${ctx.model} does not know that level. ${choices}` };
       return { setEffort: argument, text: `effort → ${argument}` };
     }

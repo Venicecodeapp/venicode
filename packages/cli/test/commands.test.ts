@@ -284,6 +284,8 @@ describe("/effort", () => {
     expect(runCommand("/effort", context(opus)).text).toContain("low, medium, high");
     expect(runCommand("/effort high", context(opus)).setEffort).toBe("high");
     expect(runCommand("/effort default", context({ ...opus, effort: "high" })).setEffort).toBeNull();
+    expect(runCommand("/effort", context(opus)).text).toContain("effort: high (default)");
+    expect(runCommand("/effort", context({ ...opus, efforts: ["none", "max"] })).text).toContain("effort: the model's own (default)");
   });
 
   it("refuses a level the model does not have", () => {

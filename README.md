@@ -165,7 +165,7 @@ venicode --models            list the models for code, with price and privacy
 
   --privacy <tier>        open | private | tee | sealed    (default: private)
   --model <id>            default: the catalogue's pick for code at your tier
-  --effort <level>        how hard the model thinks, for example high
+  --effort <level>        how hard the model thinks (default: high)
   --plan                  look around, change nothing, answer with a plan
   --image <path>          send a picture with the task (repeat for more)
   --unbound               use the uncensored model

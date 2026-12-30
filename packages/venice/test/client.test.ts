@@ -37,6 +37,23 @@ describe("VeniceClient", () => {
     expect(body.venice_parameters.include_venice_system_prompt).toBe(false);
   });
 
+  it("asks for high effort unless told otherwise, and only where the model has it", async () => {
+    const model = (id: string, levels: string[]) => ({ id, model_spec: { capabilities: { supportsReasoningEffort: levels.length > 0, reasoningEffortOptions: levels } } });
+    const catalogue = JSON.stringify({ data: [model("a", ["low", "high", "max"]), model("b", ["none", "max"]), model("c", [])] });
+    const sent: unknown[] = [];
+    const client = new VeniceClient({
+      apiKey: "test",
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        if (String(url).includes("/models")) return new Response(catalogue);
+        sent.push(JSON.parse(init.body as string).reasoning_effort);
+        return new Response(turn);
+      }) as unknown as typeof fetch,
+    });
+    await client.models();
+    for (const req of [{ model: "a" }, { model: "a", effort: "max" }, { model: "b" }, { model: "c" }]) await client.chat({ ...req, messages: [] });
+    expect(sent).toEqual(["high", "max", undefined, undefined]);
+  });
+
   it("sends no identifying user-agent", async () => {
     const spy = vi.fn(fakeFetch(turn));
     const client = new VeniceClient({ apiKey: "test", fetchImpl: spy as unknown as typeof fetch });

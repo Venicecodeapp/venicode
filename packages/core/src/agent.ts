@@ -94,7 +94,7 @@ export interface AgentOptions {
   cacheKey?: string;
   /** Told of every answer from Venice, for the agent that pays for this one. */
   onAnswer?: (turn: AssistantTurn) => Promise<void>;
-  /** How hard the model should think, where it can be told. Its own default otherwise. */
+  /** How hard the model should think, where it can be told. "high" otherwise, where the model has that level. */
   effort?: string;
   /**
    * What the session may cost in US dollars. No further request is made once

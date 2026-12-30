@@ -1528,7 +1528,9 @@ function renderEffort(): void {
   // With "auto" the model is not known yet, so neither are its levels.
   const levels = config.model ? efforts.get(config.model) ?? (config.effort ? [config.effort] : []) : [];
   const names = ["", ...levels];
-  select.replaceChildren(...names.map((name) => new Option(name || "the model's default", name)));
+  // What `defaultEffort` picks when nothing is chosen.
+  const usual = levels.length === 0 ? "default" : `default (${levels.includes("high") ? "high" : "the model's own"})`;
+  select.replaceChildren(...names.map((name) => new Option(name || usual, name)));
   select.value = config.effort && names.includes(config.effort) ? config.effort : "";
   select.disabled = levels.length === 0;
 }

@@ -169,3 +169,12 @@ export function effortProblem(model: ModelInfo | undefined, effort: string): str
     ? `${name} does not know the effort "${effort}". It takes: ${efforts.join(", ")}.`
     : `${name} has no effort setting.`;
 }
+
+/**
+ * How hard a model thinks when nobody chose. Left alone, some models run at
+ * their top level, where one request can cost several times as much for the
+ * same work. Undefined for a model without this level: it keeps its own.
+ */
+export function defaultEffort(efforts: string[] | undefined): string | undefined {
+  return efforts?.includes("high") ? "high" : undefined;
+}

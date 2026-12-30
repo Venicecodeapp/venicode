@@ -3,7 +3,7 @@ import { DROPPED } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
 import { amount, collectStream } from "./stream.js";
 import { whyRetry, withRetry, type RetryOptions } from "./retry.js";
-import { affordableAnswer, parseModels, priceOf } from "./models.js";
+import { affordableAnswer, defaultEffort, parseModels, priceOf } from "./models.js";
 import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
 import { PrivacyUnavailableError } from "./errors.js";
 
@@ -146,7 +146,8 @@ export class VeniceClient {
       body.tool_choice = "auto";
     }
     if (req.temperature !== undefined) body.temperature = req.temperature;
-    if (req.effort !== undefined) body.reasoning_effort = req.effort;
+    const effort = req.effort ?? defaultEffort(this.modelCache?.get(req.model)?.efforts);
+    if (effort !== undefined) body.reasoning_effort = effort;
     if (req.cacheKey !== undefined) body.prompt_cache_key = req.cacheKey;
 
     body.venice_parameters = {

@@ -84,7 +84,7 @@ ${bold("venicode")} — masked coding agent
 
 Options
   --model <id>       model to use (default: the catalogue's pick for code at your tier)
-  --effort <level>   how hard the model thinks, for example high (see --models)
+  --effort <level>   how hard the model thinks (default: high, where it has it)
   --privacy <tier>   open | private | tee | sealed   (default: private)
   --cwd <path>       working directory
   --max-turns <n>    stop after n turns (default: 50)
@@ -928,7 +928,7 @@ export async function main(argv: string[]): Promise<number> {
           maxImages = info?.maxImages;
           efforts = info?.efforts ?? [];
           if (effort !== null && !efforts.includes(effort)) {
-            tui!.say({ kind: "note", text: `${model} has no effort "${effort}", so it thinks as hard as it does by default.` });
+            tui!.say({ kind: "note", text: `${model} has no effort "${effort}", so it is back to the default.` });
             effort = null;
           }
           if (imageProblem(info, images.length)) {

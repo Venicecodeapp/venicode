@@ -101,8 +101,8 @@
 
 <h2 id="how-hard-it-thinks">How hard it thinks <a class="anchor" href="#how-hard-it-thinks" aria-label="Link to this section">#</a></h2>
 <p>Some models can be told how long to think before they answer. More helps with hard bugs and big changes. It is slower and costs more.</p>
-<div class="code"><pre tabindex="0"><code>venicode --effort high "find the race in the job queue"</code></pre></div>
-<p>In a session, type <code>/effort high</code>. In the desktop app, choose a model in <b>Settings</b> and then its effort. Each model has its own levels, and <code>venicode --models</code> shows them. If you don’t choose one, the model uses its own default.</p>
+<div class="code"><pre tabindex="0"><code>venicode --effort max "find the race in the job queue"</code></pre></div>
+<p>In a session, type <code>/effort max</code>. In the desktop app, choose a model in <b>Settings</b> and then its effort. Each model has its own levels, and <code>venicode --models</code> shows them. If you don’t choose one, venicode asks for <code>high</code>. A model without that level uses its own default.</p>
 
 <h2 id="switch-during-a-session">Switch during a session <a class="anchor" href="#switch-during-a-session" aria-label="Link to this section">#</a></h2>
 <p>In the terminal, type <code>/model</code> to see the current model or <code>/model &lt;id&gt;</code> to change it. The new model is checked against your privacy tier first. If it falls short, you keep the one you had.</p>
