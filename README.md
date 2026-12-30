@@ -283,6 +283,7 @@ as a security bug and how to report one, and [RELEASING.md](RELEASING.md) how a 
 <img src=".github/media/eyes.svg" width="100%" alt="">
 
 <p align="center"><sub>
+A project of the <a href="https://vvveity.com">vvveity</a> lab · <a href="https://x.com/venicodeapp">@venicodeapp</a> · <a href="https://x.com/vvveity">@vvveity</a><br>
 MIT licensed. An independent open-source project.<br>
 Not made by, endorsed by or affiliated with Venice.ai.
 </sub></p>
