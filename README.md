@@ -32,9 +32,9 @@ It reads your files, edits them and runs your tests. It always shows which priva
 is wearing, and when it cannot keep a promise it refuses instead of pretending.
 
 > [!NOTE]
-> **In development.** Everything on this page works today against a scripted model, no key
-> needed. The connection to Venice is written against the live API but has not been run with
-> a real key yet. That is the one remaining unknown.
+> **In development.** Everything on this page is covered by tests against a scripted model, no key
+> needed. It has also had a first short run on the live Venice API, on small tasks with two
+> models. How well it does on large projects is not known yet.
 
 <img src=".github/media/eyes.svg" width="100%" alt="">
 

@@ -1,5 +1,7 @@
 import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { VeniceClient } from "@venicode/venice";
 import { describe, it, expect } from "vitest";
 import { Agent, type AgentEvent } from "../src/agent.js";
 import { Daybook } from "../src/daybook.js";
@@ -88,6 +90,50 @@ describe("a spending limit", () => {
     const { client } = scriptedClient([says("hi")]);
     const end = await new Agent({ client, model: "m", cwd: await tempProject(), maxCostUsd: 0.01 }).run("go");
     expect(end.reason).toBe("stop");
+  });
+});
+
+describe("an answer that the spending limit cuts", () => {
+  const catalogue = JSON.stringify({ data: [{ id: "m", model_spec: { privacy: "private", availableContextTokens: 1_000_000, maxCompletionTokens: 100_000, pricing: { input: { usd: 1 }, output: { usd: 5 } }, capabilities: { supportsFunctionCalling: true } } }] });
+  /** One answer cut for length; a second request would fail the test. */
+  async function cutClient(answer: string) {
+    const bodies: Array<Record<string, unknown>> = [];
+    const client = new VeniceClient({
+      apiKey: "test",
+      fetchImpl: (async (url: string, init: RequestInit) => {
+        if (String(url).includes("/models")) return new Response(catalogue);
+        bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+        if (bodies.length > 1) throw new Error("one request too many");
+        return new Response(answer);
+      }) as unknown as typeof fetch,
+    });
+    await client.models();
+    return { client, bodies };
+  }
+  const cut = (delta: object) => ev({ usage: usage(10), cost: { usd: 0.045 } }) + ev({ choices: [{ index: 0, delta, finish_reason: "length" }] }) + "data: [DONE]\n\n";
+
+  it("ends there, instead of asking the model to go on", async () => {
+    const { client, bodies } = await cutClient(cut({ content: "half an ans" }));
+    const end = await new Agent({ client, model: "m", cwd: await tempProject(), maxCostUsd: 0.05 }).run("go");
+    expect(end).toMatchObject({ reason: "budget", finalText: "half an ans" });
+    const most = bodies[0]!.max_completion_tokens as number;
+    expect(most).toBeLessThanOrEqual(10_000);
+    expect(most).toBeGreaterThan(5_000);
+  });
+
+  it("does not run a call that came in half", async () => {
+    const cwd = await tempProject();
+    const { client } = await cutClient(cut({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "write", arguments: '{"path":"a.ts","content":"hal' } }] }));
+    const end = await new Agent({ client, model: "m", cwd, maxCostUsd: 0.05 }).run("go");
+    expect(end.reason).toBe("budget");
+    expect(end.messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "c1" });
+    expect(existsSync(join(cwd, "a.ts"))).toBe(false);
+  });
+
+  it("sends no limit of its own without a spending limit", async () => {
+    const { client, bodies } = await cutClient(says("hi"));
+    await new Agent({ client, model: "m", cwd: await tempProject() }).run("go");
+    expect(bodies[0]).not.toHaveProperty("max_completion_tokens");
   });
 });
 

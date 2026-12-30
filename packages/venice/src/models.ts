@@ -34,6 +34,7 @@ export function parseModels(payload: unknown): Map<string, ModelInfo> {
       traits: strings(spec.traits),
       optimizedForCode: caps.optimizedForCode === true,
       efforts: caps.supportsReasoningEffort === true ? strings(caps.reasoningEffortOptions) : [],
+      maxOutput: num(spec.maxCompletionTokens),
       // One, unless the catalogue says it takes more.
       maxImages: caps.supportsVision === true ? (num(caps.maxImages) ?? 1) : 0,
       price: asPrice(spec.pricing),
@@ -83,6 +84,27 @@ export function priceOf(usage: Usage, price: ModelPrice): number {
       usage.completion_tokens * row.output) /
     1_000_000
   );
+}
+
+/** Below this an answer says nothing at all, so a request that is sent is given at least this much. */
+const LEAST_ANSWER = 256;
+
+/**
+ * How many tokens of answer `usd` pays for after a prompt of about
+ * `promptTokens`. Null when the model would stop before that anyway, or when
+ * the catalogue does not say enough to tell: a limit above what the model
+ * takes gets the whole request refused.
+ */
+export function affordableAnswer(model: ModelInfo | undefined, promptTokens: number, usd: number): number | null {
+  if (!model?.price || !model.maxOutput) return null;
+  const { price } = model;
+  const row = price.long && promptTokens > price.long.above ? price.long : price;
+  if (row.output <= 0) return null;
+  // Most of a long prompt comes from the cache, but not always, so it is
+  // counted in full: the answer may end a little early, never far too late.
+  const tokens = Math.max(LEAST_ANSWER, Math.floor((usd * 1_000_000 - promptTokens * row.input) / row.output));
+  const room = model.contextLength === null ? Infinity : model.contextLength - promptTokens;
+  return tokens < Math.min(model.maxOutput, room) ? tokens : null;
 }
 
 function asTier(v: unknown): PrivacyTier {

@@ -50,6 +50,13 @@ describe("what --plain prints", () => {
     expect(out).toContain("one\u240d");
   });
 
+  it("says whose tick it is when tools run side by side", () => {
+    const start = (target: string): AgentEvent => ({ type: "tool-start", name: "read", target, input: {} });
+    const end = (target: string, ok = true): AgentEvent => ({ type: "tool-end", name: "read", target, ok, result: "no such file" });
+    const out = foreign(printed([{ type: "turn", n: 1 }, start("a.ts"), start("b.ts"), end("a.ts"), end("b.ts", false), start("c.ts"), end("c.ts")]));
+    expect(out).toBe("\n⏺ read a.ts\n⏺ read b.ts\n  ✓ read a.ts\n  ✗ read b.ts\n  no such file\n\n⏺ read c.ts ✓\n");
+  });
+
   it("prints a notice as a line of its own", () => {
     const out = printed([{ type: "notice", text: `older turns were folded${ESC}[2J` }]);
     expect(out).toContain("older turns were folded");

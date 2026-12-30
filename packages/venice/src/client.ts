@@ -3,7 +3,7 @@ import { DROPPED } from "./types.js";
 import { VeniceHttpError } from "./errors.js";
 import { amount, collectStream } from "./stream.js";
 import { whyRetry, withRetry, type RetryOptions } from "./retry.js";
-import { parseModels, priceOf } from "./models.js";
+import { affordableAnswer, parseModels, priceOf } from "./models.js";
 import { assertTierSupported, isTier, SEALED_AVAILABLE } from "./privacy.js";
 import { PrivacyUnavailableError } from "./errors.js";
 
@@ -146,7 +146,6 @@ export class VeniceClient {
       body.tool_choice = "auto";
     }
     if (req.temperature !== undefined) body.temperature = req.temperature;
-    if (req.maxTokens !== undefined) body.max_tokens = req.maxTokens;
     if (req.effort !== undefined) body.reasoning_effort = req.effort;
     if (req.cacheKey !== undefined) body.prompt_cache_key = req.cacheKey;
 
@@ -158,6 +157,12 @@ export class VeniceClient {
       // app, next to ours. The model should get one set, and one we can read.
       include_venice_system_prompt: false,
     };
+
+    const affordable = req.maxCostUsd === undefined
+      ? null
+      : affordableAnswer(this.modelCache?.get(req.model), Math.ceil(textLength(body) / 4), req.maxCostUsd);
+    const most = Math.min(req.maxTokens ?? Infinity, affordable ?? Infinity);
+    if (most !== Infinity) body.max_completion_tokens = most;
 
     const payload = JSON.stringify(body);
     // The whole turn is one attempt: a stream that drops starts again, unless
@@ -184,12 +189,18 @@ export class VeniceClient {
       const diem = amount(res.headers.get("x-venice-balance-diem"));
       return {
         ...turn,
+        ...(most === affordable && turn.finishReason === "length" ? { outOfMoney: true } : {}),
         costUsd: costOf(turn, this.modelCache?.get(req.model)?.price),
         balanceUsd: amount(res.headers.get("x-venice-balance-usd")),
         ...(diem !== null ? { balanceDiem: diem } : {}),
       };
     }, { ...this.opts.retry, signal: req.signal, onRetry: req.onRetry });
   }
+}
+
+/** Characters in a request, without its pictures: they are counted by size, not by their encoding. */
+function textLength(body: unknown): number {
+  return JSON.stringify(body, (_key, value: unknown) => (typeof value === "string" && value.startsWith("data:") ? "" : value)).length;
 }
 
 /** What a search answer holds, whatever else is in it. */

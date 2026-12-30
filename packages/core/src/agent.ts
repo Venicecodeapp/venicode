@@ -98,7 +98,7 @@ export interface AgentOptions {
   effort?: string;
   /**
    * What the session may cost in US dollars. No further request is made once
-   * it has cost this much; the one that crosses the line is not cut short.
+   * it has cost this much, and an answer that would run well past it is cut.
    */
   maxCostUsd?: number;
   /**
@@ -345,6 +345,7 @@ export class Agent {
           signal,
           cacheKey: this.cacheKey,
           keepFrom: WORTH_KEEPING,
+          ...(this.moneyLeft() !== null ? { maxCostUsd: this.moneyLeft()! } : {}),
           ...(this.opts.effort !== undefined ? { effort: this.opts.effort } : {}),
           onText: (fragment) => {
             shown += fragment;
@@ -400,6 +401,7 @@ export class Agent {
         carriedOn = 0;
         const results = await this.runToolCalls(turn.toolCalls, cutOff);
         for (const result of results) await this.record(result);
+        if (turn.outOfMoney) return this.finish(turns, "budget", usage);
         continue;
       }
 
@@ -407,6 +409,7 @@ export class Agent {
       // cases look the same and are not.
       const empty = turn.content.trim() === "";
       if (turn.finishReason === "content_filter") return this.finish(turns, "filtered", usage);
+      if (turn.outOfMoney) return this.finish(turns, "budget", usage);
       if (cutOff || empty) {
         if (++carriedOn > MAX_CARRY_ON) return this.finish(turns, dropped ? "dropped" : cutOff ? "cut-off" : "stop", usage);
         if (dropped) await this.nudge("dropped", DROPPED_NOTE);
@@ -464,6 +467,7 @@ export class Agent {
       ...(effort !== undefined ? { effort } : {}),
       ...(ledger !== undefined ? { ledger } : {}),
       ...(compactAt !== undefined ? { compactAt } : {}),
+      ...(this.moneyLeft() !== null ? { maxCostUsd: this.moneyLeft()! } : {}),
       ...(this.ctx.signal ? { signal: this.ctx.signal } : {}),
       onAnswer: (turn) => this.account(turn),
       onEvent: (event) => {
@@ -475,7 +479,9 @@ export class Agent {
     const { reason, finalText } = await helper.run(addNote(question, EXPLORE_NOTE));
     if (reason === "aborted") throw new ToolError("Interrupted");
     const answer = finalText || "(The helper gave no answer.)";
-    return reason === "stop" ? answer : `${answer}\n\n[The helper ran out of turns, so this may be only part of the answer.]`;
+    if (reason === "stop") return answer;
+    const why = reason === "budget" ? "reached the session's spending limit" : "ran out of turns";
+    return `${answer}\n\n[The helper ${why}, so this may be only part of the answer.]`;
   }
 
   /**
@@ -546,6 +552,12 @@ export class Agent {
   private overBudget(): boolean {
     const most = this.opts.maxCostUsd;
     return most !== undefined && this.spentUsd !== null && this.spentUsd >= most;
+  }
+
+  /** What is left of the spending limit in US dollars; null without one. */
+  private moneyLeft(): number | null {
+    const most = this.opts.maxCostUsd;
+    return most === undefined ? null : Math.max(0, most - (this.spentUsd ?? 0));
   }
 
   /** The tokens this session has used so far, by kind. */

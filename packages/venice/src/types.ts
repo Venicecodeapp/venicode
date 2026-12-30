@@ -76,6 +76,8 @@ export interface ModelInfo {
   optimizedForCode?: boolean;
   /** Levels of thinking the model can be set to, lightest first. Empty when it takes none. */
   efforts?: string[];
+  /** The longest answer the model gives, thinking included. */
+  maxOutput?: number | null;
   /** Pictures allowed in one request; 0 for a model that cannot see. */
   maxImages?: number;
   price?: ModelPrice | null;
@@ -109,6 +111,8 @@ export interface Usage {
 
 /** What one assistant turn produced, after the stream is fully consumed. */
 export interface AssistantTurn {
+  /** The answer was cut because the request reached its `maxCostUsd`. */
+  outOfMoney?: boolean;
   content: string;
   toolCalls: ToolCall[];
   /** What Venice said, or `DROPPED` for the part of an answer that came before the connection went. */
@@ -185,6 +189,11 @@ export interface ChatRequest {
   tools?: ToolDef[];
   temperature?: number;
   maxTokens?: number;
+  /**
+   * What this request may cost in US dollars. An answer is cut where the
+   * catalogue's prices say the money ends, and the turn is marked `outOfMoney`.
+   */
+  maxCostUsd?: number;
   /** How hard a reasoning model should think; one of its `efforts`. */
   effort?: string;
   /** The same for every request of one conversation, so that Venice can reuse what it has already read. */

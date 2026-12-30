@@ -22,6 +22,12 @@ export function statusLine(tier: PrivacyTier, model: string, turns: number): str
 /** A carriage return at the end of the last piece of the answer, held until the next piece shows what it was. */
 let held = "";
 
+/** The tool whose line the cursor is still on, so that its tick can go behind it. */
+let onLine: string | null = null;
+/** How the tools that are still running were shown. Reads run side by side and end in any order. */
+const running = new Map<string, string>();
+const keyOf = (event: { name: string; target: string }): string => `${event.name}\0${event.target}`;
+
 /**
  * What `--plain` prints for an event.
  *
@@ -34,6 +40,7 @@ export function renderEvent(event: AgentEvent): void {
   if (event.type === "text") {
     const piece = cleanPiece(held, event.text);
     held = piece.held;
+    onLine = null;
     process.stdout.write(piece.text);
     return;
   }
@@ -43,15 +50,32 @@ export function renderEvent(event: AgentEvent): void {
     held = "";
   }
   switch (event.type) {
-    case "tool-start":
-      process.stdout.write(`\n${dim("⏺")} ${bold(visible(event.name))} ${dim(truncate(visible(event.label ?? event.target), 70))}`);
+    case "turn":
+      running.clear();
+      onLine = null;
       break;
+    case "tool-start": {
+      const shown = `${bold(visible(event.name))} ${dim(truncate(visible(event.label ?? event.target), 70))}`;
+      process.stdout.write(`\n${dim("⏺")} ${shown}`);
+      onLine = keyOf(event);
+      running.set(onLine, shown);
+      break;
+    }
     case "helper":
+      onLine = null;
       process.stdout.write(`\n  ${dim(`· ${visible(event.name)} ${truncate(visible(event.target || "."), 70)}`)}`);
       break;
-    case "tool-end":
-      process.stdout.write(event.ok ? ` ${green("✓")}\n` : ` ${red("✗")}\n  ${dim(firstLine(visible(event.result.slice(0, 400))))}\n`);
+    case "tool-end": {
+      const key = keyOf(event);
+      const mark = event.ok ? green("✓") : red("✗");
+      // Another tool's line came after this one's, so the tick says whose it is.
+      const line = onLine === key ? ` ${mark}` : `\n  ${mark} ${running.get(key) ?? bold(visible(event.name))}`;
+      const why = event.ok ? "" : `\n  ${dim(firstLine(visible(event.result.slice(0, 400))))}`;
+      running.delete(key);
+      onLine = null;
+      process.stdout.write(`${line}${why}${running.size === 0 ? "\n" : ""}`);
       break;
+    }
     case "retry":
       process.stdout.write(`\n${dim(`⎯ ${visible(retryNote(event))}`)}\n`);
       break;

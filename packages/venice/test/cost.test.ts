@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { VeniceClient } from "../src/client.js";
-import { parseModels, priceOf } from "../src/models.js";
+import { affordableAnswer, parseModels, priceOf } from "../src/models.js";
 import { sse, streamOf, DONE } from "./helpers.js";
 
 const catalogue = {
@@ -134,5 +134,25 @@ describe("messages on the wire", () => {
       ],
     };
     expect(await send(message)).toEqual(message);
+  });
+});
+
+describe("how long an answer the money pays for", () => {
+  const model = (spec: object = {}) => parseModels({ data: [{ id: "m", model_spec: { availableContextTokens: 200_000, maxCompletionTokens: 50_000, pricing: { input: { usd: 1 }, output: { usd: 5 } }, ...spec } }] }).get("m");
+
+  it("takes the prompt off first", () => {
+    expect(affordableAnswer(model(), 10_000, 0.11)).toBe(20_000);
+  });
+
+  it("never asks for more than the model gives, or for next to nothing", () => {
+    expect(affordableAnswer(model(), 10_000, 5)).toBeNull();
+    expect(affordableAnswer(model(), 190_000, 0.3)).toBeNull();
+    expect(affordableAnswer(model(), 10_000, 0)).toBe(256);
+  });
+
+  it("sets no limit when the catalogue does not say enough", () => {
+    expect(affordableAnswer(undefined, 10, 1)).toBeNull();
+    expect(affordableAnswer(model({ pricing: undefined }), 10, 0.01)).toBeNull();
+    expect(affordableAnswer(model({ maxCompletionTokens: undefined }), 10, 0.01)).toBeNull();
   });
 });
